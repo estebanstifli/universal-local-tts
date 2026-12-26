@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <string>
@@ -54,6 +55,9 @@ public:
     int count() const { return static_cast<int>(calls.size()); }
     std::vector<std::tuple<Arguments...>> calls;
 };
+
+// The --probe-selection tool; see probe.cpp.
+int run_probe(const QStringList & arguments);
 
 // Stops and starts the private service, for the tests of what happens when it goes away.
 void stop_service();

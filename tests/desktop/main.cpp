@@ -175,6 +175,11 @@ int main(int argc, char ** argv) {
     QApplication::setStyle(QStringLiteral("Fusion"));
     QApplication::setQuitOnLastWindowClosed(false);
 
+    // Not a test run: a look at how the selection of the program in front is captured.
+    if (QCoreApplication::arguments().contains(QStringLiteral("--probe-selection"))) {
+        return desktoptest::run_probe(QCoreApplication::arguments());
+    }
+
     desktoptest::set_up();
     const desktoptest::Environment & environment = desktoptest::environment();
     if (!environment.available) {
