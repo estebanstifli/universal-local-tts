@@ -118,10 +118,13 @@ if (Test-Path (Join-Path $builtBin "licenses")) {
     Copy-Item (Join-Path $builtBin "licenses") $stageBin -Recurse -Force
 }
 $commit = (& git -C $Source rev-parse HEAD 2>$null)
-@{
-    source = $Source; commit = "$commit"; backend = $Backend; models = $Models
-    cpu_arch = $CpuArch; static_espeak = (-not $NoStaticEspeak); built_at = (Get-Date).ToString("o")
-} | ConvertTo-Json | Set-Content (Join-Path $OutDir "audiocpp-build.json") -Encoding utf8
+# The manifest ships next to the library so the service can report what the engine was built with.
+# It deliberately omits local paths.
+$manifest = [ordered]@{
+    commit = "$commit"; backend = $Backend; models = $Models.Split(",")
+    cpu_arch = $CpuArch; static_espeak = (-not $NoStaticEspeak); built_at = (Get-Date).ToUniversalTime().ToString("o")
+} | ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $stageBin "audiocpp-build.json"), $manifest, (New-Object Text.UTF8Encoding $false))
 
 Write-Host ""
 Write-Host "audio.cpp C API staged in: $OutDir"
