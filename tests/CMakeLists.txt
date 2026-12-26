@@ -26,6 +26,10 @@ endif()
 add_test(NAME api COMMAND utts_api_tests)
 set_tests_properties(api PROPERTIES TIMEOUT 300)
 
+if(UTTS_BUILD_DESKTOP)
+    add_subdirectory(desktop)
+endif()
+
 if(NOT UTTS_BUILD_SERVICE)
     return()
 endif()

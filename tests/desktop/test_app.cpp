@@ -1,0 +1,575 @@
+// The application object with its windows: shortcuts as the user configured them, what goes
+// into the history, the commands of a second copy, and what the windows offer to people who use
+// the keyboard or a screen reader.
+//
+// The shortcuts used here are combinations no keyboard has, so that the tests never hold, not
+// even for a moment, the ones a user would press.
+
+#include <doctest/doctest.h>
+
+#include <QAbstractButton>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QAccessible>
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPalette>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QScreen>
+#include <QScrollBar>
+#include <QStatusBar>
+#include <QStyle>
+#include <QStyleOption>
+#include <QStyleHints>
+#include <QSystemTrayIcon>
+#include <QTextCursor>
+#include <QUuid>
+
+#include <memory>
+#include <string>
+
+#include <windows.h>
+
+#include "app.h"
+#include "support.h"
+#include "ui/history_dialog.h"
+#include "ui/settings_dialog.h"
+#include "ui/voice_picker.h"
+
+using namespace utts::reader;
+using desktoptest::wait_until;
+
+namespace {
+
+constexpr int kPatience = 180000;
+
+const QKeySequence kRead(Qt::CTRL | Qt::ALT | Qt::Key_F20);
+const QKeySequence kPause(Qt::CTRL | Qt::ALT | Qt::Key_F19);
+const QKeySequence kStop(Qt::CTRL | Qt::ALT | Qt::Key_F18);
+const QKeySequence kOther(Qt::CTRL | Qt::ALT | Qt::Key_F17);
+
+QString unique_instance() { return QStringLiteral("test-") + QUuid::createUuid().toString(QUuid::Id128); }
+
+// An application on a data directory of its own, with harmless shortcuts and no floating player
+// unless a test asks for it.
+struct TestApp {
+    explicit TestApp(const std::function<void(Settings &)> & configure = {}) : directory(desktoptest::temp_dir()) {
+        {
+            Settings settings(QDir(directory).filePath(QStringLiteral("settings.ini")));
+            settings.setShortcut(Shortcut::ReadSelection, kRead);
+            settings.setShortcut(Shortcut::PauseResume, kPause);
+            settings.setShortcut(Shortcut::Stop, kStop);
+            settings.setShowPlayer(false);
+            settings.setFirstRunDone();
+            if (configure) configure(settings);
+        }
+        app = std::make_unique<App>(directory, unique_instance());
+    }
+    App * operator->() { return app.get(); }
+
+    QString directory;
+    std::unique_ptr<App> app;
+};
+
+// Whether a key combination is free, found out the way another program would: by taking it.
+bool is_free(const QKeySequence & sequence) {
+    NativeEvents probe(unique_instance());
+    return probe.assign(1, sequence);
+}
+
+QString name_of(QWidget * widget) {
+    QAccessibleInterface * const interface = QAccessible::queryAccessibleInterface(widget);
+    return interface ? interface->text(QAccessible::Name) : QString();
+}
+
+// The controls of a window that a person operates.
+QList<QWidget *> controls(QWidget * window) {
+    QList<QWidget *> found;
+    for (QWidget * const widget : window->findChildren<QWidget *>()) {
+        // The parts Qt builds complex controls from are reached through the control itself.
+        // (the button that empties a text box among them: the keyboard does that with Delete).
+        if (widget->objectName().startsWith(QLatin1String("qt_")) || qobject_cast<QScrollBar *>(widget) ||
+            qobject_cast<QLineEdit *>(widget->parentWidget())) {
+            continue;
+        }
+        if (qobject_cast<QLineEdit *>(widget) && !qobject_cast<QDialog *>(widget->parentWidget()) &&
+            (qobject_cast<QAbstractSpinBox *>(widget->parentWidget()) || qobject_cast<QComboBox *>(widget->parentWidget()) ||
+             qobject_cast<QKeySequenceEdit *>(widget->parentWidget()))) {
+            continue;
+        }
+        if (qobject_cast<QAbstractButton *>(widget) || qobject_cast<QComboBox *>(widget) || qobject_cast<QAbstractSlider *>(widget) ||
+            qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QLineEdit *>(widget) || qobject_cast<QPlainTextEdit *>(widget) ||
+            qobject_cast<QListWidget *>(widget) || qobject_cast<QKeySequenceEdit *>(widget) || qobject_cast<QProgressBar *>(widget)) {
+            found.append(widget);
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+TEST_CASE("app: the shortcut that starts a reading is held; the ones that pause and stop are not, while idle") {
+    TestApp app;
+    CHECK(app->shortcutProblem(Shortcut::ReadSelection).isEmpty());
+    CHECK_FALSE(is_free(kRead));
+    // Nothing is being read, so these two keys are left to other programs.
+    CHECK(is_free(kPause));
+    CHECK(is_free(kStop));
+    CHECK(app->shortcutProblem(Shortcut::PauseResume).isEmpty());
+
+    app.app.reset();
+    CHECK(is_free(kRead));  // and nothing is held after the application ends
+}
+
+TEST_CASE("app: a shortcut that another program holds is reported instead of failing silently") {
+    NativeEvents other(unique_instance());
+    REQUIRE(other.assign(1, kRead));
+
+    TestApp app;
+    CHECK(app->shortcutProblem(Shortcut::ReadSelection).contains(QLatin1String("already in use")));
+    CHECK(app->shortcutProblem(Shortcut::Stop).isEmpty());
+
+    SUBCASE("it starts working when the other program lets go and the settings are applied again") {
+        other.release(1);
+        app->applySettings();
+        CHECK(app->shortcutProblem(Shortcut::ReadSelection).isEmpty());
+        CHECK_FALSE(is_free(kRead));
+    }
+    SUBCASE("choosing another combination frees nothing of the other program's") {
+        app->settings().setShortcut(Shortcut::ReadSelection, kOther);
+        app->applySettings();
+        CHECK(app->shortcutProblem(Shortcut::ReadSelection).isEmpty());
+        CHECK_FALSE(is_free(kOther));
+        CHECK_FALSE(is_free(kRead));  // still the other program's
+        other.release(1);
+        CHECK(is_free(kRead));
+    }
+}
+
+TEST_CASE("app: changing or turning off a shortcut takes effect when the settings are applied") {
+    TestApp app;
+    app->settings().setShortcut(Shortcut::ReadSelection, kOther);
+    app->applySettings();
+    CHECK(is_free(kRead));
+    CHECK_FALSE(is_free(kOther));
+
+    app->settings().setShortcut(Shortcut::ReadSelection, QKeySequence());
+    app->applySettings();
+    CHECK(is_free(kOther));
+    CHECK(app->shortcutProblem(Shortcut::ReadSelection).isEmpty());  // off is not a problem
+
+    // A combination that cannot be system-wide is reported with what to do about it.
+    app->settings().setShortcut(Shortcut::ReadSelection, QKeySequence(Qt::Key_R));
+    app->applySettings();
+    CHECK(app->shortcutProblem(Shortcut::ReadSelection).contains(QLatin1String("Ctrl")));
+}
+
+TEST_CASE("app: light and dark appearance follow the setting") {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    TestApp app;
+    app->settings().setTheme(QStringLiteral("dark"));
+    app->applySettings();
+    wait_until([] { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark; }, 2000);
+    CHECK(QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    CHECK(QApplication::palette().color(QPalette::Window).lightness() < 110);
+    CHECK(QApplication::palette().color(QPalette::WindowText).lightness() > 150);
+    // An empty check box looks empty: its background is that of a text box, not the accent color.
+    desktoptest::wait(100);
+    CHECK(QApplication::palette("QCheckBox").color(QPalette::Base) == QApplication::palette().color(QPalette::Base));
+    {
+        QCheckBox box(QStringLiteral("An option that is off"));
+        box.resize(box.sizeHint());
+        QStyleOptionButton option;
+        option.initFrom(&box);
+        const QRect indicator = box.style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, &box);
+        REQUIRE(indicator.isValid());
+        const QColor inside = box.grab().toImage().pixelColor(indicator.center());
+        CHECK(inside.lightness() < 110);
+        CHECK(inside.saturation() < 60);
+    }
+    // The symbols on the floating player are light on the dark window.
+    {
+        const QImage player = app->player().grab().toImage();
+        int light = 0;
+        for (int y = 0; y < player.height(); ++y) {
+            for (int x = 0; x < player.width() / 3; ++x) light += player.pixelColor(x, y).lightness() > 150 ? 1 : 0;
+        }
+        CHECK(light > 20);
+    }
+
+    app->settings().setTheme(QStringLiteral("light"));
+    app->applySettings();
+    wait_until([] { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light; }, 2000);
+    CHECK(QApplication::palette().color(QPalette::Window).lightness() > 150);
+    CHECK(QApplication::palette().color(QPalette::WindowText).lightness() < 110);
+
+    app->settings().setTheme(QStringLiteral("system"));
+    app->applySettings();
+#endif
+}
+
+TEST_CASE("app: every control has a name for screen readers, and the windows work from the keyboard") {
+    TestApp app;
+    History history(QDir(desktoptest::temp_dir()).filePath(QStringLiteral("history.sqlite")));
+    history.add(QStringLiteral("An entry to show."), QString(), QStringLiteral("selection"));
+    VoiceCatalog voices;
+    SettingsDialog settings(app->settings(), voices);
+    HistoryDialog entries(history, voices);
+    entries.reload();
+    VoicePicker picker(voices, QString());
+
+    struct Window {
+        const char * name;
+        QWidget * widget;
+        bool keyboard;  // the floating player never takes the focus: the same controls are elsewhere
+    };
+    const Window windows[] = {{"main window", &app->window(), true},
+                              {"floating player", &app->player(), false},
+                              {"settings", &settings, true},
+                              {"history", &entries, true},
+                              {"voice picker", &picker, true}};
+    int checked = 0;
+    for (const Window & window : windows) {
+        const QList<QWidget *> found = controls(window.widget);
+        CHECK_MESSAGE(found.size() >= 2, std::string(window.name));
+        for (QWidget * const control : found) {
+            INFO(std::string(window.name) << ": " << std::string(control->metaObject()->className()) << " \""
+                                          << control->objectName().toStdString() << "\" in "
+                                          << std::string(control->parentWidget() ? control->parentWidget()->metaObject()->className() : ""));
+            CHECK_FALSE(name_of(control).isEmpty());
+            if (window.keyboard && !qobject_cast<QProgressBar *>(control)) CHECK((control->focusPolicy() & Qt::TabFocus) != 0);
+            ++checked;
+        }
+        CHECK_FALSE(window.widget->windowTitle().isEmpty());
+    }
+    MESSAGE(checked << " controls in " << std::size(windows) << " windows have accessible names");
+
+    // What the floating player offers is in the main window's menus too, for the keyboard.
+    QStringList menu_actions;
+    for (const QMenu * const menu : app->window().menuBar()->findChildren<QMenu *>()) {
+        for (const QAction * const action : menu->actions()) menu_actions.append(action->text().remove(QLatin1Char('&')));
+    }
+    for (const std::string wanted : {"Pause", "Stop", "Previous sentence", "Next sentence", "Settings...", "History...",
+                                     "Read this text", "Save as audio..."}) {
+        CAPTURE(wanted);
+        CHECK(menu_actions.contains(QString::fromStdString(wanted)));
+    }
+}
+
+TEST_CASE("app: the text typed in the window is what gets read, or just the selected part") {
+    TestApp app;
+    app->window().setText(QStringLiteral("First sentence here. Second sentence here."));
+    qsizetype start = -1;
+    CHECK(app->window().textToRead(&start) == QStringLiteral("First sentence here. Second sentence here."));
+    CHECK(start == 0);
+
+    auto * const editor = app->window().findChild<QPlainTextEdit *>();
+    REQUIRE(editor != nullptr);
+    QTextCursor cursor = editor->textCursor();
+    cursor.setPosition(21);
+    cursor.setPosition(42, QTextCursor::KeepAnchor);
+    editor->setTextCursor(cursor);
+    CHECK(app->window().textToRead(&start) == QStringLiteral("Second sentence here."));
+    CHECK(start == 21);
+}
+
+TEST_CASE("app: nothing to read is said so, and nothing is sent to the service") {
+    TestApp app;
+    app->read(QStringLiteral("  \n\t "), QStringLiteral("clipboard"));
+    CHECK_FALSE(app->reader().active());
+    CHECK(app->window().statusBar()->currentMessage() == QLatin1String("There is no text to read."));
+    REQUIRE(app->history() != nullptr);
+    CHECK(app->history()->count() == 0);
+
+    app->readFile(QDir(app.directory).filePath(QStringLiteral("not-there.txt")));
+    CHECK_FALSE(app->reader().active());
+    CHECK(app->window().statusBar()->currentMessage().startsWith(QLatin1String("The file could not be opened")));
+    app->player().hide();
+
+    // Commands that have nothing to act on do nothing.
+    app->handleArguments({QStringLiteral("--pause"), QStringLiteral("--stop"), QStringLiteral("--unknown-option"),
+                          QStringLiteral("--read-file")});
+    CHECK_FALSE(app->reader().active());
+}
+
+TEST_CASE("app: the floating player shows up without taking the keyboard from the user's program") {
+    TestApp app;
+    const HWND before = GetForegroundWindow();
+    const HWND focus_before = GetFocus();
+    app->player().setState(Reader::State::Speaking);
+    app->player().setSentence(QStringLiteral("A sentence on the floating player."));
+    app->player().present(QPoint());
+    desktoptest::wait(300);
+    REQUIRE(app->player().isVisible());
+    const HWND window = reinterpret_cast<HWND>(app->player().winId());
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    CHECK((style & WS_EX_NOACTIVATE) != 0);
+    CHECK((style & WS_EX_TOPMOST) != 0);
+    CHECK((style & WS_EX_TOOLWINDOW) != 0);  // no button on the taskbar, not in Alt+Tab
+    CHECK(GetForegroundWindow() == before);
+    CHECK(GetForegroundWindow() != window);
+    CHECK(GetFocus() == focus_before);
+    // A click on it would not activate it either: this is what Windows asks before it does.
+    const LRESULT on_click = SendMessageW(window, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
+    CHECK((on_click == MA_NOACTIVATE || on_click == MA_NOACTIVATEANDEAT));
+
+    // Where the user dragged it to is where it comes back, as long as that is on a screen.
+    app->player().hide();
+    app->player().present(QPoint(60, 70));
+    CHECK(app->player().pos() == QPoint(60, 70));
+    app->player().hide();
+    app->player().present(QPoint(-90000, 123456));  // a monitor that is no longer there
+    CHECK(QGuiApplication::primaryScreen()->availableGeometry().contains(app->player().geometry()));
+    app->player().hide();
+}
+
+// ---- With the service ----------------------------------------------------------------------------
+
+TEST_CASE("app: what is read is kept in the history, unless the user turned that off") {
+    NEEDS_SERVICE();
+    TestApp app;
+    REQUIRE(app->history() != nullptr);
+    app->read(QStringLiteral("A text that came from the clipboard."), QStringLiteral("clipboard"));
+    CHECK(app->reader().active());
+    CHECK(app->reader().request().text == QStringLiteral("A text that came from the clipboard."));
+    REQUIRE(app->history()->count() == 1);
+    CHECK(app->history()->list().first().source == QLatin1String("clipboard"));
+    CHECK(app->history()->list().first().text == QStringLiteral("A text that came from the clipboard."));
+
+    // Trying a voice in the settings, and reading an entry of the history again, add nothing.
+    app->read(QStringLiteral("Hello, this is the voice you have chosen."), QStringLiteral("test"));
+    app->read(QStringLiteral("A text that came from the clipboard."), QStringLiteral("history"));
+    CHECK(app->history()->count() == 1);
+
+    app->settings().setHistoryEnabled(false);
+    app->read(QStringLiteral("This one must leave no trace."), QStringLiteral("selection"));
+    CHECK(app->reader().request().text == QStringLiteral("This one must leave no trace."));
+    CHECK(app->history()->count() == 1);
+    app->reader().stop();
+
+    // The file on the disk agrees.
+    QFile file(QDir(app.directory).filePath(QStringLiteral("history.sqlite")));
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    CHECK_FALSE(file.readAll().contains("must leave no trace"));
+}
+
+TEST_CASE("app: the keys that pause and stop are taken only while there is something to pause or stop") {
+    NEEDS_SERVICE();
+    TestApp app;
+    REQUIRE(is_free(kPause));
+    app->read(QStringLiteral("A sentence to hold the keys with. And another one after it. And a third."), QStringLiteral("window"));
+    CHECK_FALSE(is_free(kPause));
+    CHECK_FALSE(is_free(kStop));
+    REQUIRE(wait_until([&] { return app->reader().state() == Reader::State::Speaking; }, kPatience));
+
+    // The commands another copy would hand over, and what the keys themselves do.
+    app->handleArguments({QStringLiteral("--pause")});
+    CHECK(app->reader().state() == Reader::State::Paused);
+    CHECK_FALSE(is_free(kPause));  // paused is still something to resume
+    app->handleArguments({QStringLiteral("--pause")});
+    CHECK(app->reader().state() == Reader::State::Speaking);
+    app->handleArguments({QStringLiteral("--stop")});
+    CHECK(app->reader().state() == Reader::State::Idle);
+    CHECK(is_free(kPause));
+    CHECK(is_free(kStop));
+    CHECK_FALSE(is_free(kRead));
+}
+
+TEST_CASE("app: the sentence being read is marked in the window and shown on the floating player") {
+    NEEDS_SERVICE();
+    TestApp app([](Settings & settings) { settings.setShowPlayer(true); });
+    const QString first = QStringLiteral("The first sentence is marked first.");
+    const QString second = QStringLiteral("Then the mark moves to the second one.");
+    app->window().setText(first + QLatin1Char(' ') + second);
+    auto * const editor = app->window().findChild<QPlainTextEdit *>();
+    REQUIRE(editor != nullptr);
+    const HWND before = GetForegroundWindow();
+
+    app->read(app->window().text(), QStringLiteral("window"));
+    const auto marked = [&] {
+        const QList<QTextEdit::ExtraSelection> marks = editor->extraSelections();
+        return marks.isEmpty() ? QString() : marks.first().cursor.selectedText();
+    };
+    REQUIRE(wait_until([&] { return marked() == first; }, kPatience));
+    CHECK(app->player().isVisible());
+    CHECK(GetForegroundWindow() == before);  // the reading started and nothing came to the front
+    QString shown;
+    for (const QLabel * const label : app->player().findChildren<QLabel *>()) {
+        if (label->accessibleName() == QLatin1String("Sentence being read")) shown = label->text();
+    }
+    CHECK(shown == first);
+    REQUIRE(wait_until([&] { return marked() == second; }, kPatience));
+    REQUIRE(wait_until([&] { return !app->reader().active(); }, kPatience));
+    CHECK(marked().isEmpty());
+    // The player stays a moment after the last word and then goes away by itself.
+    CHECK(wait_until([&] { return !app->player().isVisible(); }, 5000));
+}
+
+TEST_CASE("app: started minimized, it waits in the notification area with the voices of the service") {
+    NEEDS_SERVICE();
+    TestApp app;
+    app->start({QStringLiteral("--minimized")});
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        MESSAGE("this session has no notification area: the window is shown instead");
+        CHECK(app->window().isVisible());
+        app->window().hide();
+    } else {
+        CHECK(app->trayVisible());
+        CHECK_FALSE(app->window().isVisible());
+    }
+    CHECK_FALSE(app->player().isVisible());
+    CHECK_FALSE(app->reader().active());
+
+    REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+    const QList<VoiceInfo> & voices = app->voices().voices();
+    REQUIRE_FALSE(voices.isEmpty());
+    int defaults = 0;
+    QStringList languages;
+    for (const VoiceInfo & voice : voices) {
+        CHECK_FALSE(voice.id.isEmpty());
+        CHECK_FALSE(voice.name.isEmpty());
+        if (voice.is_default) ++defaults;
+        if (!languages.contains(voice.language)) languages.append(voice.language);
+    }
+    CHECK(defaults == 1);
+    // The window's list: the default voice, and every voice of the service.
+    auto * const combo = app->window().findChild<QComboBox *>();
+    REQUIRE(combo != nullptr);
+    CHECK(combo->count() == voices.size() + 1);
+    CHECK(combo->itemData(0).toString().isEmpty());
+    CHECK(app->voices().displayName(QString()) == QLatin1String("Default voice"));
+    CHECK(app->voices().displayName(voices.first().id).contains(voices.first().name));
+    MESSAGE(voices.size() << " voices in " << languages.size() << " languages are offered");
+
+    // Choosing a voice in the window is remembered and used for the next reading.
+    const QString chosen = voices.last().id;
+    emit app->window().voiceChosen(chosen);
+    CHECK(app->settings().voice() == chosen);
+    app->read(QStringLiteral("Uno."), QStringLiteral("window"));
+    CHECK(app->reader().request().voice == chosen);
+    app->reader().stop();
+}
+
+// Pictures of the windows, drawn off the screen, for whoever wants to look at them: set
+// UTTS_TEST_PICTURES to a folder.
+TEST_CASE("app: pictures of the windows") {
+    NEEDS_SERVICE();
+    const QString folder = qEnvironmentVariable("UTTS_TEST_PICTURES");
+    if (folder.isEmpty()) return;
+    REQUIRE(QDir().mkpath(folder));
+    for (const char * const theme : {"light", "dark"}) {
+        const QString suffix = QStringLiteral("-") + QLatin1String(theme) + QStringLiteral(".png");
+        TestApp app([theme](Settings & settings) { settings.setTheme(QLatin1String(theme)); });
+        app->applySettings();
+        desktoptest::wait(200);
+        app->voices().refresh();
+        REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+
+        const QString first = QStringLiteral("Universal TTS Reader reads any text aloud with a neural voice that runs on this computer.");
+        app->window().setText(first + QStringLiteral(" Select text in any application and press the shortcut, or type it here.\n\n"
+                                                     "Nothing that is read leaves the computer."));
+        app->window().resize(720, 420);
+        app->window().setState(Reader::State::Speaking);
+        app->window().highlight(0, first.size());
+        CHECK(app->window().grab().save(QDir(folder).filePath(QStringLiteral("main-window") + suffix)));
+
+        app->player().setVoiceName(app->voices().displayName(app->voices().voices().first().id));
+        app->player().setState(Reader::State::Speaking);
+        app->player().setSentence(first);
+        app->player().setProgress(0.35);
+        app->player().setSpeed(1.2);
+        app->player().adjustSize();
+        CHECK(app->player().grab().save(QDir(folder).filePath(QStringLiteral("player") + suffix)));
+
+        SettingsDialog settings(app->settings(), app->voices());
+        settings.setShortcutProblem(Shortcut::Stop, QStringLiteral("Ctrl+Alt+S is already in use by another program."));
+        settings.setHistoryCount(12);
+        settings.adjustSize();
+        CHECK(settings.grab().save(QDir(folder).filePath(QStringLiteral("settings") + suffix)));
+
+        REQUIRE(app->history() != nullptr);
+        app->history()->add(QStringLiteral("An article about the history of printing, copied from a web page."), QString(), QStringLiteral("selection"));
+        app->history()->add(first, QString(), QStringLiteral("window"));
+        HistoryDialog entries(*app->history(), app->voices());
+        entries.reload();
+        entries.resize(760, 420);
+        CHECK(entries.grab().save(QDir(folder).filePath(QStringLiteral("history") + suffix)));
+
+        VoicePicker picker(app->voices(), QString());
+        picker.resize(420, 480);
+        CHECK(picker.grab().save(QDir(folder).filePath(QStringLiteral("voice-picker") + suffix)));
+    }
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
+}
+
+TEST_CASE("app: the clipboard is read on request") {
+    NEEDS_SERVICE();
+    ClipboardSnapshot users;
+    REQUIRE(users.capture());
+    TestApp app;
+    QGuiApplication::clipboard()->setText(QStringLiteral("This sentence was copied a moment ago."));
+    app->handleArguments({QStringLiteral("--read-clipboard")});
+    CHECK(app->reader().active());
+    CHECK(app->reader().request().text == QStringLiteral("This sentence was copied a moment ago."));
+    CHECK(app->reader().request().source == QLatin1String("clipboard"));
+    app->reader().stop();
+    users.restore();
+}
+
+TEST_CASE("app: the shortcut reads what is selected in the program in front") {
+    NEEDS_SERVICE();
+    TestApp app;
+    QPlainTextEdit editor;
+    editor.setWindowTitle(QStringLiteral("Universal TTS test window"));
+    editor.setPlainText(QStringLiteral("Before. These words are selected for reading. After."));
+    editor.setGeometry(40, 40, 360, 120);
+    editor.show();
+    const QString wanted = QStringLiteral("These words are selected for reading.");
+    QTextCursor cursor = editor.textCursor();
+    cursor.setPosition(static_cast<int>(editor.toPlainText().indexOf(wanted)));
+    cursor.setPosition(cursor.position() + static_cast<int>(wanted.size()), QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+
+    desktoptest::Foreground front(static_cast<quintptr>(editor.winId()));
+    if (!front.held()) {
+        MESSAGE("Windows did not let the test window come to the front: the shortcut is not pressed, not checked");
+        return;
+    }
+    editor.setFocus();
+    desktoptest::wait(100);
+    desktoptest::Spy<Selection> captured(app.app.get(), &App::selectionCaptured);
+
+    // Ctrl+Alt+F20, typed.
+    INPUT keys[6] = {};
+    const WORD sequence[6] = {VK_CONTROL, VK_MENU, VK_F20, VK_F20, VK_MENU, VK_CONTROL};
+    for (int i = 0; i < 6; ++i) {
+        keys[i].type = INPUT_KEYBOARD;
+        keys[i].ki.wVk = sequence[i];
+        keys[i].ki.dwFlags = i >= 3 ? KEYEVENTF_KEYUP : 0;
+    }
+    REQUIRE(SendInput(6, keys, sizeof(INPUT)) == 6);
+    REQUIRE(wait_until([&] { return captured.count() == 1; }, 15000));
+    const Selection & selection = std::get<0>(captured.calls.at(0));
+    CAPTURE(selection.note.toStdString());
+    CHECK(selection.text == wanted);
+    CHECK(app->reader().active());
+    CHECK(app->reader().request().text == wanted);
+    CHECK(app->reader().request().source == QLatin1String("selection"));
+    REQUIRE(app->history() != nullptr);
+    CHECK(app->history()->list().first().source == QLatin1String("selection"));
+    REQUIRE(wait_until([&] { return app->reader().state() == Reader::State::Speaking; }, kPatience));
+    app->reader().stop();
+    MESSAGE("the shortcut read the selection of the window in front (through "
+            << std::string(selection.method == Selection::Method::Accessibility ? "accessibility" : "the copy keystroke") << ")");
+}
