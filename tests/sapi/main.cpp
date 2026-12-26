@@ -3,9 +3,10 @@
 //
 // The engine is registered for the current user only while the tests run, with tokens outside the
 // system's voice list, so nothing here needs administrator rights or shows up in other programs.
-// The exception is a run with administrator rights, as on a CI machine: where COM hides per-user
-// classes from such a process, the class is registered for the machine instead, and whatever
-// was there before is put back afterwards. The service is a private instance on its own endpoint.
+// The exception is a run with administrator rights, as on a CI machine: SAPI refuses to speak
+// with a voice token of the user in such a process (E_ACCESSDENIED), so there the class and the
+// tokens go to the machine's half of the registry, and whatever was there before is put back
+// afterwards. The service is a private instance on its own endpoint.
 //
 //   UTTS_SAPI_TEST_SERVICE   path of utts-service.exe
 //   UTTS_TEST_MODELS_DIR     models directory with the default model
@@ -43,9 +44,25 @@ namespace {
 
 Environment g_environment;
 HANDLE g_service = nullptr;
-Scope g_class_scope = Scope::User;
+// Where the engine class and the two test tokens are put. The first placement that SAPI really
+// speaks through is used.
+struct Placement {
+    Scope scope;
+    Store store;
+    const char * name;
+};
+const Placement kPlacements[] = {
+    {Scope::User, Store::Private, "class and tokens of the user"},
+    {Scope::Machine, Store::Private, "class and tokens of the machine, tokens outside the voice list"},
+    {Scope::Machine, Store::System, "class and tokens of the machine, tokens in the system's voice list"},
+};
+const Placement * g_placement = nullptr;
 std::wstring g_previous_class;  // what was registered before the tests, to put it back
 bool g_registered = false;      // the tests changed the registry and have to undo it
+
+// The user's private tokens are in a key that 64-bit and 32-bit programs share; everything of
+// the machine is kept apart for each.
+View token_view(const Placement & placement) { return placement.scope == Scope::User ? View::Bits64 : kNativeView; }
 const wchar_t * const kEnglishToken = L"UniversalTTS-test-english";
 const wchar_t * const kSpanishToken = L"UniversalTTS-test-spanish";
 
@@ -93,15 +110,17 @@ HRESULT create_engine() {
     return CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&engine));
 }
 
-// Puts the engine class back the way the tests found it.
-void restore_class() {
-    if (!g_registered) return;
+// Removes the test tokens and puts the engine class back the way the tests found it.
+void unregister() {
+    if (!g_registered || !g_placement) return;
     g_registered = false;
     try {
+        remove_voice_token(g_placement->scope, g_placement->store, token_view(*g_placement), kEnglishToken);
+        remove_voice_token(g_placement->scope, g_placement->store, token_view(*g_placement), kSpanishToken);
         if (g_previous_class.empty()) {
-            unregister_engine_class(g_class_scope, kNativeView);
+            unregister_engine_class(g_placement->scope, kNativeView);
         } else {
-            register_engine_class(g_class_scope, kNativeView, g_previous_class);
+            register_engine_class(g_placement->scope, kNativeView, g_previous_class);
         }
     } catch (const std::exception & e) {
         std::fprintf(stderr, "cleaning the test registration up failed: %s\n", e.what());
@@ -168,55 +187,46 @@ void set_up() {
     spanish.token = kSpanishToken;
     english.sample_rate = spanish.sample_rate = g_environment.sample_rate;
 
-    // The class goes where COM will look for it in this process: with the user's classes, or,
-    // when COM ignores those because the process has administrator rights, with the machine's.
     std::string problems;
-    for (const Scope scope : {Scope::User, Scope::Machine}) {
-        const char * const where = scope == Scope::User ? "for the user" : "for the machine";
+    for (const Placement & placement : kPlacements) {
+        if (placement.scope == Scope::Machine && !process_is_elevated()) continue;
+        g_placement = &placement;
+        std::string problem;
         try {
-            g_class_scope = scope;
-            g_previous_class = registered_engine_path(scope, kNativeView);
+            g_previous_class = registered_engine_path(placement.scope, kNativeView);
             g_registered = true;
-            register_engine_class(scope, kNativeView, dll.wstring());
+            register_engine_class(placement.scope, kNativeView, dll.wstring());
+            write_voice_token(placement.scope, placement.store, token_view(placement), english);
+            write_voice_token(placement.scope, placement.store, token_view(placement), spanish);
+            g_environment.english_token = token_id(placement.scope, placement.store, kEnglishToken);
+            g_environment.spanish_token = token_id(placement.scope, placement.store, kSpanishToken);
             const HRESULT created = create_engine();
-            if (SUCCEEDED(created)) break;
-            char text[96];
-            std::snprintf(text, sizeof(text), "registered %s, creating the engine gives 0x%08lX; ", where,
-                          static_cast<unsigned long>(created));
-            problems += text;
+            const Spoken probe = speak(g_environment.english_token, L"Ready.");
+            if (SUCCEEDED(created) && SUCCEEDED(probe.result) && !probe.samples.empty()) {
+                g_environment.available = true;
+                break;
+            }
+            char text[160];
+            std::snprintf(text, sizeof(text), "creating the engine -> 0x%08lX, %s", static_cast<unsigned long>(created),
+                          probe.outcome().c_str());
+            problem = text;
         } catch (const std::exception & e) {
-            problems += std::string("registering ") + where + ": " + e.what() + "; ";
+            problem = e.what();
         }
-        restore_class();
+        std::printf("not usable here: %s (%s)\n", placement.name, problem.c_str());
+        problems += std::string(placement.name) + ": " + problem + "; ";
+        unregister();
     }
-    if (!g_registered) {
+    if (!g_environment.available) {
         g_environment.reason = problems;
         return;
     }
-    try {
-        write_voice_token(Scope::User, View::Bits64, english);
-        write_voice_token(Scope::User, View::Bits64, spanish);
-    } catch (const std::exception & e) {
-        g_environment.reason = e.what();
-        return;
-    }
-    std::printf("engine class registered %s%s\n", g_class_scope == Scope::User ? "for the user" : "for the machine",
+    std::printf("registered for the tests: %s%s\n", g_placement->name,
                 process_is_elevated() ? " (this process has administrator rights)" : "");
-    g_environment.english_token = token_id(Scope::User, kEnglishToken);
-    g_environment.spanish_token = token_id(Scope::User, kSpanishToken);
-    g_environment.available = true;
 }
 
 void tear_down() {
-    if (g_registered) {
-        try {
-            remove_voice_token(Scope::User, View::Bits64, kEnglishToken);
-            remove_voice_token(Scope::User, View::Bits64, kSpanishToken);
-        } catch (const std::exception & e) {
-            std::fprintf(stderr, "cleaning the test registration up failed: %s\n", e.what());
-        }
-        restore_class();
-    }
+    unregister();
     if (!g_service) return;
     // Ask the service to stop; it is our own child, so it is ended the hard way if it will not.
     utts_connect_options options;
