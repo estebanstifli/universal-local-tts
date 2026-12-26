@@ -34,6 +34,23 @@ std::vector<float> downmix_to_mono(std::span<const float> interleaved, int chann
     return mono;
 }
 
+void trim_silence(std::vector<float> & mono, int sample_rate, double keep_lead_ms, double keep_tail_ms, float threshold) {
+    if (mono.empty() || sample_rate <= 0) return;
+    size_t first = 0;
+    while (first < mono.size() && std::fabs(mono[first]) <= threshold) ++first;
+    if (first == mono.size()) return;  // nothing audible: not ours to judge
+    size_t last = mono.size() - 1;
+    while (last > first && std::fabs(mono[last]) <= threshold) --last;
+
+    const auto frames = [sample_rate](double ms) {
+        return static_cast<size_t>(std::max(0.0, ms) * static_cast<double>(sample_rate) / 1000.0);
+    };
+    const size_t begin = first - std::min(first, frames(keep_lead_ms));
+    const size_t end = std::min(mono.size(), last + 1 + frames(keep_tail_ms));
+    if (end < mono.size()) mono.resize(end);
+    if (begin > 0) mono.erase(mono.begin(), mono.begin() + static_cast<std::ptrdiff_t>(begin));
+}
+
 std::vector<float> time_stretch(std::span<const float> mono, int sample_rate, float rate) {
     if (mono.empty() || sample_rate <= 0 || !(rate > 0.0f) || std::fabs(rate - 1.0f) < 0.01f) {
         return {mono.begin(), mono.end()};

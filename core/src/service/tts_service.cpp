@@ -58,6 +58,15 @@ const VoiceInfo * first_voice_for_language(const ModelInfo & model, const std::s
 
 // How many times a rejected segment may be halved (2^5 parts at most), and how quickly a failure
 // must come to count as "the engine refused this input" rather than "inference went wrong".
+// Silence kept around a segment once the model's own padding is trimmed. A sentence pause inside
+// one Kokoro utterance measures about 350 ms; untrimmed, two segments meet with about 850 ms.
+constexpr double kLeadKeepMs = 15;
+constexpr double kPauseAfterSentenceMs = 320;
+constexpr double kPauseAfterClauseMs = 130;
+constexpr double kPauseAfterWordMs = 25;
+constexpr double kPauseAtEndMs = 150;
+// Weight of the newest segment in what is known about a model's speed.
+constexpr double kMeasureSmoothing = 0.3;
 constexpr int kMaxSegmentSplits = 5;
 constexpr auto kRejectionWindow = std::chrono::milliseconds(750);
 
@@ -384,6 +393,21 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
     }
     options.max_chunk_chars = static_cast<size_t>(max_chunk);
     options.first_chunk_chars = std::min(options.first_chunk_chars, options.max_chunk_chars);
+    options.quick_start_chars = static_cast<size_t>(std::max(0, config_.quick_start_chars));
+    if (!request.streaming || request.priority == Priority::Batch) {
+        // Nobody listens while it is produced, so there is no first audio to hurry.
+        options.first_chunk_chars = options.max_chunk_chars;
+        options.quick_start_chars = 0;
+    }
+    {
+        // Plan for the speed this model has actually shown on this machine, once that is known.
+        std::lock_guard lock(mutex_);
+        if (const auto it = measured_.find(model.id); it != measured_.end()) {
+            // Audio that the service speeds up itself plays out that much sooner.
+            options.expected_rtf = it->second.rtf * (it->second.native_speed ? 1.0 : static_cast<double>(request.speed));
+            options.call_overhead_chars = it->second.overhead_chars;
+        }
+    }
 
     std::shared_ptr<SynthesisJob> job(new SynthesisJob());
     job->request_ = std::move(request);
@@ -821,6 +845,33 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
         std::vector<float> mono = audio_out.channels == 1
                                       ? std::move(audio_out.samples)
                                       : audio::downmix_to_mono(audio_out.samples, audio_out.channels);
+        const double raw_ms = audio::frames_to_ms(mono.size(), audio_out.sample_rate);
+        if (config_.trim_segment_silence) {
+            double pause_ms = kPauseAtEndMs;
+            if (index + 1 < job->segments_.size()) {
+                pause_ms = segment.ends_at == text::Break::Sentence ? kPauseAfterSentenceMs
+                           : segment.ends_at == text::Break::Clause ? kPauseAfterClauseMs
+                                                                    : kPauseAfterWordMs;
+            }
+            // A model that applies the speed itself has already shortened its own pauses; ours has
+            // to follow. Time-stretching below does it for the others.
+            if (native_speed) pause_ms /= request.speed;
+            audio::trim_silence(mono, audio_out.sample_rate, kLeadKeepMs, pause_ms);
+        }
+        if (const double kept_ms = audio::frames_to_ms(mono.size(), audio_out.sample_rate);
+            raw_ms > 0 && kept_ms > 0 && segment.cost > 0) {
+            Measured now;
+            now.rtf = ms_between(started, finished) / raw_ms;
+            now.overhead_chars = (raw_ms - kept_ms) * static_cast<double>(segment.cost) / kept_ms;
+            now.native_speed = native_speed;
+            std::lock_guard lock(mutex_);
+            const auto [it, first] = measured_.try_emplace(job->model_->id, now);
+            if (!first) {
+                it->second.rtf += kMeasureSmoothing * (now.rtf - it->second.rtf);
+                it->second.overhead_chars += kMeasureSmoothing * (now.overhead_chars - it->second.overhead_chars);
+                it->second.native_speed = native_speed;
+            }
+        }
         if (!native_speed && std::fabs(request.speed - 1.0f) > 0.01f) {
             mono = audio::time_stretch(mono, audio_out.sample_rate, request.speed);
         }

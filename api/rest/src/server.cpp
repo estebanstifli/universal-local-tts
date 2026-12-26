@@ -153,6 +153,7 @@ SpeechParams parse_speech(const json & body, const char *& param) {
 
     param = nullptr;
     params.request = api::parse_synthesis(mapped, "rest");
+    params.request.streaming = params.stream;
     return params;
 }
 

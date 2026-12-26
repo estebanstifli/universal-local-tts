@@ -16,6 +16,13 @@ void float_to_s16(std::span<const float> in, std::vector<int16_t> & out, float g
 // Downmixes interleaved multi-channel float audio to mono by averaging.
 std::vector<float> downmix_to_mono(std::span<const float> interleaved, int channels);
 
+// Removes near-silence from both ends of mono float audio, keeping at most `keep_lead_ms` before
+// the first audible sample and `keep_tail_ms` after the last one. It only ever removes samples,
+// and leaves audio with nothing audible in it untouched. Models pad every utterance with silence;
+// this is what keeps that padding from piling up where two segments meet.
+void trim_silence(std::vector<float> & mono, int sample_rate, double keep_lead_ms, double keep_tail_ms,
+                  float threshold = 0.002f);
+
 // Changes the duration of mono float audio by `rate` (> 1 is faster) without changing pitch,
 // using waveform-similarity overlap-add. Used for models with no native speed control.
 std::vector<float> time_stretch(std::span<const float> mono, int sample_rate, float rate);

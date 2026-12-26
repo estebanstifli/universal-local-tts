@@ -33,6 +33,9 @@ struct SynthesisRequest {
     float speed = 1.0f;    // 1.0 = model's natural rate
     float volume = 1.0f;   // linear gain applied by the service
     Priority priority = Priority::Normal;
+    // True when the audio is played as it arrives: the text is then split so that the first
+    // audio comes early. False when only the complete result matters: fewer, longer segments.
+    bool streaming = true;
     InputFormat input_format = InputFormat::Plain;
     std::optional<int64_t> seed;
     std::map<std::string, std::string> options;  // extra engine request options

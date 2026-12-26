@@ -27,8 +27,14 @@ struct ServiceConfig {
     bool preload_default_model = false;
 
     // ---- Scheduling --------------------------------------------------------
+    // The first segment of a request is at most first_chunk_chars long and ends at the first
+    // sentence boundary after quick_start_chars, so that audio starts early. 0 disables the latter.
     int first_chunk_chars = 80;
+    int quick_start_chars = 20;
     int max_text_chars = 500000;
+    // Models pad each utterance with silence. Trim it where segments meet and leave a pause that
+    // fits the kind of break instead.
+    bool trim_segment_silence = true;
     // A job whose consumer has this much unread audio is parked until it drains to the low mark.
     int output_high_water_ms = 20000;
     int output_low_water_ms = 8000;

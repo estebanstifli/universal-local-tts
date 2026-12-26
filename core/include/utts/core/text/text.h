@@ -31,10 +31,19 @@ std::string strip_markdown(std::string_view text);
 
 // ---- Segmentation ----------------------------------------------------------
 
+// Where a segment stops, which decides how long a pause belongs after it.
+enum class Break {
+    Sentence,  // at the end of a sentence
+    Clause,    // inside a sentence, at clause punctuation
+    Word,      // inside a clause, between two words or, failing that, anywhere
+};
+
 struct Segment {
     size_t offset = 0;  // UTF-8 byte offset into the segmented text
     size_t length = 0;  // UTF-8 byte length of the span (untrimmed)
     std::string text;   // normalized text to synthesize
+    size_t cost = 0;    // how much speech it stands for, in the units budgets are measured in
+    Break ends_at = Break::Sentence;
 };
 
 // Budgets are in characters of ordinary text. Digits and symbols that are read out as words
@@ -42,8 +51,19 @@ struct Segment {
 struct SegmenterOptions {
     // Budget of the first segment. Kept short so audio starts quickly.
     size_t first_chunk_chars = 80;
-    // Budget once warmed up; it doubles from first_chunk_chars up to this.
+    // The first segment ends at the first sentence boundary once it holds this much, so a short
+    // opening sentence is heard without waiting for the ones behind it. 0 turns this off.
+    size_t quick_start_chars = 20;
+    // Largest budget of any segment.
     size_t max_chunk_chars = 240;
+    // How fast the engine is expected to be: synthesis time / audio duration. Each later segment
+    // is budgeted so that it is ready before the audio ahead of it has played out; a faster
+    // engine reaches max_chunk_chars sooner. At 0.5 the budget doubles from one segment to the
+    // next.
+    double expected_rtf = 0.5;
+    // What every inference call costs on top of its text, expressed as the amount of text that
+    // would take as long: models synthesize padding silence that is then thrown away.
+    double call_overhead_chars = 0;
 };
 
 // Splits text into sentence-aligned segments that fit the budget. Sentences longer than the

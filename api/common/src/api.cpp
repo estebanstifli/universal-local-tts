@@ -89,6 +89,10 @@ SynthesisRequest parse_synthesis(const json & params, const std::string & defaul
     else if (format == "markdown") request.input_format = InputFormat::Markdown;
     else throw Error(ErrorCode::InvalidArgument, "'input_format' must be plain or markdown");
 
+    if (const auto streaming = params.find("streaming"); streaming != params.end() && !streaming->is_null()) {
+        if (!streaming->is_boolean()) throw Error(ErrorCode::InvalidArgument, "'streaming' must be a boolean");
+        request.streaming = streaming->get<bool>();
+    }
     if (const auto seed = params.find("seed"); seed != params.end() && !seed->is_null()) {
         if (!seed->is_number_integer()) throw Error(ErrorCode::InvalidArgument, "'seed' must be an integer");
         request.seed = seed->get<int64_t>();

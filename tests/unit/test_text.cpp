@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <string>
 
 #include "utts/core/text/text.h"
@@ -24,10 +25,12 @@ std::string word_characters(std::string_view text) {
     return out;
 }
 
+// Budgets alone, without the early end of the first segment, which has its own tests.
 SegmenterOptions budget(size_t first, size_t max) {
     SegmenterOptions options;
     options.first_chunk_chars = first;
     options.max_chunk_chars = max;
+    options.quick_start_chars = 0;
     return options;
 }
 
@@ -120,16 +123,115 @@ TEST_CASE("sentences are packed up to the budget and never split when they fit")
     CHECK(segment_text(text, budget(240, 240)).size() == 1);
 }
 
-TEST_CASE("the first segment is short and the budget then doubles") {
+TEST_CASE("the first segment is short and the budget then grows up to the model's limit") {
     std::string text;
-    for (int i = 0; i < 40; ++i) text += "This is sentence number " + std::to_string(i) + " of the text. ";
+    for (int i = 0; i < 40; ++i) text += "This sentence keeps the stream going. ";  // 37 characters each
     const auto segments = segment_text(text, budget(80, 240));
     REQUIRE(segments.size() >= 4);
-    CHECK(count_code_points(segments[0].text) <= 80);
-    CHECK(count_code_points(segments[1].text) <= 160);
-    CHECK(count_code_points(segments[1].text) > 80);
-    for (size_t i = 2; i < segments.size(); ++i) CHECK(count_code_points(segments[i].text) <= 240);
-    CHECK(count_code_points(segments[2].text) > 160);
+    CHECK(count_code_points(segments[0].text) == 75);   // two sentences fit 80
+    CHECK(count_code_points(segments[1].text) == 113);  // budget 75 + 75: three
+    for (size_t i = 2; i < segments.size() - 1; ++i) CHECK(count_code_points(segments[i].text) == 227);  // six fit 240
+    CHECK(count_code_points(segments.back().text) <= 240);
+}
+
+TEST_CASE("the first segment ends with the opening sentence so that audio starts early") {
+    const std::string text = "The first sentence is here. The second sentence is here. The third sentence is here.";
+    const auto segments = texts(segment_text(text));
+    REQUIRE(segments.size() >= 2);
+    CHECK(segments[0] == "The first sentence is here.");
+
+    // An opening too short to be worth a segment of its own takes the next sentence along.
+    CHECK(texts(segment_text("Hi. This is the sentence that follows the greeting.")) ==
+          std::vector<std::string>{"Hi. This is the sentence that follows the greeting."});
+    CHECK(texts(segment_text("Hi. Good morning to you all. And this is the third sentence of the text.")).front() ==
+          "Hi. Good morning to you all.");
+
+    // Switched off, the first segment is filled up to its budget.
+    SegmenterOptions packed;
+    packed.quick_start_chars = 0;
+    CHECK(texts(segment_text(text, packed)).front() == "The first sentence is here. The second sentence is here.");
+}
+
+TEST_CASE("each segment records the kind of break it ends at") {
+    const auto breaks = [](std::string_view text, const SegmenterOptions & options) {
+        std::vector<Break> out;
+        for (const Segment & segment : segment_text(text, options)) out.push_back(segment.ends_at);
+        return out;
+    };
+    CHECK(breaks("One sentence here. Another sentence here.", budget(24, 24)) ==
+          std::vector<Break>{Break::Sentence, Break::Sentence});
+    // Too long for the budget: cut at the comma, then at the end.
+    CHECK(breaks("This part comes first, and this part comes second.", budget(30, 30)) ==
+          std::vector<Break>{Break::Clause, Break::Sentence});
+    // No punctuation to cut at: between words.
+    CHECK(breaks("these are many plain words without any punctuation at all", budget(30, 30)) ==
+          std::vector<Break>{Break::Word, Break::Sentence});
+    // Not even a space.
+    CHECK(breaks(std::string(50, 'a'), budget(30, 30)) == std::vector<Break>{Break::Word, Break::Sentence});
+}
+
+TEST_CASE("later budgets follow how fast the engine is expected to be") {
+    std::string text;
+    for (int i = 0; i < 60; ++i) text += "This sentence keeps the stream going. ";  // 37 characters each
+    const auto lengths = [&](double rtf) {
+        SegmenterOptions options;
+        options.expected_rtf = rtf;
+        std::vector<size_t> out;
+        for (const Segment & segment : segment_text(text, options)) out.push_back(count_code_points(segment.text));
+        return out;
+    };
+    // Twice as fast as playback: a segment may be as long as everything before it plus the first.
+    const auto normal = lengths(0.5);
+    REQUIRE(normal.size() >= 6);
+    CHECK(normal[0] == 37);   // the opening sentence
+    CHECK(normal[1] == 37);   // budget 37 + 37: a second sentence and its space would be 75
+    CHECK(normal[2] == 75);   // budget 37 + 74: two sentences
+    CHECK(normal[3] == 151);  // budget 37 + 149: four
+    CHECK(normal[4] == 227);  // capped at 240: six
+    CHECK(normal[5] == 227);
+    // Much faster than playback: straight to the largest segments.
+    const auto fast = lengths(0.05);
+    REQUIRE(fast.size() >= 2);
+    CHECK(fast[0] == 37);
+    CHECK(fast[1] == 227);
+    CHECK(fast.size() < normal.size());
+    // Barely faster than playback: the budget grows slowly, so segments stay short for longer.
+    const auto slow = lengths(0.9);
+    REQUIRE(slow.size() > normal.size());
+    for (size_t i = 0; i < 6; ++i) CHECK(slow[i] == 37);
+    CHECK(slow.back() <= 240);
+    // Nonsense values fall back to something sane instead of misbehaving.
+    for (const double rtf : {0.0, -1.0, 1e9, std::nan("")}) {
+        const auto any = lengths(rtf);
+        CHECK(any.size() >= 3);
+        for (const size_t length : any) CHECK(length <= 240);
+    }
+}
+
+TEST_CASE("a fixed cost per inference call slows the growth of the budget") {
+    std::string text;
+    for (int i = 0; i < 60; ++i) text += "This sentence keeps the stream going. ";  // 37 characters each
+    const auto lengths = [&](double overhead) {
+        SegmenterOptions options;
+        options.call_overhead_chars = overhead;
+        std::vector<size_t> out;
+        for (const Segment & segment : segment_text(text, options)) out.push_back(count_code_points(segment.text));
+        return out;
+    };
+    const auto free_calls = lengths(0);
+    const auto costly_calls = lengths(13);  // what Kokoro's padding amounts to
+    REQUIRE(costly_calls.size() >= 6);
+    CHECK(costly_calls[0] == 37);
+    CHECK(costly_calls[1] == 37);   // budget 37 + 37 - 13
+    CHECK(costly_calls[2] == 75);   // budget 37 + 74 - 26
+    CHECK(costly_calls[3] == 113);  // budget 37 + 149 - 39: three sentences instead of four
+    CHECK(costly_calls[4] == 227);
+    CHECK(costly_calls.size() >= free_calls.size());
+    // However costly, budgets do not drop below half the first budget.
+    const auto absurd = lengths(1e12);
+    for (size_t i = 0; i + 1 < absurd.size(); ++i) CHECK(absurd[i] == 37);
+    CHECK(lengths(std::nan("")) == free_calls);
+    CHECK(lengths(-5) == free_calls);
 }
 
 TEST_CASE("periods in abbreviations, initials, decimals and lowercase continuations do not end a sentence") {

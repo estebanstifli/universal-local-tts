@@ -216,6 +216,13 @@ private:
     uint64_t next_job_id_ = 1;
     uint64_t serve_seq_ = 0;
     ServiceMetrics metrics_;
+    // What a model has shown on this machine. Requests are planned with it.
+    struct Measured {
+        double rtf = 0;             // synthesis time / duration of the audio the model produced
+        double overhead_chars = 0;  // audio thrown away per call, as the text that much audio speaks
+        bool native_speed = false;
+    };
+    std::map<std::string, Measured> measured_;
     // Snapshot of `loaded_` for readers on other threads.
     std::vector<LoadedModelStatus> loaded_status_;
     std::vector<Clock::time_point> loaded_last_used_;

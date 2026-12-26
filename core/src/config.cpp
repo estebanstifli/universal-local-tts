@@ -92,6 +92,8 @@ ServiceConfig load_config(const std::filesystem::path & path) {
     read(root, "min_free_memory_mb", config.min_free_memory_mb);
     read(root, "preload_default_model", config.preload_default_model);
     read(root, "first_chunk_chars", config.first_chunk_chars);
+    read(root, "quick_start_chars", config.quick_start_chars);
+    read(root, "trim_segment_silence", config.trim_segment_silence);
     read(root, "max_text_chars", config.max_text_chars);
     read(root, "output_high_water_ms", config.output_high_water_ms);
     read(root, "output_low_water_ms", config.output_low_water_ms);
@@ -128,6 +130,8 @@ void save_config(const std::filesystem::path & path, const ServiceConfig & confi
     root["min_free_memory_mb"] = config.min_free_memory_mb;
     root["preload_default_model"] = config.preload_default_model;
     root["first_chunk_chars"] = config.first_chunk_chars;
+    root["quick_start_chars"] = config.quick_start_chars;
+    root["trim_segment_silence"] = config.trim_segment_silence;
     root["max_text_chars"] = config.max_text_chars;
     root["output_high_water_ms"] = config.output_high_water_ms;
     root["output_low_water_ms"] = config.output_low_water_ms;

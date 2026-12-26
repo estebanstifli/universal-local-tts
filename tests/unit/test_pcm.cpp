@@ -60,6 +60,57 @@ TEST_CASE("downmix_to_mono averages channels") {
     CHECK(audio::downmix_to_mono(stereo, 1) == stereo);
 }
 
+TEST_CASE("trim_silence removes padding beyond what it is told to keep") {
+    const int rate = 16000;
+    const std::vector<float> speech = tone(rate, 0.5, 220);
+    std::vector<float> padded(4800, 0.0f);  // 300 ms of silence
+    padded.insert(padded.end(), speech.begin(), speech.end());
+    padded.insert(padded.end(), 8000, 0.0f);  // 500 ms
+    // The tone starts and may end on a zero crossing; those samples count as silence.
+    size_t audible_begin = 0, audible_end = speech.size();
+    while (std::fabs(speech[audible_begin]) <= 0.002f) ++audible_begin;
+    while (std::fabs(speech[audible_end - 1]) <= 0.002f) --audible_end;
+    const size_t audible = audible_end - audible_begin;
+
+    std::vector<float> trimmed = padded;
+    audio::trim_silence(trimmed, rate, 10, 100);
+    CHECK(trimmed.size() == 160 + audible + 1600);
+    CHECK(trimmed[160] == speech[audible_begin]);  // nothing audible was touched
+    CHECK(trimmed[160 + audible - 1] == speech[audible_end - 1]);
+
+    // It never adds samples: asking to keep more than there is keeps what there is.
+    std::vector<float> generous = padded;
+    audio::trim_silence(generous, rate, 1000, 1000);
+    CHECK(generous == padded);
+
+    // Faint noise below the threshold is silence too; anything above it is not.
+    std::vector<float> noisy = padded;
+    noisy[100] = 0.001f;
+    noisy[noisy.size() - 100] = -0.001f;
+    audio::trim_silence(noisy, rate, 0, 0);
+    CHECK(noisy.size() == audible);
+    std::vector<float> click = padded;
+    click[100] = 0.1f;
+    audio::trim_silence(click, rate, 0, 0);
+    CHECK(click.size() == 4800 - 100 + audible_end);
+}
+
+TEST_CASE("trim_silence leaves alone what it cannot judge") {
+    std::vector<float> silence(1000, 0.0f);
+    audio::trim_silence(silence, 16000, 0, 0);
+    CHECK(silence.size() == 1000);
+    std::vector<float> empty;
+    audio::trim_silence(empty, 16000, 0, 0);
+    CHECK(empty.empty());
+    std::vector<float> one = {0.5f};
+    audio::trim_silence(one, 16000, 0, 0);
+    CHECK(one == std::vector<float>{0.5f});
+    std::vector<float> bad_rate(100, 0.0f);
+    bad_rate[50] = 0.5f;
+    audio::trim_silence(bad_rate, 0, 0, 0);
+    CHECK(bad_rate.size() == 100);
+}
+
 TEST_CASE("time_stretch changes duration and keeps pitch") {
     constexpr int kRate = 24000;
     const std::vector<float> input = tone(kRate, 2.0, 220.0);

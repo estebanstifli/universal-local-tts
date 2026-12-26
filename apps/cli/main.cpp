@@ -275,6 +275,7 @@ int speak(const Options & options) {
     // Someone is waiting to hear this, unless it only goes to a file.
     params["priority"] = !options.priority.empty() ? options.priority : (options.no_play ? "normal" : "interactive");
     if (options.markdown || ends_with(options.file, ".md")) params["input_format"] = "markdown";
+    if (options.no_play) params["streaming"] = false;  // only the file matters: fewer, longer segments
 
     const bool play = !options.no_play;
     const bool save = !options.out.empty();

@@ -35,6 +35,8 @@ struct FakeEngineState {
     std::string fail_load_family;   // load_model throws for this family
     size_t max_text_bytes = 0;      // synthesize rejects longer text at once, like a fixed-size model; 0 = no limit
     bool gate_closed = false;       // synthesize blocks while true
+    size_t lead_silence_frames = 0; // silence before and after the tone, as real models produce
+    size_t tail_silence_frames = 0;
 
     // Observations.
     std::vector<EngineRequest> calls;
@@ -99,9 +101,12 @@ public:
         bool fail = false;
         bool too_long = false;
         int channels = 1;
+        size_t lead = 0, tail = 0;
         {
             std::lock_guard lock(state_->mutex);
             state_->in_synthesis -= 1;
+            lead = state_->lead_silence_frames;
+            tail = state_->tail_silence_frames;
             fail = !state_->fail_on_text.empty() && request.text.find(state_->fail_on_text) != std::string::npos;
             too_long = state_->max_text_bytes > 0 && request.text.size() > state_->max_text_bytes;
             channels = state_->channels;
@@ -113,12 +118,14 @@ public:
         audio.sample_rate = FakeEngineState::kSampleRate;
         audio.channels = channels;
         const size_t frames = request.text.size() * FakeEngineState::kFramesPerByte;
-        audio.samples.resize(frames * static_cast<size_t>(channels));
+        audio.samples.assign((lead + frames + tail) * static_cast<size_t>(channels), 0.0f);
         // A 220 Hz tone, so time-stretching has a periodic signal to work on.
         for (size_t i = 0; i < frames; ++i) {
             const float value = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * static_cast<double>(i) /
                                                                    FakeEngineState::kSampleRate));
-            for (int c = 0; c < channels; ++c) audio.samples[i * static_cast<size_t>(channels) + static_cast<size_t>(c)] = value;
+            for (int c = 0; c < channels; ++c) {
+                audio.samples[(lead + i) * static_cast<size_t>(channels) + static_cast<size_t>(c)] = value;
+            }
         }
         return audio;
     }

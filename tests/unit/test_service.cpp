@@ -596,3 +596,110 @@ TEST_CASE("cancelling while a rejected segment is being retried stops the retrie
     // The rejected attempt, then at most the first accepted part before the cancel is noticed.
     CHECK(f.state->call_count() <= 4);
 }
+
+TEST_CASE("a request that is played as it arrives gets its opening sentence as a segment of its own") {
+    Fixture f;
+    const std::string text = "One two three four five. Six seven.";  // fits one 40-character segment
+    const auto segments_for = [&](bool streaming, Priority priority) {
+        SynthesisRequest request;
+        request.text = text;
+        request.streaming = streaming;
+        request.priority = priority;
+        const Drained out = drain(*f.service->submit(std::move(request)));
+        REQUIRE(out.finished);
+        std::vector<std::string> texts;
+        for (const SegmentInfo & segment : out.segments) texts.push_back(segment.text);
+        return texts;
+    };
+    CHECK(segments_for(true, Priority::Interactive) == std::vector<std::string>{"One two three four five.", "Six seven."});
+    CHECK(segments_for(true, Priority::Normal) == std::vector<std::string>{"One two three four five.", "Six seven."});
+    // Nobody is listening meanwhile: one inference instead of two.
+    CHECK(segments_for(false, Priority::Normal) == std::vector<std::string>{text});
+    CHECK(segments_for(true, Priority::Batch) == std::vector<std::string>{text});
+}
+
+TEST_CASE("the opening-sentence rule can be switched off in the configuration") {
+    ServiceConfig config;
+    config.quick_start_chars = 0;
+    Fixture f(config);
+    const Drained out = drain(*f.say("One two three four five. Six seven."));
+    REQUIRE(out.finished);
+    CHECK(out.segments.size() == 1);
+}
+
+TEST_CASE("later requests are planned for the speed the model has shown") {
+    Fixture f;
+    // 10 ms of audio per byte, so a quarter of a second per call is slower than playback for the
+    // 24-byte opening sentence and about 0.6 of it for the 39-byte one.
+    f.state->synth_delay = 250ms;
+    const std::string text = "One two three four five. Six seven eight nine ten eleven twelve.";
+    const Drained first = drain(*f.say(text));
+    REQUIRE(first.finished);
+    // Nothing measured yet: planned for an engine twice as fast as playback.
+    CHECK(first.segments.size() == 2);
+    // Now known to be barely real-time: the second sentence no longer fits the budget.
+    const Drained second = drain(*f.say(text));
+    REQUIRE(second.finished);
+    CHECK(second.segments.size() == 3);
+    CHECK(second.segments.front().text == "One two three four five.");
+}
+
+
+TEST_CASE("silence the model pads its audio with is trimmed to a pause that fits the break") {
+    const size_t per_ms = FakeEngineState::kSampleRate / 1000;
+    const auto run = [&](const std::string & text, ServiceConfig config = {}) {
+        Fixture f(config);
+        f.state->lead_silence_frames = 300 * per_ms;
+        f.state->tail_silence_frames = 600 * per_ms;
+        Drained out = drain(*f.say(text));
+        REQUIRE(out.finished);
+        REQUIRE(out.error == ErrorCode::Ok);
+        return out;
+    };
+    // What the tone of a segment lasts, give or take the samples at its zero crossings.
+    const auto tone_ms = [](const SegmentInfo & segment) { return static_cast<double>(segment.text.size()) * 10.0; };
+    const auto silence_ms = [&](const SegmentInfo & segment) {
+        return static_cast<double>(segment.audio_frames) / static_cast<double>(per_ms) - tone_ms(segment);
+    };
+
+    // Two sentences, each a segment: a sentence pause between them, a short tail at the end.
+    const Drained sentences = run("One two three four five. Six seven eight nine ten.");
+    REQUIRE(sentences.segments.size() == 2);
+    CHECK(silence_ms(sentences.segments[0]) == doctest::Approx(15 + 320).epsilon(0.01));
+    CHECK(silence_ms(sentences.segments[1]) == doctest::Approx(15 + 150).epsilon(0.01));
+
+    // One sentence too long for a segment: cut at the comma, with a clause pause.
+    const Drained clauses = run("This part comes first for sure, and this part comes second.");
+    REQUIRE(clauses.segments.size() == 2);
+    CHECK(silence_ms(clauses.segments[0]) == doctest::Approx(15 + 130).epsilon(0.02));
+
+    // Cut between words: next to nothing.
+    const Drained words = run("these are many plain words without any punctuation at all so there");
+    REQUIRE(words.segments.size() >= 2);
+    CHECK(silence_ms(words.segments[0]) == doctest::Approx(15 + 25).epsilon(0.05));
+
+    // Switched off, the audio is passed through as the model made it.
+    ServiceConfig untouched;
+    untouched.trim_segment_silence = false;
+    const Drained raw = run("One two three four five. Six seven eight nine ten.", untouched);
+    REQUIRE(raw.segments.size() == 2);
+    CHECK(silence_ms(raw.segments[0]) == doctest::Approx(900));
+    CHECK(silence_ms(raw.segments[1]) == doctest::Approx(900));
+}
+
+TEST_CASE("pauses between segments shrink with the speed when the model applies it") {
+    const size_t per_ms = FakeEngineState::kSampleRate / 1000;
+    Fixture f;
+    f.state->native_speed = true;
+    f.state->lead_silence_frames = 300 * per_ms;
+    f.state->tail_silence_frames = 600 * per_ms;
+    SynthesisRequest request;
+    request.text = "One two three four five. Six seven eight nine ten.";
+    request.speed = 2.0f;
+    const Drained out = drain(*f.service->submit(std::move(request)));
+    REQUIRE(out.finished);
+    REQUIRE(out.segments.size() == 2);
+    const double silence = static_cast<double>(out.segments[0].audio_frames) / static_cast<double>(per_ms) -
+                           static_cast<double>(out.segments[0].text.size()) * 10.0;
+    CHECK(silence == doctest::Approx(15 + 160).epsilon(0.01));
+}
