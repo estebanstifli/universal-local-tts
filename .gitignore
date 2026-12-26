@@ -1,0 +1,23 @@
+# Build output
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+
+# Reference clones used for research; see docs/research/
+/references/
+
+# Local models and caches
+/models/
+*.gguf
+*.wav
+!tests/data/*.wav
+
+# Editors and OS
+.vs/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+__pycache__/
