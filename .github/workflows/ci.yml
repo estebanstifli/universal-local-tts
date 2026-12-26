@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The audio.cpp commit the project is developed and tested against. It is upstream
+  # 0xShug0/audio.cpp at 76364fe plus eight commits that only add the Chotu-TTS community model.
+  AUDIOCPP_REPOSITORY: estebanstifli/audio.cpp
+  AUDIOCPP_REF: def3c5f0a9eafcb1d9d73524cc1c04b3b1cd2220
+
+jobs:
+  # Everything that does not need the engine library: core, IPC and REST servers, SDK, CLI,
+  # with the unit and transport tests. Fast, and the first signal on every platform.
+  core:
+    name: Core, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build.ps1 -NoService -Test
+
+      - name: Build and test (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh scripts/build.sh --no-service --test
+
+  # The whole service on top of the real engine, with the integration tests synthesizing speech
+  # with the default model. The engine library and the model are cached.
+  service:
+    name: Service with audio.cpp, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            cpu_arch: avx2
+          - os: ubuntu-24.04
+            cpu_arch: avx2
+          - os: macos-15
+            cpu_arch: baseline
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the engine library
+        id: engine
+        uses: actions/cache@v4
+        with:
+          path: build/engine
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu_arch }}-${{ env.AUDIOCPP_REF }}-${{ hashFiles('scripts/build-audiocpp.ps1', 'scripts/build-audiocpp.sh') }}
+
+      - name: Check out audio.cpp
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.AUDIOCPP_REPOSITORY }}
+          ref: ${{ env.AUDIOCPP_REF }}
+          path: audio.cpp-src
+
+      - name: Build the engine library (Windows)
+        if: steps.engine.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/build-audiocpp.ps1 -Source audio.cpp-src -CpuArch ${{ matrix.cpu_arch }} -OutDir build/engine
+          Remove-Item -Recurse -Force build/engine/_build
+
+      - name: Build the engine library (Linux, macOS)
+        if: steps.engine.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        run: |
+          sh scripts/build-audiocpp.sh --source audio.cpp-src --cpu-arch ${{ matrix.cpu_arch }} \
+            --out build/engine --build-dir "$RUNNER_TEMP/audiocpp-build"
+
+      - name: Restore the model
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ hashFiles('catalog/models.json') }}
+
+      - name: Download the model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: python3 scripts/fetch_model.py --models-dir models
+
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test -AudioCppRoot build/engine -ModelsDir models
+
+      - name: Build and test (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
