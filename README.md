@@ -1,5 +1,7 @@
 # Universal Local TTS
 
+[![CI](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml/badge.svg)](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml)
+
 Servicio de voz local, libre y multiplataforma construido sobre
 [audio.cpp](https://github.com/0xShug0/audio.cpp): un único proceso por usuario carga los modelos
 neuronales una sola vez y los ofrece a todo el equipo por IPC local, por una API REST compatible
@@ -7,7 +9,8 @@ con OpenAI y, más adelante, como voces nativas del sistema operativo. Sin telem
 sin conexión una vez instalados los modelos.
 
 > **Estado: fase 1 de 7 terminada.** Hoy existen y están probados el servicio, la línea de
-> órdenes, la API REST y el SDK, en Windows y en Linux. **Todavía no existen** la aplicación de
+> órdenes, la API REST y el SDK, en Windows y en Linux; en macOS compila y pasa las pruebas en
+> CI, sin que nadie lo haya usado en un Mac. **Todavía no existen** la aplicación de
 > escritorio, el lector de texto seleccionado, las voces SAPI 5, el módulo de Speech Dispatcher,
 > la extensión de macOS ni el instalador. El detalle está en [PROGRESS.md](PROGRESS.md) y lo
 > probado en cada plataforma en [COMPATIBILITY.md](COMPATIBILITY.md).
@@ -16,9 +19,9 @@ sin conexión una vez instalados los modelos.
 
 - **`utts-service`**: una instancia por usuario. Carga el modelo al primer uso, lo comparte entre
   todos los clientes, lo descarga tras un rato sin uso y devuelve la memoria.
-- **Síntesis en streaming**: el texto se trocea para que el primer audio llegue pronto (1,2 s para
-  una primera frase corta en un Ryzen 9 3900XT, solo con CPU) y el resto se sintetiza mientras
-  suena lo anterior.
+- **Síntesis en streaming**: el texto se trocea para que el primer audio llegue pronto (entre
+  1,2 y 1,5 s según lo larga que sea la primera frase, en un Ryzen 9 3900XT y solo con CPU) y el
+  resto se sintetiza mientras suena lo anterior.
 - **Cancelación inmediata** para quien escucha, prioridades (interactiva, normal, por lotes) y
   reparto por turnos entre peticiones simultáneas.
 - **`utts`**: línea de órdenes que habla, guarda WAV, lista voces y modelos y gestiona el servicio.
@@ -99,7 +102,18 @@ La reproducción por altavoz en Linux no se ha probado; `--no-play -o` escribe u
 `sh scripts/build.sh --no-service --test` compila y prueba todo lo que no necesita el motor
 (núcleo, servidores IPC y REST, SDK, CLI) sin haber compilado audio.cpp.
 
-En macOS los mismos guiones deberían servir, pero **no se ha compilado ni probado nunca**.
+## macOS
+
+Los mismos guiones de Linux compilan el motor y el proyecto en macOS, y las tres suites de
+pruebas, con síntesis real de Kokoro, pasan en el ejecutor `macos-15` (arm64) de GitHub Actions.
+**Nadie lo ha usado en un Mac:** no se ha arrancado `utts-service` allí ni se ha reproducido
+audio. El motor se compila sin Metal.
+
+## Integración continua
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) compila y prueba cada cambio en Windows,
+Linux y macOS: por un lado todo lo que no necesita el motor y por otro el servicio completo, que
+compila audio.cpp, descarga Kokoro y ejecuta las pruebas de audio real.
 
 ## Configuración
 

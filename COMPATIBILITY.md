@@ -15,15 +15,23 @@ Leyenda: ✅ probado · 🟡 parcial, con la salvedad indicada · ⬜ sin probar
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Ubuntu 24.04 x64 **en WSL2** (g++ 13.3) | ✅ | ✅ 74 + 81 | ✅ 11 casos | ✅ CLI, REST, SDK | ⬜ |
 | Linux en hardware real, con escritorio | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| macOS (arm64, x86_64) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Windows Server 2022 x64 **en CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 casos | ⬜ | — |
+| Ubuntu 24.04 x64 **en CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 casos | ⬜ | — |
+| macOS 15 arm64 **en CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 casos | ⬜ | ⬜ |
+| macOS en un Mac real | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| macOS x86_64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 Notas:
 
 - La máquina de pruebas es una sola: Ryzen 9 3900XT, 32 GB, Windows 10 Home. Linux se probó en
   WSL2 sobre esa misma máquina, que valida el compilador, la biblioteca estándar, los sockets Unix
   y el motor, pero **no** un escritorio Linux, PipeWire ni PulseAudio.
-- macOS no se ha compilado nunca. El código POSIX es común con Linux y hay ramas específicas de
-  macOS (rutas, `_NSGetExecutablePath`) escritas sin poder ejecutarlas.
+- «En CI» son los ejecutores de GitHub Actions, que compilan el motor, descargan Kokoro y pasan
+  las tres suites en cada cambio. Las pruebas usan los servidores IPC y REST reales y sintetizan
+  audio, pero dentro del proceso de pruebas: allí no se arranca `utts-service` ni se usa `utts`.
+- **macOS solo se ha ejecutado en ese ejecutor.** Nadie ha arrancado el servicio en un Mac ni ha
+  oído audio en uno. La primera ejecución destapó que en macOS no se medía la memoria privada
+  del proceso; está corregido y comprobado en la siguiente.
 - «Servicio de extremo a extremo» significa: arrancar `utts-service`, sintetizar con `utts`, con
   el ejemplo del SDK y por REST, comprobar el rechazo de un `Origin` ajeno y de una llamada de
   gestión sin token, comprobar que una segunda instancia se niega a arrancar, descargar el modelo
@@ -34,7 +42,9 @@ Notas:
 | Backend | Estado |
 |---|---|
 | CPU (x86-64) | ✅ en Windows y en Linux/WSL2, con la biblioteca del motor compilada para la CPU local |
-| CPU, compilación portable (`avx2`, `baseline`) | ⬜ los guiones la permiten; no se ha medido |
+| CPU (x86-64), compilación portable `avx2` | ✅ en CI, en Windows y en Linux: pasan las pruebas de audio real. Velocidad solo de una ejecución, en [BENCHMARKS.md](BENCHMARKS.md) |
+| CPU (arm64), compilación `baseline` | ✅ en CI, en macOS, sin Metal ni OpenMP |
+| CPU (x86-64), compilación `baseline` | ⬜ |
 | CUDA | ⬜ el equipo tiene una RTX 3070 y el toolkit, pero no se ha compilado el motor con CUDA |
 | Vulkan | ⬜ |
 | Metal | ⬜ |
@@ -68,7 +78,7 @@ oído**.
 | Windows PowerShell 5.1 | ✅ incluida una petición con eñes y acentos, enviada como UTF-8 |
 | PowerShell 7 | ⬜ |
 | C++ con cpp-httplib | ✅ |
-| SDK propio en C y C++ | ✅ en Windows y en Linux/WSL2 |
+| SDK propio en C y C++ | ✅ en Windows y en Linux/WSL2; en macOS solo sus pruebas en CI |
 | Un navegador web | 🟡 las reglas de `Origin`, `Sec-Fetch-Site` y preflight están probadas con peticiones construidas a mano, no con un navegador real |
 
 Diferencia conocida con OpenAI: `mp3`, `opus`, `aac` y `flac` se responden en WAV (con la cabecera

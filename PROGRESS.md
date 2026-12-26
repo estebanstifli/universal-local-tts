@@ -13,9 +13,9 @@ y sus criterios están en [PLAN.md](PLAN.md).
 | 2 Lector universal en Windows (Qt) | Sin empezar |
 | 3 SAPI 5 | Sin empezar |
 | 4 Gestión avanzada | Empezada: parte del trabajo se adelantó en la fase 1 |
-| 5 Linux | Empezada: núcleo y servicio validados en WSL2; nada de escritorio |
-| 6 macOS | Sin empezar; nunca se ha compilado |
-| 7 Distribución | Sin empezar |
+| 5 Linux | Empezada: núcleo y servicio validados en WSL2 y en CI; nada de escritorio |
+| 6 macOS | Empezada: núcleo y servicio compilan y pasan las pruebas en CI (arm64); nada de la extensión |
+| 7 Distribución | Empezada: CI en las tres plataformas y documentación de la API; ni instalador ni paquetes |
 
 **Pruebas automáticas, última ejecución:**
 
@@ -24,6 +24,10 @@ y sus criterios están en [PLAN.md](PLAN.md).
 | `unit` | Texto, audio, catálogo, configuración y el planificador con un motor de prueba | 74 casos, 1245 comprobaciones | igual |
 | `api` | Servidores IPC y REST reales, reglas de acceso, SDK | 81 casos, 1019 comprobaciones | igual |
 | `integration` | audio.cpp y Kokoro reales: 8 idiomas, velocidad, streaming, cancelación, descarga de memoria | 11 casos, 409 comprobaciones | igual |
+
+Las tres suites pasan además en GitHub Actions, en `windows-2022`, `ubuntu-24.04` y `macos-15`
+(arm64), con el motor compilado allí y el modelo descargado por `scripts/fetch_model.py`
+([flujo](.github/workflows/ci.yml), commit `26ea67d`).
 
 ## Fase 0 — Investigación
 
@@ -51,7 +55,7 @@ y sus criterios están en [PLAN.md](PLAN.md).
 | CLI `utts` | Hecho con una salvedad | Habla, guarda WAV y gestiona el servicio. **Salvedad 1:** la reproducción por altavoz se ejecutó contra el dispositivo real pero nadie la ha escuchado |
 | Audio real | Hecho | Suite `integration`: audio no silencioso y de duración plausible en los ocho idiomas |
 | Modelo compartido | Hecho | Dos clientes simultáneos, una sola carga en las métricas |
-| Benchmarks iniciales | Hecho | [BENCHMARKS.md](BENCHMARKS.md) |
+| Benchmarks iniciales | Hecho | [BENCHMARKS.md](BENCHMARKS.md): carga, primer audio, RTF, parones, memoria y cancelación con 1 a 12 hilos |
 | Documentación de la API | Hecho (adelantado de la fase 7) | [docs/api/](docs/api/README.md): OpenAPI y ejemplos en cinco lenguajes, todos ejecutados |
 
 **Salvedad 2:** la calidad de la voz no la ha juzgado nadie de oído. Las pruebas miden que hay
@@ -68,6 +72,9 @@ Trabajo de la fase 1 que no estaba en el plan y salió de medir:
   antes.
 - **El primer audio tardaba 2,5 s** en un texto corto de tres frases; ahora 1,25 s, porque el
   primer fragmento es la primera frase y los siguientes se dimensionan según la velocidad medida.
+- **Con 2 hilos la lectura en streaming se entrecorta** aunque el motor llegue justo al tiempo
+  real: 13,9 s de parones en un párrafo de 641 caracteres. Medido y **sin corregir**; ver
+  [BENCHMARKS.md](BENCHMARKS.md). A partir de 4 hilos no hay parones.
 - La tubería con nombre de Windows no notificaba el cierre al otro extremo, y el servidor REST
   compartía su puerto con quien lo pidiera. Ambos corregidos y con prueba.
 
@@ -113,6 +120,22 @@ Trabajo de la fase 1 que no estaba en el plan y salió de medir:
 | Lector universal | Sin empezar |
 | Audio por PipeWire, PulseAudio o ALSA | Sin probar |
 
+## Fase 6 — macOS (adelantado)
+
+| Tarea | Estado |
+|---|---|
+| Núcleo y servicio | Hecho en CI: compila con AppleClang 17 y pasa las tres suites en `macos-15` (arm64), con audio real. Sin probar en un Mac: nadie ha arrancado el servicio ni oído audio |
+| Extensión `AVSpeechSynthesisProviderAudioUnit` | Sin empezar |
+| Firma y notarización | Sin empezar |
+
+## Fase 7 — Distribución (adelantado)
+
+| Tarea | Estado |
+|---|---|
+| CI | Hecho: compilación y pruebas en las tres plataformas en cada cambio. Sin releases desde etiquetas |
+| Documentación de la API | Hecho en la fase 1 |
+| Instalador de Windows, paquetes de Linux y macOS | Sin empezar |
+
 ## Lo siguiente
 
 1. Escuchar el resultado: es la única comprobación de la fase 1 que una máquina no puede hacer.
@@ -130,3 +153,6 @@ Trabajo de la fase 1 que no estaba en el plan y salió de medir:
 - Sin eventos de palabra: el motor no da tiempos por palabra. Solo fronteras de fragmento.
 - Las voces japonesas de Kokoro están excluidas.
 - El recorte de silencios está ajustado con Kokoro; con otro modelo habrá que revisarlo.
+- En un equipo que vaya cerca del tiempo real la lectura en streaming se entrecorta: el
+  planificador mantiene los fragmentos pequeños y cada uno paga el coste fijo de una llamada al
+  motor.

@@ -329,7 +329,11 @@ paths:
                     properties:
                       resident_mb: {type: number}
                       peak_resident_mb: {type: number}
-                      private_mb: {type: number}
+                      private_mb:
+                        type: number
+                        description: >-
+                          Memory that belongs to the service alone: the commit charge on Windows,
+                          the data segment size on Linux, the physical footprint on macOS.
                   system:
                     type: object
                     properties:
