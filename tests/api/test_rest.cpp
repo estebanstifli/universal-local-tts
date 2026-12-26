@@ -167,6 +167,7 @@ TEST_CASE("rest: speech returns a complete WAV file, with OpenAI's model and voi
     CHECK(result->get_header_value("Content-Type") == "audio/wav");
     CHECK(result->get_header_value("X-UTTS-Model") == "alpha");
     CHECK(result->get_header_value("X-UTTS-Voice") == "ann");
+    CHECK(std::stoull(result->get_header_value("X-UTTS-Request-Id")) > 0);
     CHECK(result->get_header_value("X-UTTS-Sample-Rate") == "16000");
     CHECK(result->get_header_value("X-UTTS-Format") == "wav");
     CHECK_FALSE(result->has_header("X-UTTS-Format-Fallback"));
@@ -696,4 +697,52 @@ TEST_CASE("rest: the cancel endpoint stops a running request") {
     REQUIRE(speaking.wait_for(5s) == std::future_status::ready);
     CHECK(speaking.get() == 499);
     t.f.state->open_gate();
+}
+
+TEST_CASE("rest: a streaming request can be cancelled by the id in its response headers") {
+    RestFixture t;
+    t.f.state->synth_delay = 50ms;
+    std::string text;
+    for (int i = 0; i < 60; ++i) text += "This sentence keeps the stream going. ";
+
+    std::promise<std::string> id_promise;
+    auto id_future = id_promise.get_future();
+    size_t received = 0;
+    auto streaming = std::async(std::launch::async, [&] {
+        httplib::Client client("127.0.0.1", t.port());
+        client.set_read_timeout(15s);
+        httplib::Request request;
+        request.method = "POST";
+        request.path = kSpeech;
+        request.set_header("Content-Type", kJson);
+        request.body = json{{"input", text}, {"response_format", "pcm"}}.dump();
+        request.response_handler = [&](const httplib::Response & response) {
+            id_promise.set_value(response.get_header_value("X-UTTS-Request-Id"));
+            return true;
+        };
+        request.content_receiver = [&](const char *, size_t size, uint64_t, uint64_t) {
+            received += size;
+            return true;
+        };
+        httplib::Response response;
+        httplib::Error error = httplib::Error::Success;
+        client.send(request, response, error);
+        return response.status;
+    });
+
+    REQUIRE(id_future.wait_for(5s) == std::future_status::ready);
+    const uint64_t id = std::stoull(id_future.get());
+    Http http(t);
+    const auto other = http.post("/api/cancel", {{"id", id + 1000}}, bearer());
+    REQUIRE(other);
+    CHECK(json::parse(other->body).value("cancelled", 1) == 0);
+    const auto result = http.post("/api/cancel", {{"id", id}}, bearer());
+    REQUIRE(result);
+    CHECK(json::parse(result->body).value("cancelled", 0) == 1);
+
+    REQUIRE(streaming.wait_for(5s) == std::future_status::ready);
+    CHECK(streaming.get() == 200);  // the status was sent with the first audio; the stream just ends
+    CHECK(received > 0);
+    CHECK(t.api.metrics()["requests"].value("cancelled", 0) == 1);
+    CHECK(t.f.state->call_count() < 20);  // far fewer than the segments the text was planned into
 }

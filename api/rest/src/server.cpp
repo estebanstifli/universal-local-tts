@@ -209,7 +209,7 @@ struct Server::Impl {
     static json parse_body(const httplib::Request & request) {
         if (request.body.empty()) return json::object();
         json body = json::parse(request.body, nullptr, false);
-        if (body.is_discarded()) throw Error(ErrorCode::InvalidArgument, "the request body is not valid JSON");
+        if (body.is_discarded()) throw Error(ErrorCode::InvalidArgument, "the request body is not valid JSON encoded as UTF-8");
         return body;
     }
 };
@@ -252,7 +252,7 @@ void Server::Impl::configure() {
             response.set_header("Access-Control-Allow-Origin", verdict.allow_origin);
             response.set_header("Vary", "Origin");
             response.set_header("Access-Control-Expose-Headers",
-                                "X-UTTS-Model, X-UTTS-Voice, X-UTTS-Sample-Rate, X-UTTS-Format");
+                                "X-UTTS-Request-Id, X-UTTS-Model, X-UTTS-Voice, X-UTTS-Sample-Rate, X-UTTS-Format");
         }
         if (verdict.status != 200) {
             if (verdict.status == 401) response.set_header("WWW-Authenticate", "Bearer");
@@ -384,6 +384,8 @@ void Server::Impl::speech(const httplib::Request & request, httplib::Response & 
         set_error(response, 400, std::string("invalid JSON: ") + e.what(), "invalid_argument");
         return;
     }
+    // What POST /api/cancel takes. A streaming client has it as soon as the first audio arrives.
+    response.set_header("X-UTTS-Request-Id", std::to_string(stream->job->id()));
     response.set_header("X-UTTS-Model", stream->job->model_id());
     response.set_header("X-UTTS-Voice", stream->job->voice().id);
     if (!stream->params.requested_format.empty() && stream->params.requested_format != stream->params.format) {
