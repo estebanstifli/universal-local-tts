@@ -1,0 +1,229 @@
+#include <doctest/doctest.h>
+
+#include <string>
+
+#include "utts/core/text/text.h"
+
+using namespace utts::text;
+
+namespace {
+
+std::vector<std::string> texts(const std::vector<Segment> & segments) {
+    std::vector<std::string> out;
+    for (const Segment & segment : segments) out.push_back(segment.text);
+    return out;
+}
+
+// Letters and digits only: what must survive segmentation untouched and in order.
+std::string word_characters(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (std::isalnum(byte) || byte >= 0x80) out.push_back(c);
+    }
+    return out;
+}
+
+SegmenterOptions budget(size_t first, size_t max) {
+    SegmenterOptions options;
+    options.first_chunk_chars = first;
+    options.max_chunk_chars = max;
+    return options;
+}
+
+}  // namespace
+
+TEST_CASE("utf-8 decoding and repair") {
+    char32_t cp = 0;
+    CHECK(decode_utf8("ñ", 0, cp) == 2);
+    CHECK(cp == 0x00F1);
+    CHECK(decode_utf8("€", 0, cp) == 3);
+    CHECK(cp == 0x20AC);
+    CHECK(decode_utf8("😀", 0, cp) == 4);
+    CHECK(cp == 0x1F600);
+
+    // Invalid input always advances by one byte and yields U+FFFD.
+    CHECK(decode_utf8("\xFF", 0, cp) == 1);
+    CHECK(cp == 0xFFFD);
+    CHECK(decode_utf8("\xC3", 0, cp) == 1);  // truncated sequence
+    CHECK(cp == 0xFFFD);
+    CHECK(decode_utf8("\xC0\x80", 0, cp) == 1);  // overlong encoding
+    CHECK(cp == 0xFFFD);
+    CHECK(decode_utf8("\xED\xA0\x80", 0, cp) == 1);  // UTF-16 surrogate
+    CHECK(cp == 0xFFFD);
+
+    CHECK(sanitize_utf8("a\xFF" "b") == "a\xEF\xBF\xBD" "b");
+    CHECK(sanitize_utf8("señor") == "señor");
+    CHECK(count_code_points("ñandú") == 5);
+    CHECK(count_code_points("") == 0);
+
+    std::string out;
+    append_utf8(out, 0x00F1);
+    append_utf8(out, 0x1F600);
+    CHECK(out == "ñ😀");
+}
+
+TEST_CASE("normalize_for_speech cleans whitespace and typography") {
+    CHECK(normalize_for_speech("  Hello \n\t world  ") == "Hello world");
+    CHECK(normalize_for_speech("a\xC2\xA0" "b") == "a b");               // no-break space
+    CHECK(normalize_for_speech("a\xE2\x80\x8B" "b") == "ab");            // zero-width space
+    CHECK(normalize_for_speech("\xEF\xBB\xBFhello") == "hello");         // byte-order mark
+    CHECK(normalize_for_speech("“Hi” it’s") == "\"Hi\" it's");
+    CHECK(normalize_for_speech("bell\x07 rings") == "bell rings");
+    CHECK(normalize_for_speech("") == "");
+    CHECK(normalize_for_speech(" \n ") == "");
+}
+
+TEST_CASE("strip_markdown keeps the words and drops the markup") {
+    CHECK(strip_markdown("# Title\n\nSome **bold** and _italic_ text.") == "Title.\n\nSome bold and italic text.");
+    CHECK(strip_markdown("## Already ends.") == "Already ends.");
+    CHECK(strip_markdown("See [the docs](https://example.com/x) now.") == "See the docs now.");
+    CHECK(strip_markdown("![alt text](pic.png)") == "alt text");
+    CHECK(strip_markdown("Before\n```cpp\nint x = 1;\n```\nAfter") == "Before\nAfter");
+    CHECK(strip_markdown("use my_var_name here") == "use my_var_name here");
+    CHECK(strip_markdown("2 * 3 is six") == "2 * 3 is six");
+    CHECK(strip_markdown("- one\n- two\n* three") == "one\ntwo\nthree");
+    CHECK(strip_markdown("- [x] done\n- [ ] pending") == "done\npending");
+    CHECK(strip_markdown("> quoted text") == "quoted text");
+    CHECK(strip_markdown("| A | B |\n|---|---|\n| 1 | 2 |") == "A, B\n\n1, 2");
+    CHECK(strip_markdown("call `foo()` now") == "call foo() now");
+    CHECK(strip_markdown("&lt;tag&gt; &#65;&#x42; &amp; more") == "<tag> AB & more");
+    CHECK(strip_markdown("R&D budget") == "R&D budget");
+    CHECK(strip_markdown("<b>bold</b> and <i>italic</i>") == "bold and italic");
+    CHECK(strip_markdown("a < b and b > a") == "a < b and b > a");
+    CHECK(strip_markdown("visit <https://example.com>") == "visit https://example.com");
+    CHECK(strip_markdown("~~gone~~ stays") == "gone stays");
+    CHECK(strip_markdown("") == "");
+}
+
+TEST_CASE("segment_text returns nothing for blank input") {
+    CHECK(segment_text("").empty());
+    CHECK(segment_text("  \n\t ").empty());
+}
+
+TEST_CASE("a short text is one segment with exact offsets") {
+    const auto segments = segment_text("  Hello world.  ");
+    REQUIRE(segments.size() == 1);
+    CHECK(segments[0].text == "Hello world.");
+    CHECK(segments[0].offset == 2);
+    CHECK(segments[0].length == 12);
+}
+
+TEST_CASE("sentences are packed up to the budget and never split when they fit") {
+    const std::string text = "The first sentence is here. The second sentence is here. The third sentence is here.";
+    CHECK(texts(segment_text(text, budget(40, 40))) ==
+          std::vector<std::string>{"The first sentence is here.", "The second sentence is here.",
+                                   "The third sentence is here."});
+    CHECK(texts(segment_text(text, budget(60, 60))) ==
+          std::vector<std::string>{"The first sentence is here. The second sentence is here.",
+                                   "The third sentence is here."});
+    CHECK(segment_text(text, budget(240, 240)).size() == 1);
+}
+
+TEST_CASE("the first segment is short and the budget then doubles") {
+    std::string text;
+    for (int i = 0; i < 40; ++i) text += "This is sentence number " + std::to_string(i) + " of the text. ";
+    const auto segments = segment_text(text, budget(80, 240));
+    REQUIRE(segments.size() >= 4);
+    CHECK(count_code_points(segments[0].text) <= 80);
+    CHECK(count_code_points(segments[1].text) <= 160);
+    CHECK(count_code_points(segments[1].text) > 80);
+    for (size_t i = 2; i < segments.size(); ++i) CHECK(count_code_points(segments[i].text) <= 240);
+    CHECK(count_code_points(segments[2].text) > 160);
+}
+
+TEST_CASE("periods in abbreviations, initials, decimals and lowercase continuations do not end a sentence") {
+    // If "Dr." ended a sentence, "I met Dr." would fit the first segment's budget.
+    CHECK(texts(segment_text("Then we left. I met Dr. Smith.", budget(24, 24))) ==
+          std::vector<std::string>{"Then we left.", "I met Dr. Smith."});
+    CHECK(texts(segment_text("Then we left. I met J. Smith.", budget(24, 24))) ==
+          std::vector<std::string>{"Then we left.", "I met J. Smith."});
+    CHECK(texts(segment_text("Then we left. It was 3.5 km.", budget(24, 24))) ==
+          std::vector<std::string>{"Then we left.", "It was 3.5 km."});
+    CHECK(texts(segment_text("Vino el Sr. Ruiz. Luego nos fuimos.", budget(24, 24))) ==
+          std::vector<std::string>{"Vino el Sr. Ruiz.", "Luego nos fuimos."});
+    CHECK(texts(segment_text("Then we left. See vers. two now.", budget(24, 24))) ==
+          std::vector<std::string>{"Then we left.", "See vers. two now."});
+}
+
+TEST_CASE("question marks, exclamations and ellipses end sentences") {
+    CHECK(texts(segment_text("Is it really so? Yes it is! Well… maybe.", budget(18, 18))) ==
+          std::vector<std::string>{"Is it really so?", "Yes it is!", "Well… maybe."});
+    CHECK(texts(segment_text("¿Seguro que sí? ¡Claro que sí!", budget(18, 18))) ==
+          std::vector<std::string>{"¿Seguro que sí?", "¡Claro que sí!"});
+    CHECK(texts(segment_text("He said \"stop.\" Then he left.", budget(18, 18))) ==
+          std::vector<std::string>{"He said \"stop.\"", "Then he left."});
+    // An ellipsis followed by a capital does end the sentence.
+    CHECK(texts(segment_text("I wonder... Never mind.", budget(18, 18))) ==
+          std::vector<std::string>{"I wonder...", "Never mind."});
+    CHECK(texts(segment_text("What?! No way.", budget(8, 8))) == std::vector<std::string>{"What?!", "No way."});
+}
+
+TEST_CASE("CJK full stops end sentences without a following space") {
+    CHECK(texts(segment_text("你好。今天天气很好。", budget(8, 8))) == std::vector<std::string>{"你好。", "今天天气很好。"});
+}
+
+TEST_CASE("line breaks: paragraphs and short lines end sentences, wrapped lines do not") {
+    // A heading or list item without punctuation gets a period so the voice pauses.
+    CHECK(texts(segment_text("Title\n\nBody text here.")) == std::vector<std::string>{"Title. Body text here."});
+    CHECK(texts(segment_text("Line one\nLine two")) == std::vector<std::string>{"Line one. Line two"});
+    CHECK(texts(segment_text("Done:\n- first\n- second")) == std::vector<std::string>{"Done: - first. - second"});
+
+    const std::string wrapped =
+        "This is a long line of text that was wrapped by an email client at\nsome arbitrary column and continues here.";
+    CHECK(texts(segment_text(wrapped, budget(240, 240))) ==
+          std::vector<std::string>{"This is a long line of text that was wrapped by an email client at some arbitrary "
+                                   "column and continues here."});
+    CHECK(texts(segment_text("Windows line.\r\nNext line.")) == std::vector<std::string>{"Windows line. Next line."});
+}
+
+TEST_CASE("a sentence longer than the budget is cut at clause marks, then spaces, then hard") {
+    CHECK(texts(segment_text("word word word word; next next next next next", budget(30, 30))) ==
+          std::vector<std::string>{"word word word word;", "next next next next next"});
+    CHECK(texts(segment_text("alpha beta gamma, delta epsilon zeta eta theta", budget(30, 30))) ==
+          std::vector<std::string>{"alpha beta gamma,", "delta epsilon zeta eta theta"});
+    CHECK(texts(segment_text("alpha beta gamma delta epsilon zeta eta theta", budget(30, 30))) ==
+          std::vector<std::string>{"alpha beta gamma delta", "epsilon zeta eta theta"});
+
+    const std::string unbroken(100, 'x');
+    const auto hard = segment_text(unbroken, budget(30, 30));
+    REQUIRE(hard.size() == 4);
+    for (const Segment & segment : hard) CHECK(segment.text.size() <= 30);
+}
+
+TEST_CASE("segments cover the input in order, without loss or overlap") {
+    const std::string text =
+        "Capítulo 1\n\nEl Dr. García llegó a las 9.30 h. ¿Quién lo esperaba? Nadie; ni siquiera su hermana, que "
+        "vivía en la otra punta de la ciudad, sabía que volvería tan pronto de un viaje que había durado más de "
+        "tres años y que lo había llevado por medio mundo.\n\n- Primer punto\n- Segundo punto\n\n"
+        "Fin del texto con una palabra larguísima: " + std::string(120, 'z') + ". Adiós.";
+    for (const auto & options : {budget(80, 240), budget(20, 40), budget(8, 8), budget(240, 240)}) {
+        CAPTURE(options.first_chunk_chars);
+        CAPTURE(options.max_chunk_chars);
+        const auto segments = segment_text(text, options);
+        REQUIRE_FALSE(segments.empty());
+
+        std::string spoken;
+        size_t previous_end = 0;
+        for (size_t i = 0; i < segments.size(); ++i) {
+            const Segment & segment = segments[i];
+            CAPTURE(i);
+            CHECK_FALSE(segment.text.empty());
+            CHECK(segment.offset >= previous_end);
+            CHECK(segment.offset + segment.length <= text.size());
+            // The span is the segment's source text, give or take whitespace and an added period.
+            CHECK(word_characters(text.substr(segment.offset, segment.length)) == word_characters(segment.text));
+            // One extra character is allowed for the period added at a bare line break.
+            CHECK(count_code_points(segment.text) <= std::max<size_t>(options.max_chunk_chars, 8) + 1);
+            previous_end = segment.offset + segment.length;
+            spoken += segment.text;
+        }
+        CHECK(word_characters(spoken) == word_characters(text));
+    }
+}
+
+TEST_CASE("segment text is normalized") {
+    const auto segments = segment_text("Tabs\tand   “quotes”\xE2\x80\x8B here.");
+    REQUIRE(segments.size() == 1);
+    CHECK(segments[0].text == "Tabs and \"quotes\" here.");
+}
