@@ -32,7 +32,9 @@ MemoryInfo system_memory();
 struct ProcessMemory {
     uint64_t resident_bytes = 0;       // working set / RSS
     uint64_t peak_resident_bytes = 0;
-    uint64_t private_bytes = 0;        // committed private memory (0 where unavailable)
+    // Memory that belongs to this process alone: the commit charge on Windows, the data segment
+    // on Linux, the physical footprint on macOS (which leaves out pages never touched).
+    uint64_t private_bytes = 0;
 };
 ProcessMemory process_memory();
 

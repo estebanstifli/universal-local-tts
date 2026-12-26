@@ -18,6 +18,7 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <sys/sysctl.h>
 #else
 #include <malloc.h>
@@ -34,10 +35,13 @@ std::filesystem::path home_dir() {
     return std::filesystem::temp_directory_path();
 }
 
+#if !defined(__APPLE__)
+// An XDG base directory: the variable when it holds an absolute path, the default otherwise.
 std::filesystem::path env_dir(const char * name, const std::filesystem::path & fallback) {
     if (const char * value = std::getenv(name); value && *value == '/') return value;
     return fallback;
 }
+#endif
 
 }  // namespace
 
@@ -106,11 +110,15 @@ MemoryInfo system_memory() {
 ProcessMemory process_memory() {
     ProcessMemory memory;
 #if defined(__APPLE__)
-    mach_task_basic_info_data_t info{};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
         memory.resident_bytes = info.resident_size;
-        memory.peak_resident_bytes = info.resident_size_max;
+        memory.peak_resident_bytes = info.resident_size_peak;
+        // The footprint is what Activity Monitor calls "Memory": the pages this process alone
+        // keeps alive, compressed ones included. macOS has no commit charge to report, so
+        // memory that was reserved and never touched does not count here.
+        memory.private_bytes = info.phys_footprint;
     }
 #else
     std::ifstream status("/proc/self/status");
@@ -131,6 +139,8 @@ ProcessMemory process_memory() {
 void trim_process_memory() {
 #if defined(__GLIBC__)
     malloc_trim(0);
+#elif defined(__APPLE__)
+    malloc_zone_pressure_relief(nullptr, 0);
 #endif
 }
 
