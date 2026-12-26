@@ -31,7 +31,7 @@ jobs:
       matrix:
         os: [windows-2022, ubuntu-24.04, macos-15]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and test (Windows)
         if: runner.os == 'Windows'
@@ -59,18 +59,18 @@ jobs:
           - os: macos-15
             cpu_arch: baseline
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Restore the engine library
         id: engine
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/engine
           key: engine-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu_arch }}-${{ env.AUDIOCPP_REF }}-${{ hashFiles('scripts/build-audiocpp.ps1', 'scripts/build-audiocpp.sh') }}
 
       - name: Check out audio.cpp
         if: steps.engine.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.AUDIOCPP_REPOSITORY }}
           ref: ${{ env.AUDIOCPP_REF }}
@@ -91,7 +91,7 @@ jobs:
 
       - name: Restore the model
         id: model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: models
           key: model-${{ hashFiles('catalog/models.json') }}
@@ -108,3 +108,10 @@ jobs:
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
         run: sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
+
+      # The integration tests report what they measured (load time, first audio, speed, memory).
+      # ctest only shows it when a test fails, and these runners are the only macOS machine.
+      - name: Show the measurements
+        if: always()
+        shell: bash
+        run: grep -h "MESSAGE" build/release/Testing/Temporary/LastTest.log || true
