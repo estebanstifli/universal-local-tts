@@ -1,0 +1,82 @@
+#include "settings.h"
+
+#include <algorithm>
+
+namespace utts::reader {
+
+namespace {
+
+QString shortcut_key(Shortcut shortcut) {
+    switch (shortcut) {
+    case Shortcut::ReadSelection: return QStringLiteral("shortcuts/read_selection");
+    case Shortcut::PauseResume: return QStringLiteral("shortcuts/pause_resume");
+    case Shortcut::Stop: return QStringLiteral("shortcuts/stop");
+    }
+    return {};
+}
+
+}  // namespace
+
+Settings::Settings(const QString & file, QObject * parent) : QObject(parent), store_(file, QSettings::IniFormat) {}
+
+void Settings::set(const QString & key, const QVariant & value) {
+    if (store_.value(key) == value) return;
+    store_.setValue(key, value);
+    store_.sync();
+    emit changed();
+}
+
+QString Settings::voice() const { return store_.value(QStringLiteral("reading/voice")).toString(); }
+void Settings::setVoice(const QString & voice) { set(QStringLiteral("reading/voice"), voice); }
+
+double Settings::speed() const {
+    return std::clamp(store_.value(QStringLiteral("reading/speed"), 1.0).toDouble(), kMinSpeed, kMaxSpeed);
+}
+void Settings::setSpeed(double speed) { set(QStringLiteral("reading/speed"), std::clamp(speed, kMinSpeed, kMaxSpeed)); }
+
+QKeySequence Settings::defaultShortcut(Shortcut shortcut) {
+    switch (shortcut) {
+    case Shortcut::ReadSelection: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R);
+    case Shortcut::PauseResume: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P);
+    case Shortcut::Stop: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S);
+    }
+    return {};
+}
+
+QKeySequence Settings::shortcut(Shortcut shortcut) const {
+    const QVariant stored = store_.value(shortcut_key(shortcut));
+    if (!stored.isValid()) return defaultShortcut(shortcut);
+    return QKeySequence::fromString(stored.toString(), QKeySequence::PortableText);
+}
+
+void Settings::setShortcut(Shortcut shortcut, const QKeySequence & sequence) {
+    set(shortcut_key(shortcut), sequence.toString(QKeySequence::PortableText));
+}
+
+bool Settings::copyFallback() const { return store_.value(QStringLiteral("capture/copy_fallback"), true).toBool(); }
+void Settings::setCopyFallback(bool on) { set(QStringLiteral("capture/copy_fallback"), on); }
+
+bool Settings::showPlayer() const { return store_.value(QStringLiteral("player/show"), true).toBool(); }
+void Settings::setShowPlayer(bool on) { set(QStringLiteral("player/show"), on); }
+
+QPoint Settings::playerPosition() const { return store_.value(QStringLiteral("player/position")).toPoint(); }
+void Settings::setPlayerPosition(const QPoint & position) { set(QStringLiteral("player/position"), position); }
+
+bool Settings::historyEnabled() const { return store_.value(QStringLiteral("history/enabled"), true).toBool(); }
+void Settings::setHistoryEnabled(bool on) { set(QStringLiteral("history/enabled"), on); }
+
+int Settings::historyDays() const {
+    return std::clamp(store_.value(QStringLiteral("history/days"), 30).toInt(), 0, 3650);
+}
+void Settings::setHistoryDays(int days) { set(QStringLiteral("history/days"), std::clamp(days, 0, 3650)); }
+
+QString Settings::theme() const {
+    const QString theme = store_.value(QStringLiteral("appearance/theme"), QStringLiteral("system")).toString();
+    return theme == QLatin1String("light") || theme == QLatin1String("dark") ? theme : QStringLiteral("system");
+}
+void Settings::setTheme(const QString & theme) { set(QStringLiteral("appearance/theme"), theme); }
+
+bool Settings::firstRun() const { return !store_.value(QStringLiteral("general/first_run_done"), false).toBool(); }
+void Settings::setFirstRunDone() { set(QStringLiteral("general/first_run_done"), true); }
+
+}  // namespace utts::reader
