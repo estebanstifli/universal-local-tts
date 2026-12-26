@@ -1,9 +1,11 @@
 # audio.cpp
 
 Análisis de [0xShug0/audio.cpp](https://github.com/0xShug0/audio.cpp) como motor del proyecto.
-Todo lo que sigue se ha comprobado en el clon local (`d:\prueba\audio.cpp`, rama `codex/chotu-tts`,
-commit `def3c5f0` del 18-12-2026) leyendo el código y la documentación indicados, o ejecutándolo.
-Lo que no se ha podido comprobar se dice expresamente.
+Todo lo que sigue se ha comprobado en el commit `def3c5f0` del 18-12-2026 (rama `codex/chotu-tts`
+de [estebanstifli/audio.cpp](https://github.com/estebanstifli/audio.cpp)), leyendo el código y la
+documentación indicados, o ejecutándolo. Ese commit es el `76364fe` del repositorio original más
+ocho commits que solo añaden el modelo comunitario Chotu-TTS: no tocan la API C, el servidor ni
+Kokoro. Lo que no se ha podido comprobar se dice expresamente.
 
 ## Qué es
 

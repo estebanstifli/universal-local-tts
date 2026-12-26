@@ -101,15 +101,18 @@ Limitaciones reales de la API C que condicionan el diseño (comprobadas en `audi
 
 ## Componentes
 
-### `core/` — biblioteca `utts_core`
+### `core/` — bibliotecas `utts_core` y `utts_engine_audiocpp`
 
-Independiente de la interfaz gráfica y del sistema operativo.
+Independiente de la interfaz gráfica y del sistema operativo. `utts_core` no enlaza audio.cpp:
+llega al motor solo a través de la interfaz `IEngine`. La única pieza que enlaza la biblioteca del
+motor es `utts_engine_audiocpp` (un fichero), de modo que todo lo demás, incluidos los servidores
+y sus pruebas, se compila y se prueba sin el motor (`-DUTTS_BUILD_SERVICE=OFF`).
 
 | Módulo | Responsabilidad |
 |---|---|
-| `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine` es la implementación real sobre la API C. |
-| `text/` | Normalización (espacios, caracteres de control, Markdown) y segmentación en frases y fragmentos con presupuesto de longitud. |
-| `audio/` | Conversión float→PCM16, ganancia, mezcla a mono, WAV y cambio de velocidad sin alterar el tono (WSOLA) para los modelos que no lo hacen de forma nativa. |
+| `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, en `utts_engine_audiocpp`, es la implementación real sobre la API C. |
+| `text/` | Normalización (espacios, caracteres de control, Markdown) y segmentación en frases y fragmentos con presupuesto de «coste de habla». |
+| `audio/` | Conversión float→PCM16, ganancia, mezcla a mono, WAV, recorte del silencio de relleno y cambio de velocidad sin alterar el tono (WSOLA) para los modelos que no lo hacen de forma nativa. |
 | `models/` | Catálogo de modelos y voces, alias, detección de modelos instalados. Las descargas con verificación SHA-256 llegan en la fase 4. |
 | `service/` | `TtsService`: planificador y gestor de residencia en una sola pieza. Cola con prioridades, cancelación, colas de salida acotadas, carga bajo demanda, LRU, descarga por inactividad, guarda de memoria y métricas. Es la fachada única que usan IPC y REST. |
 | `platform/` | Rutas por usuario, memoria del sistema y del proceso, GPU visibles, instancia única. |
@@ -164,8 +167,37 @@ y el audio pendiente se descarta; el fragmento que el motor ya está calculando 
 no se empieza ninguno más. Por eso los fragmentos son cortos. Una retrollamada de aborto en el
 motor es una de las [propuestas](docs/proposals/) para audio.cpp.
 
-El primer fragmento es deliberadamente corto (la misma idea que usa Parrot: 80 caracteres) para
-reducir el tiempo hasta el primer audio; los siguientes crecen hasta el límite del modelo.
+### Troceado del texto
+
+El motor entrega el audio de un fragmento de una vez, así que el tamaño de los fragmentos decide
+dos cosas que tiran en sentidos opuestos: cuánto tarda el primer audio y cuántas veces se paga el
+coste fijo de una inferencia. El plan de cada petición se calcula al recibirla:
+
+1. **Primer fragmento.** Termina en la primera frontera de frase a partir de `quick_start_chars`
+   (20), con un máximo de `first_chunk_chars` (80, la cifra de Parrot). Una primera frase corta
+   suena sin esperar a las siguientes.
+2. **Fragmentos siguientes.** El fragmento *n* tiene que estar sintetizado antes de que acabe de
+   sonar lo anterior. Con un motor que tarda `rtf` segundos por segundo de audio y un coste fijo
+   por llamada equivalente a `q` caracteres, eso se cumple mientras
+   `coste(n) ≤ coste(1) + (1/rtf − 1) · coste(1..n−1) − (n−1) · q`. Ese es el presupuesto, acotado
+   por arriba por el máximo del modelo (240 para Kokoro) y por abajo por la mitad del primero.
+   `rtf` y `q` se **miden** por modelo en cada síntesis; antes de la primera se supone `rtf = 0,5`.
+   En una GPU rápida el presupuesto salta al máximo tras el primer fragmento; en una CPU lenta
+   crece despacio.
+3. **Coste de habla, no caracteres.** Una cifra cuenta 6, un símbolo que se lee como palabra 8 y
+   un emoji 10, porque Kokoro rechaza un fragmento cuya cadena de fonemas pase de 510 símbolos y
+   «1999» ocupa mucho más que cuatro letras. Si aun así el motor rechaza un fragmento, el servicio
+   lo parte en dos y reintenta, hasta cinco niveles.
+4. **Cortes.** En frontera de frase si cabe; si no, en la última marca de cláusula dentro del
+   presupuesto; si no, entre palabras.
+5. **Uniones.** Kokoro añade unos 300 ms de silencio antes y 500-650 ms después de cada fragmento.
+   El servicio los recorta y deja la pausa que corresponde al corte: 320 ms tras una frase, 130 ms
+   tras una cláusula, 25 ms entre palabras, 150 ms al final. Sin recortar, cada unión era una pausa
+   de unos 850 ms. `trim_segment_silence` lo desactiva.
+
+Las peticiones cuyo audio nadie escucha mientras se produce (REST sin `stream`,
+`utts speak --no-play`, prioridad `batch`) se saltan los puntos 1 y 2 y usan desde el principio los
+fragmentos más largos que admite el modelo: menos inferencias y menos uniones.
 
 No hay sondeo activo: el hilo de inferencia duerme en una variable de condición cuando no hay
 trabajo, y los consumidores bloquean en la cola de su trabajo.
@@ -320,7 +352,7 @@ gráfica separada del servicio: quien solo use SAPI o REST no la necesita abiert
 
 ```
 apps/        service/ (utts-service), cli/ (utts), common/ (argumentos, señales), desktop/ (fase 2)
-core/        utts_common (errores, registro) y utts_core: inference, text, audio, models, service, platform
+core/        utts_common (errores, registro), utts_core (inference, text, audio, models, service, platform) y utts_engine_audiocpp
 api/         common/ (API de gestión compartida), ipc/ (protocolo, transporte, cliente, servidor), rest/
 sdk/         c/ (utts.h, biblioteca utts_client), cpp/ (utts.hpp), examples/
 platform/    audio-out/ (reproducción con miniaudio, para la CLI y la aplicación de escritorio)

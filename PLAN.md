@@ -93,12 +93,13 @@ Depende de: fase 1.
 
 ## Fase 5 — Linux
 
-Depende de: fase 1. No hay máquina Linux local: la compilación se valida en CI y las pruebas
-funcionales quedan marcadas como pendientes hasta ejecutarse en hardware real.
+Depende de: fase 1. El núcleo, el servicio y sus pruebas se validan en WSL2 (Ubuntu 24.04) y en
+CI. No hay un escritorio Linux local: todo lo que depende de él (Speech Dispatcher, selección,
+atajos, audio) queda pendiente hasta ejecutarse en hardware real.
 
 | Tarea | Criterio de aceptación |
 |---|---|
-| Núcleo y servicio en Linux | Compila y pasa los tests en GitHub Actions. |
+| Núcleo y servicio en Linux | Compila y pasa los tests, incluidos los de audio real, en WSL2 y en GitHub Actions. |
 | Módulo de Speech Dispatcher | Compila en CI; `spd-say -o utts` probado en una máquina real antes de declararlo compatible. |
 | Lector universal | X11: selección primaria y atajo. Wayland: portal de atajos globales donde exista y orden `utts speak-selection` como alternativa documentada. |
 | Audio | PipeWire, PulseAudio y ALSA mediante miniaudio. |
