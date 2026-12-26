@@ -1,132 +1,132 @@
 # audio.cpp
 
-Análisis de [0xShug0/audio.cpp](https://github.com/0xShug0/audio.cpp) como motor del proyecto.
-Todo lo que sigue se ha comprobado en el commit `def3c5f0` del 18-12-2026 (rama `codex/chotu-tts`
-de [estebanstifli/audio.cpp](https://github.com/estebanstifli/audio.cpp)), leyendo el código y la
-documentación indicados, o ejecutándolo. Ese commit es el `76364fe` del repositorio original más
-ocho commits que solo añaden el modelo comunitario Chotu-TTS: no tocan la API C, el servidor ni
-Kokoro. Lo que no se ha podido comprobar se dice expresamente.
+Analysis of [0xShug0/audio.cpp](https://github.com/0xShug0/audio.cpp) as the engine of the project.
+Everything that follows was verified at commit `def3c5f0` of 18 December 2026 (branch
+`codex/chotu-tts` of [estebanstifli/audio.cpp](https://github.com/estebanstifli/audio.cpp)), by
+reading the code and documentation indicated, or by running it. That commit is `76364fe` of the
+original repository plus eight commits that only add the community model Chotu-TTS: they do not
+touch the C API, the server or Kokoro. What could not be verified is stated explicitly.
 
-## Qué es
+## What it is
 
-Un motor de inferencia de audio en C++ sobre [ggml](https://github.com/ggml-org/ggml): TTS, ASR,
-conversión de voz, VAD, música y más, con unos 170 paquetes de modelo descritos en
-`model_specs/*.json`. Licencia **Apache-2.0**. Se usa de tres formas:
+An audio inference engine in C++ on top of [ggml](https://github.com/ggml-org/ggml): TTS, ASR,
+voice conversion, VAD, music and more, with about 170 model packages described in
+`model_specs/*.json`. **Apache-2.0** license. It is used in three ways:
 
-| Forma | Dónde | Para qué |
+| Form | Where | What for |
 |---|---|---|
-| `audiocpp_cli` | `app/cli/` | Una ejecución por proceso. |
-| `audiocpp_server` | `app/server/` | Servidor HTTP con modelos residentes e interfaz web. |
-| API C | `include/audiocpp.h`, `src/capi/` | Embeber el motor en otro programa. |
+| `audiocpp_cli` | `app/cli/` | One run per process. |
+| `audiocpp_server` | `app/server/` | HTTP server with resident models and a web interface. |
+| C API | `include/audiocpp.h`, `src/capi/` | Embedding the engine in another program. |
 
-## La API C (ABI 0.7.0)
+## The C API (ABI 0.7.0)
 
-Opción de compilación `AUDIOCPP_BUILD_C_API=ON` (`CMakeLists.txt:189`); produce `audiocpp.dll` /
-`libaudiocpp.so` / `.dylib`. Documentada en `docs/c_api.md`. La cabecera declara 82 funciones con
-manejadores opacos:
+Build option `AUDIOCPP_BUILD_C_API=ON` (`CMakeLists.txt:189`); it produces `audiocpp.dll` /
+`libaudiocpp.so` / `.dylib`. Documented in `docs/c_api.md`. The header declares 82 functions with
+opaque handles:
 
-- `audiocpp_registry_*`: registro de familias de modelo compiladas en la biblioteca.
-- `audiocpp_model_load` / `_free` / `_supports*` / `_language*` / `_option*`: carga de un paquete y
-  consulta de lo que acepta (tareas, idiomas, opciones de sesión y de petición declaradas).
+- `audiocpp_registry_*`: registry of the model families compiled into the library.
+- `audiocpp_model_load` / `_free` / `_supports*` / `_language*` / `_option*`: loading a package and
+  querying what it accepts (tasks, languages, declared session and request options).
 - `audiocpp_session_create` / `_prepare` / `_run` / `_run_batch*` / `_backend` / `_free`.
-- `audiocpp_request_set_*`: texto, idioma, `voice_id`, audio de referencia, velocidad
-  (`speaking_rate`), opciones con nombre.
-- `audiocpp_result_*`: audio, texto, segmentos, palabras, artefactos.
-- `audiocpp_stream_*` y `audiocpp_event_*`: modo de flujo para las familias que lo implementan.
+- `audiocpp_request_set_*`: text, language, `voice_id`, reference audio, speed
+  (`speaking_rate`), named options.
+- `audiocpp_result_*`: audio, text, segments, words, artifacts.
+- `audiocpp_stream_*` and `audiocpp_event_*`: streaming mode for the families that implement it.
 - `audiocpp_last_error`, `audiocpp_status_string`, `audiocpp_log_set`, `audiocpp_abi_version`,
   `audiocpp_build_version`.
 
-Comprobado al integrarla ([core/src/inference/audiocpp_engine.cpp](../../core/src/inference/audiocpp_engine.cpp)):
+Verified while integrating it ([core/src/inference/audiocpp_engine.cpp](../../core/src/inference/audiocpp_engine.cpp)):
 
-- **No hay cancelación.** `audiocpp_session_run` es síncrono y no recibe ninguna señal de aborto.
-- **No enumera voces.** Las voces empaquetadas en un GGUF (las 54 de Kokoro, por ejemplo) no son
-  consultables; hay que conocer sus identificadores.
-- **No enumera dispositivos.** El backend se pide por nombre al crear la sesión
-  (`audiocpp_session_backend` informa del que quedó).
-- **Los manejadores no son seguros entre hilos** individualmente; manejadores distintos sí pueden
-  usarse a la vez desde hilos distintos (`docs/c_api.md`, «Contract»). Aquí cada sesión se usa
-  desde un único hilo de inferencia.
-- **Las opciones de sesión llevan el prefijo de la familia** (`kokoro_tts.weight_type`) y un nombre
-  desconocido **se acepta en silencio**. Un error tipográfico no da error: simplemente no hace nada.
-  Por eso el catálogo propio solo lleva opciones comprobadas una a una.
-- La cadena de versión de la compilación local es `dev` (`AUDIOCPP_VERSION`, `CMakeLists.txt:5`).
+- **There is no cancellation.** `audiocpp_session_run` is synchronous and receives no abort signal.
+- **It does not enumerate voices.** The voices packaged in a GGUF (the 54 of Kokoro, for example)
+  cannot be queried; their identifiers have to be known.
+- **It does not enumerate devices.** The backend is requested by name when the session is created
+  (`audiocpp_session_backend` reports the one that ended up in use).
+- **Handles are not thread-safe** individually; different handles can be used at the same time
+  from different threads (`docs/c_api.md`, "Contract"). Here each session is used from a single
+  inference thread.
+- **Session options carry the family prefix** (`kokoro_tts.weight_type`) and an unknown name
+  **is silently accepted**. A typo does not give an error: it simply does nothing. That is why the
+  project's own catalog only carries options verified one by one.
+- The version string of the local build is `dev` (`AUDIOCPP_VERSION`, `CMakeLists.txt:5`).
 
-## El servidor `audiocpp_server`
+## The `audiocpp_server` server
 
-`app/server/README.md` y `app/server/api.md`. Relevante para este proyecto:
+`app/server/README.md` and `app/server/api.md`. Relevant to this project:
 
-- `POST /v1/audio/speech` con los campos `model`, `input`, `voice`, `language`, `speed`, `seed`,
-  `options`, `stream`, `stream_format` (`sse` | `audio`) y `response_format`. Es el contrato que
-  `utts-service` reproduce.
+- `POST /v1/audio/speech` with the fields `model`, `input`, `voice`, `language`, `speed`, `seed`,
+  `options`, `stream`, `stream_format` (`sse` | `audio`) and `response_format`. It is the contract
+  that `utts-service` reproduces.
 - `GET /v1/audio/voices`, `GET /v1/models`, `GET /health`, `POST /v1/models/load|unload`.
-- **Residencia de modelos nativa en el servidor**: `lazy_load`, `max_loaded_models` (expulsa el
-  modelo ocioso usado hace más tiempo) e `idle_unload_ms`, además de una guarda opcional de memoria
-  libre (`app/server/README.md:507-552`). Esta lógica vive en la aplicación servidor, **no en la
-  API C**.
-- Escucha en `127.0.0.1:8080` por defecto y admite `--host unix:/ruta` en Linux y macOS. No tiene
-  autenticación ni comprobación de `Host` u `Origin`.
-- Una petición en curso no se puede cancelar: `busy_timeout_ms` limita la espera en cola, no la
-  inferencia.
-- El gestor de paquetes (descarga e instalación desde Hugging Face) es una opción aparte,
-  `AUDIOCPP_BUILD_NATIVE_MODEL_MANAGER`, expuesta por rutas `/v1/ui/models/*` pensadas para su
-  interfaz web.
+- **Model residency native to the server**: `lazy_load`, `max_loaded_models` (evicts the idle
+  model least recently used) and `idle_unload_ms`, plus an optional free-memory guard
+  (`app/server/README.md:507-552`). This logic lives in the server application, **not in the
+  C API**.
+- It listens on `127.0.0.1:8080` by default and accepts `--host unix:/path` on Linux and macOS. It
+  has no authentication and no `Host` or `Origin` check.
+- A request in progress cannot be cancelled: `busy_timeout_ms` limits the wait in the queue, not
+  the inference.
+- The package manager (download and installation from Hugging Face) is a separate option,
+  `AUDIOCPP_BUILD_NATIVE_MODEL_MANAGER`, exposed through `/v1/ui/models/*` routes intended for its
+  web interface.
 
-La comparación que llevó a embeber la API C en lugar de envolver este servidor está en
-[ARCHITECTURE.md](../../ARCHITECTURE.md#decisión-clave-embeber-la-api-c-en-lugar-de-envolver-audiocpp_server).
+The comparison that led to embedding the C API instead of wrapping this server is in
+[ARCHITECTURE.md](../../ARCHITECTURE.md#key-decision-embedding-the-c-api-instead-of-wrapping-audiocpp_server).
 
 ## Backends
 
-Opciones de ggml en `CMakeLists.txt:138-169`: CPU (con OpenMP), CUDA, HIP/ROCm, Vulkan, WebGPU,
-SYCL, Metal, y rutas específicas (RKNN, NEON, ANE). El backend se elige al compilar la biblioteca;
-una biblioteca compilada con CUDA sigue pudiendo crear sesiones en CPU.
+ggml options in `CMakeLists.txt:138-169`: CPU (with OpenMP), CUDA, HIP/ROCm, Vulkan, WebGPU,
+SYCL, Metal, and specific paths (RKNN, NEON, ANE). The backend is chosen when the library is
+built; a library built with CUDA can still create sessions on CPU.
 
-**Comprobado aquí:** solo CPU en Windows x64 (MSVC 14.44). CUDA, Vulkan y Metal no se han compilado
-ni probado todavía en este proyecto; ver [COMPATIBILITY.md](../../COMPATIBILITY.md).
+**Verified here:** only CPU on Windows x64 (MSVC 14.44). CUDA, Vulkan and Metal have not yet been
+built or tested in this project; see [COMPATIBILITY.md](../../COMPATIBILITY.md).
 
-## Modelos TTS ligeros
+## Lightweight TTS models
 
-Familias compiladas en la biblioteca de este proyecto ([scripts/build-audiocpp.ps1](../../scripts/build-audiocpp.ps1)):
-`kokoro_tts`, `piper_tts`, `kitten_tts`, `pocket_tts`, `supertonic`, `gradium_phonon`, más los VAD
-`silero_vad` y `marblenet_vad`. De ellas, **solo Kokoro está verificada y en el catálogo**; las
-demás compilan pero aún no se han probado con pesos reales.
+Families compiled into this project's library ([scripts/build-audiocpp.ps1](../../scripts/build-audiocpp.ps1)):
+`kokoro_tts`, `piper_tts`, `kitten_tts`, `pocket_tts`, `supertonic`, `gradium_phonon`, plus the VADs
+`silero_vad` and `marblenet_vad`. Of these, **only Kokoro is verified and in the catalog**; the
+others compile but have not yet been tested with real weights.
 
 ### Kokoro-82M (`kokoro_tts`)
 
 `docs/models/kokoro_tts.md`, `model_specs/kokoro_tts.json`, `src/models/kokoro_tts/session.cpp`.
 
-- 82 M de parámetros, 24 kHz mono. Paquete `kokoro-82m-q8_0.gguf` de 189,6 MB en
+- 82 M parameters, 24 kHz mono. Package `kokoro-82m-q8_0.gguf` of 189.6 MB in
   [audio-cpp/audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf).
-- 54 voces integradas. El catálogo ofrece 49 en 8 idiomas (inglés de EE. UU. y británico, español,
-  francés, italiano, portugués de Brasil, hindi y chino mandarín); cada una se ha sintetizado en
-  las pruebas de integración.
-- **Japonés excluido**: necesita `libmecab` y el diccionario UniDic, que no van en el GGUF. Sus
-  5 voces no se ofrecen hasta que eso esté resuelto.
-- Fonemización con **eSpeak-ng** (GPL-3.0-or-later) para todos los idiomas salvo el chino. Se
-  enlaza estáticamente con `AUDIOCPP_STATIC_ESPEAK=ON` y sus datos van en `espeak-ng-data.bin` junto
-  al ejecutable. Consecuencias de licencia en [LICENSES.md](../../LICENSES.md).
-- **Velocidad nativa**: `speaking_rate` funciona (medido: la misma frase dura 6,8 s a 0,75×, 4,9 s
-  a 1,0× y 3,2 s a 1,5×).
-- **El modo `streaming` de la familia emite por fragmento de texto**, no por trama de audio. Es
-  equivalente a segmentar el texto fuera y ejecutar una sesión por fragmento, que es lo que hace
-  `utts-service` y lo que le permite cancelar y priorizar entre fragmentos.
-- Límite práctico de fragmento: 240 caracteres (100 en chino).
-- Memoria: los grafos reservan arenas grandes. Con los valores por defecto el proceso compromete
-  unos 4 GiB con el modelo cargado aunque residan en RAM unos 500-700 MiB. Hay opciones de sesión
-  que lo reducen; ver la propuesta 4 en [docs/proposals](../proposals/audio-cpp-upstream.md).
+- 54 built-in voices. The catalog offers 49 in 8 languages (US and British English, Spanish,
+  French, Italian, Brazilian Portuguese, Hindi and Mandarin Chinese); each one has been
+  synthesized in the integration tests.
+- **Japanese excluded**: it needs `libmecab` and the UniDic dictionary, which are not in the GGUF.
+  Its 5 voices are not offered until that is resolved.
+- Phonemization with **eSpeak-ng** (GPL-3.0-or-later) for all languages except Chinese. It is
+  linked statically with `AUDIOCPP_STATIC_ESPEAK=ON` and its data goes in `espeak-ng-data.bin` next
+  to the executable. License consequences in [LICENSES.md](../../LICENSES.md).
+- **Native speed**: `speaking_rate` works (measured: the same sentence lasts 6.8 s at 0.75×, 4.9 s
+  at 1.0× and 3.2 s at 1.5×).
+- **The `streaming` mode of the family emits per text chunk**, not per audio frame. It is
+  equivalent to segmenting the text outside and running one session per chunk, which is what
+  `utts-service` does and what lets it cancel and prioritize between chunks.
+- Practical chunk limit: 240 characters (100 in Chinese).
+- Memory: the graphs reserve large arenas. With the default values the process commits about
+  4 GiB with the model loaded even though about 500-700 MiB reside in RAM. There are session
+  options that reduce it; see proposal 4 in [docs/proposals](../proposals/audio-cpp-upstream.md).
 
-### Hallazgo: el GGUF publicado cambió sin cambiar de tamaño
+### Finding: the published GGUF changed without changing size
 
-El `kokoro-82m-q8_0.gguf` del clon local (SHA-256 `575e2e8b…`) y el publicado en Hugging Face en
-el commit `b0cc520b36eb…` (SHA-256 `9a4ca6176460…`) tienen el mismo tamaño, 189 550 976 bytes, y
-distinto contenido. El catálogo fija la revisión del repositorio para que la suma de verificación
-sea estable, y la detección de «instalado» se hace por tamaño para aceptar ambos.
+The `kokoro-82m-q8_0.gguf` of the local clone (SHA-256 `575e2e8b…`) and the one published on
+Hugging Face at commit `b0cc520b36eb…` (SHA-256 `9a4ca6176460…`) have the same size,
+189 550 976 bytes, and different content. The catalog pins the repository revision so that the
+checksum is stable, and "installed" detection is done by size in order to accept both.
 
-## Qué se reutiliza, qué se adapta y qué es nuevo
+## What is reused, what is adapted and what is new
 
 | | |
 |---|---|
-| **Se reutiliza tal cual** | El motor completo a través de `audiocpp.h`, sin modificar. Los paquetes GGUF publicados. La disposición del directorio de modelos, de modo que ambos proyectos pueden compartir carpeta. |
-| **Se adapta** | El contrato de `POST /v1/audio/speech` (nombres de campo, eventos SSE). Los `model_specs/*.json` como fuente del catálogo ([scripts/gen_catalog.py](../../scripts/gen_catalog.py)). La política de residencia del servidor (carga perezosa, LRU, inactividad), reimplementada sobre la API C. |
-| **Es nuevo** | Servicio de instancia única por usuario, IPC local, planificador con prioridades y cancelación, catálogo de voces, controles de acceso del API REST, SDK y adaptadores del sistema operativo. |
+| **Reused as is** | The whole engine through `audiocpp.h`, unmodified. The published GGUF packages. The layout of the models directory, so that both projects can share a folder. |
+| **Adapted** | The contract of `POST /v1/audio/speech` (field names, SSE events). The `model_specs/*.json` files as the source of the catalog ([scripts/gen_catalog.py](../../scripts/gen_catalog.py)). The residency policy of the server (lazy loading, LRU, idle), reimplemented on top of the C API. |
+| **New** | Single-instance service per user, local IPC, scheduler with priorities and cancellation, voice catalog, access controls of the REST API, SDK and operating system adapters. |
 
-Mejoras que convendría proponer al proyecto original: [docs/proposals/audio-cpp-upstream.md](../proposals/audio-cpp-upstream.md).
+Improvements that would be worth proposing to the original project: [docs/proposals/audio-cpp-upstream.md](../proposals/audio-cpp-upstream.md).

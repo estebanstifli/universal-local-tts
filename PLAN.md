@@ -1,144 +1,144 @@
 # Plan
 
-Fases, tareas, dependencias y criterios de aceptación. El avance real se anota en
-[PROGRESS.md](PROGRESS.md). Una tarea solo se marca como hecha cuando su criterio de aceptación se
-ha comprobado ejecutándolo, no cuando el código compila.
+Phases, tasks, dependencies and acceptance criteria. Actual progress is recorded in
+[PROGRESS.md](PROGRESS.md). A task is marked as done only when its acceptance criterion has been
+verified by running it, not when the code compiles.
 
-## Dependencias entre fases
+## Dependencies between phases
 
 ```mermaid
 flowchart LR
-    F0[0 Investigación] --> F1[1 Motor: servicio, CLI, REST]
-    F1 --> F2[2 Lector universal Windows]
+    F0[0 Research] --> F1[1 Engine: service, CLI, REST]
+    F1 --> F2[2 Universal reader Windows]
     F1 --> F3[3 SAPI 5]
-    F1 --> F4[4 Gestión avanzada]
+    F1 --> F4[4 Advanced management]
     F1 --> F5[5 Linux]
     F1 --> F6[6 macOS]
-    F2 & F3 & F4 --> F7[7 Distribución]
+    F2 & F3 & F4 --> F7[7 Distribution]
     F5 & F6 --> F7
 ```
 
-Las fases 2 a 6 dependen solo de la 1 y pueden avanzar en paralelo. Windows va primero.
+Phases 2 to 6 depend only on phase 1 and can progress in parallel. Windows goes first.
 
-## Fase 0 — Investigación
+## Phase 0 — Research
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Analizar audio.cpp en su versión actual | API C, servidor, gestor de modelos y licencias descritos con referencias a ficheros. Nada inventado. |
-| Analizar Parrot, VoiceGarden-SAPI, Speech Dispatcher y la API de Apple | Un documento por referencia en `docs/research/` con qué se reutiliza, qué se adapta y qué es nuevo. |
-| Buscar otros proveedores SAPI, speechd y AVSpeech con motores neuronales | Lista con URL, licencia y arquitectura. |
-| Decidir licencia del proyecto | Propuesta razonada en `LICENSES.md`. |
-| Documentos de planificación | `PLAN`, `ARCHITECTURE`, `COMPATIBILITY`, `LICENSES`, `BENCHMARKS`, `PROGRESS`, `README`. |
+| Analyze audio.cpp in its current version | C API, server, model manager and licenses described with references to files. Nothing made up. |
+| Analyze Parrot, VoiceGarden-SAPI, Speech Dispatcher and Apple's API | One document per reference in `docs/research/` with what is reused, what is adapted and what is new. |
+| Look for other SAPI, speechd and AVSpeech providers with neural engines | List with URL, license and architecture. |
+| Decide the project's license | Reasoned proposal in `LICENSES.md`. |
+| Planning documents | `PLAN`, `ARCHITECTURE`, `COMPATIBILITY`, `LICENSES`, `BENCHMARKS`, `PROGRESS`, `README`. |
 
-## Fase 1 — MVP del motor
+## Phase 1 — Engine MVP
 
-Depende de: fase 0.
+Depends on: phase 0.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Compilar audio.cpp como biblioteca C | `scripts/build-audiocpp` produce `audiocpp.dll` con Kokoro y eSpeak-ng. |
-| `core`: motor, texto, audio | Tests unitarios de segmentación, normalización, PCM y WAV en verde. |
-| `core`: planificador y gestor de modelos | Tests de prioridad, cancelación, cola acotada, LRU e inactividad en verde con un motor de prueba. |
-| `utts-service` con instancia única | Un segundo arranque detecta al primero y sale. |
-| IPC local | Un cliente recibe audio en streaming y puede cancelar. Acceso limitado al usuario. |
-| API REST | `POST /v1/audio/speech` devuelve WAV y PCM en streaming; controles de Host, Origin y token probados. |
-| SDK C y C++ | Ejemplo en C compila como C y sintetiza. |
-| CLI `utts` | `utts speak "..."` reproduce en streaming y `--out` escribe un WAV. |
-| Audio real | Test de integración con Kokoro: audio no silencioso, duración plausible, en inglés y español. |
-| Modelo compartido | Dos clientes simultáneos usan una sola copia del modelo (una carga en las métricas). |
-| Benchmarks iniciales | RTF, tiempo hasta el primer audio, carga y memoria medidos y anotados en `BENCHMARKS.md`. |
+| Build audio.cpp as a C library | `scripts/build-audiocpp` produces `audiocpp.dll` with Kokoro and eSpeak-ng. |
+| `core`: engine, text, audio | Unit tests for segmentation, normalization, PCM and WAV pass. |
+| `core`: scheduler and model manager | Tests for priority, cancellation, bounded queue, LRU and inactivity pass with a test engine. |
+| `utts-service` with single instance | A second start detects the first one and exits. |
+| Local IPC | A client receives streaming audio and can cancel. Access limited to the user. |
+| REST API | `POST /v1/audio/speech` returns WAV and PCM in streaming; Host, Origin and token checks tested. |
+| C and C++ SDK | C example compiles as C and synthesizes. |
+| `utts` CLI | `utts speak "..."` plays in streaming and `--out` writes a WAV. |
+| Real audio | Integration test with Kokoro: non-silent audio, plausible duration, in English and Spanish. |
+| Shared model | Two simultaneous clients use a single copy of the model (one load in the metrics). |
+| Initial benchmarks | RTF, time to first audio, load and memory measured and recorded in `BENCHMARKS.md`. |
 
-## Fase 2 — Lector universal en Windows
+## Phase 2 — Universal reader on Windows
 
-Depende de: fase 1 (SDK). Requiere Qt 6.
+Depends on: phase 1 (SDK). Requires Qt 6.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Aplicación Qt en la bandeja | Arranca minimizada, menú de bandeja, cierra sin detener el servicio. |
-| Atajo global configurable | `RegisterHotKey`; conflicto detectado y avisado. |
-| Captura del texto seleccionado | UI Automation `TextPattern` y, si falla, Ctrl+C sintético con restauración del portapapeles (todos los formatos). Probado en Bloc de notas, Edge, Word y una terminal. |
-| Reproductor flotante | Ventana que no roba el foco (`WS_EX_NOACTIVATE`); pausar, continuar, detener, velocidad, voz. |
-| Lectura de portapapeles y de ficheros de texto | Funciona desde el menú de bandeja. |
-| Historial configurable | SQLite; retención configurable; se puede desactivar. |
-| Exportación WAV y MP3 | WAV siempre. MP3 solo si la licencia del codificador lo permite; si no, documentado. |
-| Inicio automático, tema claro y oscuro | `HKCU\...\Run`; sigue el tema del sistema. |
-| Accesibilidad de la propia interfaz | Navegable por teclado; nombres accesibles comprobados con NVDA y Narrador. |
+| Qt application in the system tray | Starts minimized, system tray menu, closes without stopping the service. |
+| Configurable global shortcut | `RegisterHotKey`; conflict detected and reported. |
+| Capture of the selected text | UI Automation `TextPattern` and, if that fails, synthetic Ctrl+C with clipboard restoration (all formats). Tested in Notepad, Edge, Word and a terminal. |
+| Floating player | Window that does not steal focus (`WS_EX_NOACTIVATE`); pause, resume, stop, speed, voice. |
+| Reading the clipboard and text files | Works from the system tray menu. |
+| Configurable history | SQLite; configurable retention; can be disabled. |
+| WAV and MP3 export | WAV always. MP3 only if the encoder's license allows it; if not, documented. |
+| Autostart, light and dark theme | `HKCU\...\Run`; follows the system theme. |
+| Accessibility of the interface itself | Keyboard navigable; accessible names checked with NVDA and Narrator. |
 
-## Fase 3 — SAPI 5
+## Phase 3 — SAPI 5
 
-Depende de: fase 1 (SDK).
+Depends on: phase 1 (SDK).
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| DLL COM con `ISpTTSEngine` e `ISpObjectWithToken` | Compila para x64 y x86. |
-| Registro y desregistro de voces | `regsvr32` crea y elimina los tokens; una voz por voz del catálogo instalada. |
-| Síntesis en streaming, velocidad, volumen, cancelación | `SPVES_ABORT` detiene la síntesis; `GetRateAdjust` y `GetVolume` respetados. |
-| Eventos | Frontera de frase siempre. Frontera de palabra solo si es fiable; si no, documentado. |
-| Pruebas | PowerShell `System.Speech`, aplicación de prueba C++, Balabolka. |
-| Investigación | OneCore, `Windows.Media.SpeechSynthesis`, Narrador, NVDA y Office documentados sin prometer lo no probado. |
+| COM DLL with `ISpTTSEngine` and `ISpObjectWithToken` | Builds for x64 and x86. |
+| Registering and unregistering voices | `regsvr32` creates and removes the tokens; one voice per installed catalog voice. |
+| Streaming synthesis, speed, volume, cancellation | `SPVES_ABORT` stops the synthesis; `GetRateAdjust` and `GetVolume` honored. |
+| Events | Sentence boundary always. Word boundary only if it is reliable; if not, documented. |
+| Tests | PowerShell `System.Speech`, C++ test application, Balabolka. |
+| Research | OneCore, `Windows.Media.SpeechSynthesis`, Narrator, NVDA and Office documented without promising what has not been tested. |
 
-## Fase 4 — Gestión avanzada
+## Phase 4 — Advanced management
 
-Depende de: fase 1.
+Depends on: phase 1.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Catálogo completo | Familias ligeras primero; cada entrada con licencia, idiomas, voces, tamaño, cuantizaciones y backends comprobados. |
-| Descargas | Reanudables, verificadas con SHA-256, instalación atómica, borrado. |
-| Dispositivos | Enumeración de GPU y memoria; selección de backend y dispositivo. |
-| Memoria | Perfiles CPU de bajo consumo y GPU de alto rendimiento; guarda de memoria probada. |
-| Velocidad en modelos sin soporte nativo | Estiramiento temporal en el servicio. |
-| Métricas | Endpoint y comando con RTF, latencias, cargas y memoria. |
-| Propuesta de pesos en RAM con subida a VRAM | Documento técnico y prueba aislada antes de tocar audio.cpp. |
+| Full catalog | Lightweight families first; each entry with license, languages, voices, size, quantizations and verified backends. |
+| Downloads | Resumable, verified with SHA-256, atomic installation, deletion. |
+| Devices | Enumeration of GPUs and memory; backend and device selection. |
+| Memory | Low-power CPU and high-performance GPU profiles; memory guard tested. |
+| Speed in models without native support | Time stretching in the service. |
+| Metrics | Endpoint and command with RTF, latencies, loads and memory. |
+| Proposal for weights in RAM with upload to VRAM | Technical document and isolated test before touching audio.cpp. |
 
-## Fase 5 — Linux
+## Phase 5 — Linux
 
-Depende de: fase 1. El núcleo, el servicio y sus pruebas se validan en WSL2 (Ubuntu 24.04) y en
-CI. No hay un escritorio Linux local: todo lo que depende de él (Speech Dispatcher, selección,
-atajos, audio) queda pendiente hasta ejecutarse en hardware real.
+Depends on: phase 1. The core, the service and their tests are validated in WSL2 (Ubuntu 24.04)
+and in CI. There is no local Linux desktop: everything that depends on one (Speech Dispatcher,
+selection, shortcuts, audio) stays pending until it is run on real hardware.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Núcleo y servicio en Linux | Compila y pasa los tests, incluidos los de audio real, en WSL2 y en GitHub Actions. |
-| Módulo de Speech Dispatcher | Compila en CI; `spd-say -o utts` probado en una máquina real antes de declararlo compatible. |
-| Lector universal | X11: selección primaria y atajo. Wayland: portal de atajos globales donde exista y orden `utts speak-selection` como alternativa documentada. |
-| Audio | PipeWire, PulseAudio y ALSA mediante miniaudio. |
+| Core and service on Linux | Builds and passes the tests, including the real-audio ones, in WSL2 and on GitHub Actions. |
+| Speech Dispatcher module | Builds in CI; `spd-say -o utts` tested on a real machine before declaring it compatible. |
+| Universal reader | X11: primary selection and shortcut. Wayland: global shortcuts portal where it exists and the `utts speak-selection` command as a documented alternative. |
+| Audio | PipeWire, PulseAudio and ALSA through miniaudio. |
 
-## Fase 6 — macOS
+## Phase 6 — macOS
 
-Depende de: fase 1. No hay Mac local: mismo criterio que en Linux.
+Depends on: phase 1. There is no local Mac: same criterion as on Linux.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Núcleo y servicio en macOS | Compila y pasa los tests en GitHub Actions (arm64). |
-| Extensión `AVSpeechSynthesisProviderAudioUnit` | Compila en CI. IPC con el servicio desde el sandbox diseñado y documentado. |
-| Firma y notarización | Requisitos documentados; no se declara compatible sin probar en un Mac. |
+| Core and service on macOS | Builds and passes the tests on GitHub Actions (arm64). |
+| `AVSpeechSynthesisProviderAudioUnit` extension | Builds in CI. IPC with the service from the sandbox designed and documented. |
+| Signing and notarization | Requirements documented; not declared compatible without testing on a Mac. |
 
-## Fase 7 — Distribución
+## Phase 7 — Distribution
 
-Depende de: fases 2, 3 y 4 para Windows; 5 y 6 para las demás.
+Depends on: phases 2, 3 and 4 for Windows; 5 and 6 for the others.
 
-| Tarea | Criterio de aceptación |
+| Task | Acceptance criterion |
 |---|---|
-| Instalador de Windows | Instala servicio, CLI, aplicación y voces SAPI; deja elegir el modelo; desinstalación limpia. Sin modelos pesados dentro. |
-| Paquetes de Linux y macOS | AppImage o paquetes nativos; `.dmg` firmado. |
-| CI/CD | Compilación y tests en las tres plataformas; releases desde etiquetas. |
-| Documentación | OpenAPI, ejemplos en Python, JavaScript, C++, PowerShell y curl. |
+| Windows installer | Installs service, CLI, application and SAPI voices; lets the user choose the model; clean uninstall. No heavy models inside. |
+| Linux and macOS packages | AppImage or native packages; signed `.dmg`. |
+| CI/CD | Build and tests on the three platforms; releases from tags. |
+| Documentation | OpenAPI, examples in Python, JavaScript, C++, PowerShell and curl. |
 
-## Criterios de aceptación del MVP de Windows
+## Acceptance criteria for the Windows MVP
 
-| Criterio | Fase | Cómo se comprueba |
+| Criterion | Phase | How it is checked |
 |---|---|---|
-| Aplicación C++ compilada y funcional | 1 | `utts-service` y `utts` arrancan. |
-| Audio real mediante audio.cpp | 1 | Test de integración con Kokoro. |
-| Reproducción en streaming | 1 | `utts speak` empieza a sonar antes de terminar la síntesis. |
-| Lectura de texto seleccionado en otra aplicación | 2 | Prueba manual documentada. |
-| API REST compatible con OpenAI | 1 | Test de integración y cliente `openai` de Python. |
-| Una voz registrada en SAPI 5 | 3 | Aparece en `GetInstalledVoices()`. |
-| Audio desde PowerShell con esa voz | 3 | Script en `tests/compatibility/`. |
-| Una instancia del modelo compartida | 1 | Métrica de cargas con dos clientes. |
-| Cancelación | 1 | Test de integración. |
-| Descarga y liberación de modelos | 1, 4 | `utts unload` baja la memoria del proceso. |
-| Funcionamiento sin conexión | 1 | Ninguna petición de red durante la síntesis. |
-| Tests automatizados | 1 | `ctest`. |
-| Documentación reproducible | 1, 7 | README seguido desde cero. |
+| C++ application built and working | 1 | `utts-service` and `utts` start. |
+| Real audio through audio.cpp | 1 | Integration test with Kokoro. |
+| Streaming playback | 1 | `utts speak` starts playing before the synthesis finishes. |
+| Reading text selected in another application | 2 | Documented manual test. |
+| OpenAI-compatible REST API | 1 | Integration test and the Python `openai` client. |
+| One voice registered in SAPI 5 | 3 | It appears in `GetInstalledVoices()`. |
+| Audio from PowerShell with that voice | 3 | Script in `tests/compatibility/`. |
+| One shared instance of the model | 1 | Load metric with two clients. |
+| Cancellation | 1 | Integration test. |
+| Unloading and releasing models | 1, 4 | `utts unload` lowers the memory of the process. |
+| Offline operation | 1 | No network request during synthesis. |
+| Automated tests | 1 | `ctest`. |
+| Reproducible documentation | 1, 7 | README followed from scratch. |

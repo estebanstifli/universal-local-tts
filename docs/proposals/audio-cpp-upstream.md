@@ -1,45 +1,47 @@
-# Propuestas para audio.cpp
+# Proposals for audio.cpp
 
-Universal Local TTS usa audio.cpp sin modificarlo. Estas son las cinco cosas que hoy hay que
-rodear desde fuera y que tendría sentido proponer al proyecto original. Ninguna está implementada
-ni enviada; el diseño actual no depende de que se acepten.
+Universal Local TTS uses audio.cpp without modifying it. These are the five things that today have
+to be worked around from outside and that it would make sense to propose to the original project.
+None is implemented or submitted; the current design does not depend on their being accepted.
 
-Cada propuesta indica el problema medido, el cambio mínimo de API y la prueba aislada que lo
-validaría antes de tocar nada.
+Each proposal states the measured problem, the minimal API change and the isolated test that
+would validate it before touching anything.
 
-## 1. Retrollamada de aborto en `audiocpp_session_run`
+## 1. Abort callback in `audiocpp_session_run`
 
-**Problema.** Una inferencia en curso no se puede interrumpir. El servicio cancela entre
-fragmentos de texto: el oyente deja de recibir audio al instante, pero el fragmento que se está
-calculando termina y se descarta. Con Kokoro en CPU eso son hasta ~3 s de cómputo desperdiciado
-por cancelación, y con modelos autorregresivos grandes (Qwen3-TTS, OmniVoice) sería mucho más.
+**Problem.** An inference in progress cannot be interrupted. The service cancels between text
+chunks: the listener stops receiving audio instantly, but the chunk being computed finishes and
+is discarded. With Kokoro on CPU that is up to ~3 s of wasted computation per cancellation, and
+with large autoregressive models (Qwen3-TTS, OmniVoice) it would be much more.
 
-**Cambio.** El mismo patrón que `ggml_abort_callback` y que `whisper_full_params.abort_callback`:
+**Change.** The same pattern as `ggml_abort_callback` and `whisper_full_params.abort_callback`:
 
 ```c
-typedef int (*audiocpp_abort_callback)(void * user_data);   /* distinto de cero: abortar */
+typedef int (*audiocpp_abort_callback)(void * user_data);   /* nonzero: abort */
 audiocpp_status audiocpp_session_set_abort_callback(audiocpp_session * session,
                                                     audiocpp_abort_callback callback, void * user_data);
-/* audiocpp_session_run devolvería AUDIOCPP_STATUS_ABORTED */
+/* audiocpp_session_run would return AUDIOCPP_STATUS_ABORTED */
 ```
 
-La sesión lo pasaría a `ggml_backend_cpu_set_abort_callback` y lo consultaría entre pasos de
-muestreo en las familias autorregresivas.
+The session would pass it to `ggml_backend_cpu_set_abort_callback` and would check it between
+sampling steps in the autoregressive families.
 
-**Prueba aislada.** Programa que lanza una síntesis larga, activa la bandera a los 200 ms desde
-otro hilo y mide el tiempo hasta que `run` vuelve; después reutiliza la misma sesión para
-comprobar que queda en estado válido. Criterio: retorno en menos de 100 ms y segunda síntesis
-correcta.
+**Isolated test.** A program that starts a long synthesis, sets the flag at 200 ms from another
+thread and measures the time until `run` returns; it then reuses the same session to check that
+it is left in a valid state. Criterion: return in less than 100 ms and a correct second
+synthesis.
 
-**Efecto aquí.** `IEngineSession::synthesize` recibiría el indicador de cancelación del trabajo y
-[tts_service.cpp](../../core/src/service/tts_service.cpp) dejaría de esperar al final del fragmento.
+**Effect here.** `IEngineSession::synthesize` would receive the cancellation flag of the job and
+[tts_service.cpp](../../core/src/service/tts_service.cpp) would stop waiting for the end of the
+chunk.
 
-## 2. Enumerar las voces de un paquete
+## 2. Enumerating the voices of a package
 
-**Problema.** Las voces integradas en un GGUF no se pueden consultar por la API C. El catálogo
-propio las lleva escritas a mano (49 para Kokoro) y hay que mantenerlas a la par del paquete.
+**Problem.** The voices built into a GGUF cannot be queried through the C API. The project's own
+catalog has them written by hand (49 for Kokoro) and they have to be kept in step with the
+package.
 
-**Cambio.**
+**Change.**
 
 ```c
 size_t          audiocpp_model_voice_count(const audiocpp_model * model);
@@ -47,43 +49,43 @@ audiocpp_status audiocpp_model_voice(const audiocpp_model * model, size_t index,
                                      const char ** id, const char ** language);
 ```
 
-**Prueba aislada.** Cargar `kokoro-82m-q8_0.gguf` y comparar la lista con los tensores de voz del
-fichero. Criterio: mismos identificadores, mismo orden en cada ejecución.
+**Isolated test.** Load `kokoro-82m-q8_0.gguf` and compare the list with the voice tensors of the
+file. Criterion: same identifiers, same order on every run.
 
-**Efecto aquí.** El catálogo conservaría solo lo que el paquete no sabe (nombre visible, género,
-alias de OpenAI) y dejaría de poder desincronizarse.
+**Effect here.** The catalog would keep only what the package does not know (display name, gender,
+OpenAI aliases) and could no longer get out of sync.
 
-## 3. Mantener los pesos en RAM y subirlos a VRAM bajo demanda
+## 3. Keeping the weights in RAM and uploading them to VRAM on demand
 
-**Problema.** No existe. Un modelo en GPU ocupa VRAM mientras está cargado, y liberarla significa
-descargarlo entero: la siguiente petición vuelve a leer el fichero y a construir los grafos. La
-residencia que sí existe (`lazy_load`, `max_loaded_models`, `idle_unload_ms`) está en la aplicación
-servidor, no en la API C, y es de todo o nada.
+**Problem.** It does not exist. A model on GPU occupies VRAM while it is loaded, and freeing it
+means unloading the model entirely: the next request reads the file again and rebuilds the graphs.
+The residency that does exist (`lazy_load`, `max_loaded_models`, `idle_unload_ms`) is in the
+server application, not in the C API, and is all or nothing.
 
-**Cambio.** Separar las dos mitades de la carga en la API C:
+**Change.** Separate the two halves of loading in the C API:
 
 ```c
-audiocpp_status audiocpp_session_suspend(audiocpp_session * session);  /* libera el backend, conserva los pesos en RAM */
-audiocpp_status audiocpp_session_resume(audiocpp_session * session);   /* los vuelve a subir */
+audiocpp_status audiocpp_session_suspend(audiocpp_session * session);  /* frees the backend, keeps the weights in RAM */
+audiocpp_status audiocpp_session_resume(audiocpp_session * session);   /* uploads them again */
 ```
 
-**Prueba aislada.** Con un backend de GPU: medir VRAM y tiempo de `resume` frente a una carga
-completa desde disco, y comprobar que el audio de una misma semilla es idéntico antes y después.
-Criterio: `resume` claramente más rápido que recargar y VRAM a cero tras `suspend`.
+**Isolated test.** With a GPU backend: measure VRAM and `resume` time against a full load from
+disk, and check that the audio of the same seed is identical before and after. Criterion:
+`resume` clearly faster than reloading and VRAM at zero after `suspend`.
 
-**Estado.** No se ha podido medir nada: este proyecto aún no ha compilado ningún backend de GPU.
-Es la propuesta menos madura de las cuatro y la que más depende de cómo gestione ggml los búferes
-de cada backend.
+**Status.** Nothing could be measured: this project has not yet built any GPU backend. It is the
+least mature proposal of the five and the one that depends most on how ggml manages the buffers
+of each backend.
 
-## 4. Arenas de grafo proporcionadas al modelo
+## 4. Graph arenas proportioned to the model
 
-**Problema, medido.** Con las opciones por defecto, cargar Kokoro-82M q8_0 en CPU hace que el
-proceso **comprometa unos 4 GiB** de memoria (3979-4020 MiB de bytes privados), aunque el conjunto
-residente sea mucho menor. En Windows la memoria comprometida cuenta contra el archivo de
-paginación: en un equipo de 8 GB con poca paginación la carga puede fallar aunque sobre RAM.
+**Problem, measured.** With the default options, loading Kokoro-82M q8_0 on CPU makes the process
+**commit about 4 GiB** of memory (3979-4020 MiB of private bytes), even though the resident set
+is much smaller. On Windows, committed memory counts against the page file: on an 8 GB machine
+with a small page file the load can fail even though there is RAM to spare.
 
-Con estas opciones de sesión el compromiso baja a **1800-1840 MiB sin cambio medible de
-velocidad** (mismo equipo, 8 hilos):
+With these session options the commit drops to **1800-1840 MiB with no measurable change in
+speed** (same machine, 8 threads):
 
 ```
 kokoro_tts.predictor_duration_graph_arena_mb = 96
@@ -92,47 +94,47 @@ kokoro_tts.predictor_tail_graph_arena_mb     = 160
 kokoro_tts.weight_context_mb                 = 256
 ```
 
-**Estado: adoptadas en el catálogo** (`session_options` de `kokoro-82m` en
-[catalog/sources.json](../../catalog/sources.json)). El riesgo era que una arena corta hace que
-ggml aborte el proceso, así que antes de adoptarlas se sometieron a los peores casos que el
-servicio puede llegar a enviar:
+**Status: adopted in the catalog** (`session_options` of `kokoro-82m` in
+[catalog/sources.json](../../catalog/sources.json)). The risk was that an arena that is too small
+makes ggml abort the process, so before adopting them they were subjected to the worst cases the
+service can ever send:
 
-| Prueba | Resultado |
+| Test | Result |
 |---|---|
-| 16 textos de fragmento máximo (prosa, cifras, símbolos, URL, emoji) en los 8 idiomas | mismo número de segmentos y misma duración de audio que con las arenas por defecto |
-| Los mismos a velocidad 0,25× (la salida más larga por fragmento: 174,7 s en 4 segmentos) | correcto, sin aborto |
-| Fragmentos de 480 y de 1200 caracteres, a 1× y 0,25× (hasta 665 s de audio en 6-8 segmentos) | correcto, sin aborto |
-| Suite de integración completa (11 casos, 409 comprobaciones) | pasa; 1800 MiB comprometidos con el modelo cargado, 8 MiB tras descargarlo |
+| 16 texts of maximum chunk size (prose, digits, symbols, URL, emoji) in the 8 languages | same number of segments and same audio duration as with the default arenas |
+| The same ones at 0.25× speed (the longest output per chunk: 174.7 s in 4 segments) | correct, no abort |
+| Chunks of 480 and of 1200 characters, at 1× and 0.25× (up to 665 s of audio in 6-8 segments) | correct, no abort |
+| Full integration suite (11 cases, 409 checks) | passes; 1800 MiB committed with the model loaded, 8 MiB after unloading it |
 
-Las pruebas no demuestran que no exista ninguna entrada que desborde una arena; demuestran que no
-lo hace ninguna de las que el troceador del servicio produce en los ocho idiomas. Por eso la
-petición a audio.cpp sigue en pie.
+The tests do not prove that no input exists that overflows an arena; they prove that none of those
+that the service's chunker produces in the eight languages does. That is why the request to
+audio.cpp still stands.
 
-**Cambio.** Que la sesión dimensione las arenas a partir de `max_input_tokens` en lugar de usar
-un máximo fijo, o que una arena insuficiente devuelva un error en vez de abortar. Lo segundo
-bastaría para que un integrador pueda ajustar sin riesgo.
+**Change.** Have the session size the arenas from `max_input_tokens` instead of using a fixed
+maximum, or have an insufficient arena return an error instead of aborting. The second would be
+enough for an integrator to be able to tune without risk.
 
-**Prueba aislada.** `utts_bench --session-option clave=valor` permite repetir la medida con
-cualquier combinación.
+**Isolated test.** `utts_bench --session-option key=value` allows the measurement to be repeated
+with any combination.
 
-## 5. Segmentar cuando la cadena de fonemas supera el contexto
+## 5. Segmenting when the phoneme string exceeds the context
 
-**Problema, medido.** Kokoro admite 510 símbolos de fonemas por pasada. audio.cpp trocea la prosa
-larga por su cuenta, pero cuando un único fragmento se expande más allá de ese límite la pasada
-falla con `Kokoro phoneme string exceeds 510 symbols; segmenting is not implemented in the
-framework path yet`. Ocurre con texto denso en cifras o símbolos, que se leen como varias palabras:
-`"1999 "` repetido 100 veces, o 230 caracteres de números grandes en inglés, español o francés.
-La sesión queda utilizable después del error.
+**Problem, measured.** Kokoro accepts 510 phoneme symbols per pass. audio.cpp chunks long prose on
+its own, but when a single chunk expands beyond that limit the pass fails with
+`Kokoro phoneme string exceeds 510 symbols; segmenting is not implemented in the
+framework path yet`. It happens with text dense in digits or symbols, which are read as several
+words: `"1999 "` repeated 100 times, or 230 characters of large numbers in English, Spanish or
+French. The session remains usable after the error.
 
-**Lo que hace este proyecto mientras tanto.** Dos defensas en el servicio, ambas con pruebas:
+**What this project does in the meantime.** Two defenses in the service, both with tests:
 
-1. El presupuesto de cada fragmento se mide en «coste de habla», no en caracteres: una cifra
-   cuenta 6, un símbolo que se lee como palabra 8, un emoji 10. Con eso los 16 textos de la
-   batería anterior se sintetizan sin que el motor rechace ninguno.
-2. Si aun así el motor rechaza un fragmento en menos de 750 ms, el servicio lo parte en dos y
-   reintenta, hasta 5 niveles. Verificado contra el motor real forzando fragmentos de 1200
-   caracteres: `"1999 "` × 100 produjo 171,2 s de audio en 6 segmentos tras 4 reintentos.
+1. The budget of each chunk is measured in "speech cost", not in characters: a digit counts 6, a
+   symbol that is read as a word 8, an emoji 10. With that the 16 texts of the battery above are
+   synthesized without the engine rejecting any.
+2. If the engine still rejects a chunk in less than 750 ms, the service splits it in two and
+   retries, up to 5 levels. Verified against the real engine by forcing chunks of 1200
+   characters: `"1999 "` × 100 produced 171.2 s of audio in 6 segments after 4 retries.
 
-**Cambio.** Que audio.cpp segmente por fonemas en ese camino (el propio mensaje lo anuncia como
-pendiente), o que exponga el recuento de símbolos de un texto para que el integrador pueda trocear
-con exactitud en lugar de estimar.
+**Change.** Have audio.cpp segment by phonemes on that path (the message itself announces it as
+pending), or have it expose the symbol count of a text so that the integrator can chunk exactly
+instead of estimating.

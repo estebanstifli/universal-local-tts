@@ -1,50 +1,51 @@
-# Arquitectura
+# Architecture
 
-Universal Local TTS convierte los modelos TTS neuronales de [audio.cpp](https://github.com/0xShug0/audio.cpp)
-en un servicio de síntesis de voz local y compartido: una especie de «Ollama para TTS» que además
-se integra con las interfaces de voz nativas de cada sistema operativo.
+Universal Local TTS turns the neural TTS models of [audio.cpp](https://github.com/0xShug0/audio.cpp)
+into a local, shared speech synthesis service: a kind of "Ollama for TTS" that also integrates with
+the native speech interfaces of each operating system.
 
-Este documento describe la arquitectura objetivo y marca qué partes existen ya. El estado real de
-cada pieza está en [PROGRESS.md](PROGRESS.md); la compatibilidad comprobada, en
+This document describes the target architecture and marks which parts already exist. The actual
+status of each piece is in [PROGRESS.md](PROGRESS.md); the verified compatibility, in
 [COMPATIBILITY.md](COMPATIBILITY.md).
 
-## Principios
+## Principles
 
-1. **Un solo proceso tiene los modelos.** `utts-service` es la única pieza que carga pesos en RAM o
-   VRAM. Todo lo demás (CLI, aplicación de escritorio, DLL de SAPI, módulo de Speech Dispatcher,
-   extensión de macOS, clientes REST) es un cliente ligero.
-2. **El motor es una dependencia sin modificar.** audio.cpp se consume solo a través de su ABI C
-   estable (`include/audiocpp.h`, ABI 0.7), como biblioteca dinámica. Cambiar de CPU a CUDA o Vulkan
-   es cambiar una DLL, no recompilar el proyecto.
-3. **Núcleo portable.** `core/` es C++20 estándar. El código específico de plataforma vive detrás
-   de interfaces pequeñas en `platform/`.
-4. **Local por defecto.** El servicio escucha en una tubería con nombre o un socket Unix del usuario
-   y en `127.0.0.1`. No hay telemetría, cuentas ni red saliente salvo las descargas de modelos que
-   el usuario pide.
-5. **Honestidad sobre lo comprobado.** Una función no se considera hecha porque compile.
+1. **A single process holds the models.** `utts-service` is the only piece that loads weights into
+   RAM or VRAM. Everything else (CLI, desktop application, SAPI DLL, Speech Dispatcher module,
+   macOS extension, REST clients) is a thin client.
+2. **The engine is an unmodified dependency.** audio.cpp is consumed only through its stable C ABI
+   (`include/audiocpp.h`, ABI 0.7), as a dynamic library. Switching from CPU to CUDA or Vulkan means
+   swapping a DLL, not rebuilding the project.
+3. **Portable core.** `core/` is standard C++20. Platform-specific code lives behind small
+   interfaces in `platform/`.
+4. **Local by default.** The service listens on a named pipe or a Unix socket belonging to the user
+   and on `127.0.0.1`. There is no telemetry, no accounts and no outbound network traffic except
+   the model downloads the user asks for.
+5. **Honesty about what has been verified.** A feature is not considered done just because it
+   compiles.
 
-## Vista general
+## Overview
 
 ```mermaid
 flowchart LR
-    subgraph Clientes
+    subgraph Clients
         CLI["utts (CLI)"]
-        UI["utts-desktop (Qt 6)\nlector universal, bandeja"]
-        SAPI["DLL SAPI 5\n(x64 y x86)"]
-        SPD["módulo Speech Dispatcher"]
-        AU["extensión AVSpeech\n(Audio Unit)"]
-        APP["apps de terceros\nSDK C / C++"]
-        HTTP["clientes OpenAI\ncurl, Python, JS"]
+        UI["utts-desktop (Qt 6)\nuniversal reader, system tray"]
+        SAPI["SAPI 5 DLL\n(x64 and x86)"]
+        SPD["Speech Dispatcher module"]
+        AU["AVSpeech extension\n(Audio Unit)"]
+        APP["third-party apps\nC / C++ SDK"]
+        HTTP["OpenAI clients\ncurl, Python, JS"]
     end
 
-    subgraph Servicio["utts-service (una instancia por usuario)"]
-        IPC["servidor IPC\ntubería con nombre / socket Unix"]
-        REST["servidor REST\n127.0.0.1"]
-        SVC["TtsService\n(fachada)"]
-        SCHED["Scheduler\nprioridades, cancelación"]
-        MEM["ModelManager\nresidencia, LRU, idle unload"]
-        CAT["Catalog\nmodelos y voces"]
-        TXT["normalizador y\nsegmentador de texto"]
+    subgraph Service["utts-service (one instance per user)"]
+        IPC["IPC server\nnamed pipe / Unix socket"]
+        REST["REST server\n127.0.0.1"]
+        SVC["TtsService\n(facade)"]
+        SCHED["Scheduler\npriorities, cancellation"]
+        MEM["ModelManager\nresidency, LRU, idle unload"]
+        CAT["Catalog\nmodels and voices"]
+        TXT["text normalizer\nand segmenter"]
         ENG["IEngine\n(AudioCppEngine)"]
     end
 
@@ -59,339 +60,345 @@ flowchart LR
     SCHED --> TXT
 ```
 
-## Decisión clave: embeber la API C en lugar de envolver `audiocpp_server`
+## Key decision: embedding the C API instead of wrapping `audiocpp_server`
 
-audio.cpp ofrece tres formas de uso: `audiocpp_cli`, `audiocpp_server` y la API C. Se estudió
-reutilizar el servidor HTTP existente como servicio central. Se descartó como base, y se reutiliza
-como **contrato**:
+audio.cpp offers three ways of using it: `audiocpp_cli`, `audiocpp_server` and the C API. Reusing
+the existing HTTP server as the central service was studied. It was ruled out as the base, and it
+is reused as a **contract**:
 
-| Necesidad | `audiocpp_server` | API C embebida |
+| Need | `audiocpp_server` | Embedded C API |
 |---|---|---|
-| Sesión caliente compartida entre clientes | Sí | Sí |
-| Lazy load, idle unload, límite de modelos residentes | Sí (`lazy_load`, `idle_unload_ms`, `max_loaded_models`) | Se implementa en `ModelManager` |
-| Cancelar una síntesis en curso | No: `busy_timeout_ms` no cancela la inferencia | Sí, entre fragmentos |
-| IPC local sin puerto TCP en Windows | No (sockets Unix solo en Linux/macOS) | Sí |
-| Prioridades (lector de pantalla antes que exportación) | No (FIFO por modelo) | Sí |
-| Streaming con cualquier familia | Solo familias con `mode: streaming` | Sí, por fragmentos de texto |
-| Instancia única por usuario, modo servicio | No | Sí |
-| Controles contra peticiones desde el navegador | CORS desactivado, sin autenticación | Host, Origin y token |
+| Warm session shared between clients | Yes | Yes |
+| Lazy load, idle unload, limit on resident models | Yes (`lazy_load`, `idle_unload_ms`, `max_loaded_models`) | Implemented in `ModelManager` |
+| Cancelling a synthesis in progress | No: `busy_timeout_ms` does not cancel the inference | Yes, between chunks |
+| Local IPC without a TCP port on Windows | No (Unix sockets only on Linux/macOS) | Yes |
+| Priorities (screen reader before export) | No (FIFO per model) | Yes |
+| Streaming with any family | Only families with `mode: streaming` | Yes, by text chunks |
+| Single instance per user, service mode | No | Yes |
+| Controls against requests from the browser | CORS disabled, no authentication | Host, Origin and token |
 
-Lo que **sí** se reutiliza de audio.cpp:
+What **is** reused from audio.cpp:
 
-- El motor completo, a través de `audiocpp.h`.
-- El formato de petición de `POST /v1/audio/speech` (mismos nombres de campo y eventos SSE), para
-  que un cliente escrito contra `audiocpp_server` funcione contra `utts-service`.
-- El catálogo `model_specs/*.json` como fuente de paquetes, ficheros, repositorios e idiomas. El
-  catálogo propio se genera a partir de él y añade lo que falta (licencia, voces, tamaños, medidas).
-- La disposición del directorio de modelos y los ficheros `.audiocpp-package-<id>.json`, de modo
-  que ambos proyectos pueden compartir la misma carpeta de modelos.
+- The whole engine, through `audiocpp.h`.
+- The request format of `POST /v1/audio/speech` (same field names and SSE events), so that a
+  client written against `audiocpp_server` works against `utts-service`.
+- The `model_specs/*.json` catalog as the source of packages, files, repositories and languages.
+  The project's own catalog is generated from it and adds what is missing (license, voices, sizes,
+  measurements).
+- The layout of the models directory and the `.audiocpp-package-<id>.json` files, so that both
+  projects can share the same models folder.
 
-Limitaciones reales de la API C que condicionan el diseño (comprobadas en `audiocpp.h` y
+Real limitations of the C API that shape the design (verified in `audiocpp.h` and
 `src/capi/audiocpp.cpp`):
 
-- **No hay cancelación.** `audiocpp_session_run` es síncrono y no acepta ninguna señal de aborto.
-  Por eso el servicio segmenta el texto y sintetiza fragmento a fragmento: la cancelación surte
-  efecto en la siguiente frontera de fragmento. El audio deja de entregarse de inmediato; el
-  fragmento en curso termina en segundo plano y se descarta.
-- **No enumera voces ni dispositivos.** Las voces integradas en un GGUF no son consultables, así
-  que salen del catálogo. Los dispositivos se detectan con APIs del sistema.
-- **No expone el gestor de paquetes** de audio.cpp. Las descargas se implementan en el servicio.
-- **Los manejadores no son seguros entre hilos** individualmente. Cada sesión se usa desde un único
-  hilo de inferencia.
+- **There is no cancellation.** `audiocpp_session_run` is synchronous and accepts no abort signal.
+  That is why the service segments the text and synthesizes chunk by chunk: cancellation takes
+  effect at the next chunk boundary. Audio stops being delivered immediately; the chunk in
+  progress finishes in the background and is discarded.
+- **It does not enumerate voices or devices.** The voices built into a GGUF cannot be queried, so
+  they come from the catalog. Devices are detected with system APIs.
+- **It does not expose the package manager** of audio.cpp. Downloads are implemented in the
+  service.
+- **Handles are not thread-safe** individually. Each session is used from a single inference
+  thread.
 
-## Componentes
+## Components
 
-### `core/` — bibliotecas `utts_core` y `utts_engine_audiocpp`
+### `core/` — the `utts_core` and `utts_engine_audiocpp` libraries
 
-Independiente de la interfaz gráfica y del sistema operativo. `utts_core` no enlaza audio.cpp:
-llega al motor solo a través de la interfaz `IEngine`. La única pieza que enlaza la biblioteca del
-motor es `utts_engine_audiocpp` (un fichero), de modo que todo lo demás, incluidos los servidores
-y sus pruebas, se compila y se prueba sin el motor (`-DUTTS_BUILD_SERVICE=OFF`).
+Independent of the graphical interface and of the operating system. `utts_core` does not link
+audio.cpp: it reaches the engine only through the `IEngine` interface. The only piece that links
+the engine library is `utts_engine_audiocpp` (one file), so everything else, including the servers
+and their tests, is built and tested without the engine (`-DUTTS_BUILD_SERVICE=OFF`).
 
-| Módulo | Responsabilidad |
+| Module | Responsibility |
 |---|---|
-| `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, en `utts_engine_audiocpp`, es la implementación real sobre la API C. |
-| `text/` | Normalización (espacios, caracteres de control, Markdown) y segmentación en frases y fragmentos con presupuesto de «coste de habla». |
-| `audio/` | Conversión float→PCM16, ganancia, mezcla a mono, WAV, recorte del silencio de relleno y cambio de velocidad sin alterar el tono (WSOLA) para los modelos que no lo hacen de forma nativa. |
-| `models/` | Catálogo de modelos y voces, alias, detección de modelos instalados. Las descargas con verificación SHA-256 llegan en la fase 4. |
-| `service/` | `TtsService`: planificador y gestor de residencia en una sola pieza. Cola con prioridades, cancelación, colas de salida acotadas, carga bajo demanda, LRU, descarga por inactividad, guarda de memoria y métricas. Es la fachada única que usan IPC y REST. |
-| `platform/` | Rutas por usuario, memoria del sistema y del proceso, GPU visibles, instancia única. |
+| `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, in `utts_engine_audiocpp`, is the real implementation on top of the C API. |
+| `text/` | Normalization (whitespace, control characters, Markdown) and segmentation into sentences and chunks with a "speech cost" budget. |
+| `audio/` | float→PCM16 conversion, gain, downmix to mono, WAV, trimming of the padding silence, and speed change without altering the pitch (WSOLA) for models that do not do it natively. |
+| `models/` | Catalog of models and voices, aliases, detection of installed models. Downloads with SHA-256 verification arrive in phase 4. |
+| `service/` | `TtsService`: scheduler and residency manager in a single piece. Queue with priorities, cancellation, bounded output queues, on-demand loading, LRU, idle unload, memory guard and metrics. It is the single facade used by IPC and REST. |
+| `platform/` | Per-user paths, system and process memory, visible GPUs, single instance. |
 
-En los diagramas que siguen, «Scheduler» y «ModelManager» son los dos papeles de `TtsService`, no
-clases separadas: qué fragmento se sintetiza y qué modelo está residente se deciden bajo el mismo
-cerrojo.
+In the diagrams that follow, "Scheduler" and "ModelManager" are the two roles of `TtsService`, not
+separate classes: which chunk is synthesized and which model is resident are decided under the
+same lock.
 
-### Flujo de una síntesis
+### Flow of a synthesis
 
 ```mermaid
 sequenceDiagram
-    participant C as Cliente
-    participant T as Transporte (IPC o REST)
+    participant C as Client
+    participant T as Transport (IPC or REST)
     participant S as Scheduler
     participant M as ModelManager
-    participant E as Sesión audio.cpp
+    participant E as audio.cpp session
 
-    C->>T: synthesize(texto, voz, velocidad)
-    T->>S: submit(petición) → trabajo
-    S->>S: normalizar y segmentar texto
-    S->>M: acquire(modelo)
-    M-->>S: sesión (carga si hace falta)
-    loop por cada fragmento
-        S->>E: audiocpp_session_run(fragmento)
-        E-->>S: PCM float
-        S-->>T: formato, segmento, PCM16
-        T-->>C: audio en streaming
-        Note over S: frontera de fragmento:<br/>¿cancelado? ¿trabajo más prioritario?<br/>¿cola de salida llena?
+    C->>T: synthesize(text, voice, speed)
+    T->>S: submit(request) → job
+    S->>S: normalize and segment text
+    S->>M: acquire(model)
+    M-->>S: session (loads if needed)
+    loop for each chunk
+        S->>E: audiocpp_session_run(chunk)
+        E-->>S: float PCM
+        S-->>T: format, segment, PCM16
+        T-->>C: streaming audio
+        Note over S: chunk boundary:<br/>cancelled? higher-priority job?<br/>output queue full?
     end
-    S-->>T: fin + estadísticas
-    T-->>C: fin
+    S-->>T: end + statistics
+    T-->>C: end
 ```
 
-### Planificación
+### Scheduling
 
-Un único hilo de inferencia elige, en cada frontera de fragmento, el siguiente fragmento a
-sintetizar:
+A single inference thread chooses, at each chunk boundary, the next chunk to synthesize:
 
-1. Entre los trabajos ejecutables, el de mayor prioridad: `interactive` (lectores de pantalla,
-   SAPI, Speech Dispatcher) > `normal` (lector universal, REST) > `batch` (exportación de ficheros).
-2. A igual prioridad, turno rotatorio.
-3. Un trabajo cuyo consumidor no ha leído más de `output_high_water_ms` de audio queda aparcado
-   hasta que baje de `output_low_water_ms`. Así la memoria por petición está acotada y un cliente
-   lento no bloquea a los demás. Un trabajo aparcado que nadie lee se cancela pasado un tiempo.
-4. Cambiar de modelo cuesta una carga, así que a igual prioridad se prefiere seguir con el modelo
-   residente; un trabajo que espera a otro modelo no aguarda más de 10 s.
+1. Among the runnable jobs, the one with the highest priority: `interactive` (screen readers,
+   SAPI, Speech Dispatcher) > `normal` (universal reader, REST) > `batch` (file export).
+2. At equal priority, round robin.
+3. A job whose consumer has more than `output_high_water_ms` of audio still unread is parked until
+   it drops below `output_low_water_ms`. This way the memory per request is bounded and a slow
+   client does not block the others. A parked job that nobody reads is cancelled after some time.
+4. Switching models costs a load, so at equal priority staying with the resident model is
+   preferred; a job waiting for another model does not wait more than 10 s.
 
-**Cancelación.** audio.cpp no permite interrumpir una inferencia en curso, de modo que la
-cancelación actúa en dos niveles: el consumidor queda libre al instante (medido: menos de 0,01 ms)
-y el audio pendiente se descarta; el fragmento que el motor ya está calculando termina y se tira, y
-no se empieza ninguno más. Por eso los fragmentos son cortos. Una retrollamada de aborto en el
-motor es una de las [propuestas](docs/proposals/) para audio.cpp.
+**Cancellation.** audio.cpp does not allow an inference in progress to be interrupted, so
+cancellation acts on two levels: the consumer is released instantly (measured: less than 0.01 ms)
+and the pending audio is discarded; the chunk the engine is already computing finishes and is
+thrown away, and no further one is started. That is why chunks are short. An abort callback in the
+engine is one of the [proposals](docs/proposals/) for audio.cpp.
 
-### Troceado del texto
+### Text chunking
 
-El motor entrega el audio de un fragmento de una vez, así que el tamaño de los fragmentos decide
-dos cosas que tiran en sentidos opuestos: cuánto tarda el primer audio y cuántas veces se paga el
-coste fijo de una inferencia. El plan de cada petición se calcula al recibirla:
+The engine delivers the audio of a chunk all at once, so the size of the chunks decides two things
+that pull in opposite directions: how long the first audio takes and how many times the fixed cost
+of an inference is paid. The plan for each request is computed when it is received:
 
-1. **Primer fragmento.** Termina en la primera frontera de frase a partir de `quick_start_chars`
-   (20), con un máximo de `first_chunk_chars` (80, la cifra de Parrot). Una primera frase corta
-   suena sin esperar a las siguientes.
-2. **Fragmentos siguientes.** El fragmento *n* tiene que estar sintetizado antes de que acabe de
-   sonar lo anterior. Con un motor que tarda `rtf` segundos por segundo de audio y un coste fijo
-   por llamada equivalente a `q` caracteres, eso se cumple mientras
-   `coste(n) ≤ coste(1) + (1/rtf − 1) · coste(1..n−1) − (n−1) · q`. Ese es el presupuesto, acotado
-   por arriba por el máximo del modelo (240 para Kokoro) y por abajo por la mitad del primero.
-   `rtf` y `q` se **miden** por modelo en cada síntesis; antes de la primera se supone `rtf = 0,5`.
-   En una GPU rápida el presupuesto salta al máximo tras el primer fragmento; en una CPU lenta
-   crece despacio.
-3. **Coste de habla, no caracteres.** Una cifra cuenta 6, un símbolo que se lee como palabra 8 y
-   un emoji 10, porque Kokoro rechaza un fragmento cuya cadena de fonemas pase de 510 símbolos y
-   «1999» ocupa mucho más que cuatro letras. Si aun así el motor rechaza un fragmento, el servicio
-   lo parte en dos y reintenta, hasta cinco niveles.
-4. **Cortes.** En frontera de frase si cabe; si no, en la última marca de cláusula dentro del
-   presupuesto; si no, entre palabras.
-5. **Uniones.** Kokoro añade unos 300 ms de silencio antes y 500-650 ms después de cada fragmento.
-   El servicio los recorta y deja la pausa que corresponde al corte: 320 ms tras una frase, 130 ms
-   tras una cláusula, 25 ms entre palabras, 150 ms al final. Sin recortar, cada unión era una pausa
-   de unos 850 ms. `trim_segment_silence` lo desactiva.
+1. **First chunk.** It ends at the first sentence boundary from `quick_start_chars` (20) onwards,
+   with a maximum of `first_chunk_chars` (80, Parrot's figure). A short first sentence plays
+   without waiting for the following ones.
+2. **Subsequent chunks.** Chunk *n* has to be synthesized before what precedes it finishes
+   playing. With an engine that takes `rtf` seconds per second of audio and a fixed cost per call
+   equivalent to `q` characters, that holds as long as
+   `cost(n) ≤ cost(1) + (1/rtf − 1) · cost(1..n−1) − (n−1) · q`. That is the budget, bounded
+   above by the model's maximum (240 for Kokoro) and below by half of the first one.
+   `rtf` and `q` are **measured** per model on every synthesis; before the first one `rtf = 0.5`
+   is assumed. On a fast GPU the budget jumps to the maximum after the first chunk; on a slow CPU
+   it grows slowly.
+3. **Speech cost, not characters.** A digit counts 6, a symbol that is read as a word 8 and an
+   emoji 10, because Kokoro rejects a chunk whose phoneme string exceeds 510 symbols and "1999"
+   takes up much more than four letters. If the engine still rejects a chunk, the service splits
+   it in two and retries, up to five levels.
+4. **Cuts.** At a sentence boundary if it fits; if not, at the last clause mark within the
+   budget; if not, between words.
+5. **Joins.** Kokoro adds about 300 ms of silence before and 500-650 ms after each chunk. The
+   service trims them and leaves the pause that corresponds to the cut: 320 ms after a sentence,
+   130 ms after a clause, 25 ms between words, 150 ms at the end. Without trimming, each join was
+   a pause of about 850 ms. `trim_segment_silence` disables it.
 
-Las peticiones cuyo audio nadie escucha mientras se produce (REST sin `stream`,
-`utts speak --no-play`, prioridad `batch`) se saltan los puntos 1 y 2 y usan desde el principio los
-fragmentos más largos que admite el modelo: menos inferencias y menos uniones.
+Requests whose audio nobody listens to while it is being produced (REST without `stream`,
+`utts speak --no-play`, `batch` priority) skip points 1 and 2 and use from the start the longest
+chunks the model accepts: fewer inferences and fewer joins.
 
-No hay sondeo activo: el hilo de inferencia duerme en una variable de condición cuando no hay
-trabajo, y los consumidores bloquean en la cola de su trabajo.
+There is no busy polling: the inference thread sleeps on a condition variable when there is no
+work, and consumers block on the queue of their job.
 
-### Residencia de modelos y memoria
+### Model residency and memory
 
-El servicio mantiene los modelos cargados:
+The service keeps the models loaded:
 
-- **Carga perezosa**: un modelo se carga en la primera petición que lo usa, o por adelantado con
+- **Lazy loading**: a model is loaded on the first request that uses it, or in advance with
   `load`.
-- **Límite de residentes** (`max_loaded_models`): al superarlo se expulsa el modelo ocioso usado
-  hace más tiempo. Un modelo en uso no se expulsa.
-- **Descarga por inactividad** (`idle_unload_seconds`): un temporizador libera los modelos sin uso.
-- **Guarda de memoria** (`min_free_memory_mb`): antes de cargar se estima el coste a partir del
-  tamaño del paquete y se compara con la memoria libre del sistema.
-- **Perfiles**: `low-power` (CPU, pocos hilos, un modelo residente, descarga rápida) y
-  `performance` (mejor backend disponible, más hilos, modelos residentes).
+- **Resident limit** (`max_loaded_models`): when it is exceeded, the idle model least recently
+  used is evicted. A model in use is not evicted.
+- **Idle unload** (`idle_unload_seconds`): a timer releases the models that are not in use.
+- **Memory guard** (`min_free_memory_mb`): before loading, the cost is estimated from the package
+  size and compared with the free memory of the system.
+- **Profiles**: `low-power` (CPU, few threads, one resident model, fast unload) and
+  `performance` (best available backend, more threads, resident models).
 
-Mantener pesos en RAM y subirlos a VRAM bajo demanda no existe en audio.cpp. Queda como propuesta
-técnica en [docs/proposals/](docs/proposals/) y no se asume en el diseño.
+Keeping weights in RAM and uploading them to VRAM on demand does not exist in audio.cpp. It remains
+a technical proposal in [docs/proposals/](docs/proposals/) and is not assumed in the design.
 
-### `api/ipc/` — protocolo local
+### `api/ipc/` — local protocol
 
-Transporte: tubería con nombre `\\.\pipe\utts-<SID del usuario>` en Windows; socket Unix en
-`$XDG_RUNTIME_DIR/universal-tts/service.sock` en Linux y en `$TMPDIR/universal-tts-<uid>/service.sock`
-en macOS (pasará al contenedor del grupo de aplicaciones cuando exista la extensión, fase 6). La
-variable `UTTS_ENDPOINT` lo sustituye, que es como las pruebas levantan instancias aisladas.
+Transport: named pipe `\\.\pipe\utts-<user SID>` on Windows; Unix socket at
+`$XDG_RUNTIME_DIR/universal-tts/service.sock` on Linux and at
+`$TMPDIR/universal-tts-<uid>/service.sock` on macOS (it will move to the app group container when
+the extension exists, phase 6). The `UTTS_ENDPOINT` variable overrides it, which is how the tests
+bring up isolated instances.
 
-El acceso se limita al usuario propietario:
+Access is limited to the owning user:
 
-- **Windows.** La tubería se crea con un descriptor de seguridad cuyo dueño y única entrada de
-  acceso es el SID del usuario, con `PIPE_REJECT_REMOTE_CLIENTS` y `FILE_FLAG_FIRST_PIPE_INSTANCE`
-  (un segundo proceso no puede servir el mismo nombre). El cliente abre con
-  `SECURITY_IDENTIFICATION` (el servidor no puede suplantarlo) y comprueba que el dueño de la
-  tubería es su propio usuario antes de hablar.
-- **Linux y macOS.** El socket vive en un directorio `0700` del usuario, se crea con permisos
-  `0600` y ambos extremos comprueban el uid del otro (`SO_PEERCRED` / `getpeereid`).
+- **Windows.** The pipe is created with a security descriptor whose owner and only access entry
+  is the user's SID, with `PIPE_REJECT_REMOTE_CLIENTS` and `FILE_FLAG_FIRST_PIPE_INSTANCE`
+  (a second process cannot serve the same name). The client opens with
+  `SECURITY_IDENTIFICATION` (the server cannot impersonate it) and checks that the owner of the
+  pipe is its own user before talking.
+- **Linux and macOS.** The socket lives in a `0700` directory of the user, is created with `0600`
+  permissions and both ends check the uid of the other (`SO_PEERCRED` / `getpeereid`).
 
-Cerrar una conexión se ve de inmediato en el otro extremo: así el servicio detecta que un cliente
-se ha ido y deja de sintetizar para él. Los límites (64 conexiones, 8 síntesis simultáneas por
-conexión, 16 MiB por mensaje de control, 5 s para completar el saludo) evitan que un cliente
-defectuoso agote el servicio.
+Closing a connection is seen immediately at the other end: that is how the service detects that a
+client has gone and stops synthesizing for it. The limits (64 connections, 8 simultaneous
+syntheses per connection, 16 MiB per control message, 5 s to complete the handshake) keep a faulty
+client from exhausting the service.
 
-Trama (little-endian):
+Frame (little-endian):
 
-| Campo | Tamaño | Descripción |
+| Field | Size | Description |
 |---|---|---|
-| `length` | 4 | Bytes de carga útil |
+| `length` | 4 | Payload bytes |
 | `type` | 1 | `HELLO`, `REQUEST`, `RESPONSE`, `AUDIO`, `EVENT`, `END`, `ERROR`, `CANCEL` |
-| `flags` | 1 | Reservado |
-| `reserved` | 2 | Cero |
-| `request_id` | 4 | Correlación elegida por el cliente |
+| `flags` | 1 | Reserved |
+| `reserved` | 2 | Zero |
+| `request_id` | 4 | Correlation chosen by the client |
 
-Los mensajes de control llevan JSON; `AUDIO` lleva PCM16 crudo. Una conexión multiplexa peticiones
-por `request_id`, y `CANCEL` puede enviarse mientras llega audio. El protocolo tiene versión
-(`HELLO`) para que adaptadores antiguos sigan funcionando con servicios nuevos.
+Control messages carry JSON; `AUDIO` carries raw PCM16. A connection multiplexes requests by
+`request_id`, and `CANCEL` can be sent while audio is arriving. The protocol is versioned
+(`HELLO`) so that old adapters keep working with new services.
 
-### `api/rest/` — API HTTP
+### `api/rest/` — HTTP API
 
-Servidor [cpp-httplib](https://github.com/yhirose/cpp-httplib) enlazado solo a `127.0.0.1`
-(puerto 7701 por defecto). `POST /v1/audio/speech` y `GET /v1/models` son compatibles con OpenAI;
-`/health`, `/v1/audio/voices` y `/v1/models/load|unload` siguen al servidor de audio.cpp; el resto
-son extensiones bajo `/api/`. Todo está descrito en [docs/api/openapi.yaml](docs/api/openapi.yaml)
-y resumido en [docs/api/README.md](docs/api/README.md).
+A [cpp-httplib](https://github.com/yhirose/cpp-httplib) server bound only to `127.0.0.1`
+(port 7701 by default). `POST /v1/audio/speech` and `GET /v1/models` are OpenAI-compatible;
+`/health`, `/v1/audio/voices` and `/v1/models/load|unload` follow the audio.cpp server; the rest
+are extensions under `/api/`. Everything is described in
+[docs/api/openapi.yaml](docs/api/openapi.yaml) and summarized in
+[docs/api/README.md](docs/api/README.md).
 
-Las rutas REST y los métodos IPC son dos transportes sobre una misma clase (`api/common`,
-`utts::api::Api`), de modo que no pueden divergir.
+The REST routes and the IPC methods are two transports over one and the same class (`api/common`,
+`utts::api::Api`), so they cannot diverge.
 
-Controles de seguridad, aplicados en este orden antes de leer el cuerpo de la petición
-([api/rest/src/security.cpp](api/rest/src/security.cpp), con pruebas exhaustivas en
+Security controls, applied in this order before the request body is read
+([api/rest/src/security.cpp](api/rest/src/security.cpp), with exhaustive tests in
 [tests/api/test_security.cpp](tests/api/test_security.cpp)):
 
-1. **Enlace solo a loopback.** El servicio se niega a escuchar en otra interfaz salvo que la
-   configuración diga `rest_allow_remote: true`, y en ese caso exige el token en todas las llamadas.
-   El puerto se abre en exclusiva (`SO_EXCLUSIVEADDRUSE` en Windows): otro proceso no puede
-   enlazarse al mismo puerto para quedarse con las conexiones.
-2. **Cabecera `Host`.** Debe nombrar la interfaz de loopback y el puerto del servicio. Bloquea el
-   DNS rebinding: la página atacante resuelve su dominio a `127.0.0.1`, pero el navegador sigue
-   enviando su nombre.
-3. **Cabecera `Origin`.** Una petición con `Origin` solo pasa si ese origen está en
-   `rest_allowed_origins`. Sin CORS por defecto: ninguna página web puede usar el servicio.
-4. **`Sec-Fetch-Site`.** Cubre lo que `Origin` no: los `GET` entre sitios de `<img>`, `<audio>` o
-   enlaces.
-5. **`Content-Type: application/json`** obligatorio cuando hay cuerpo: un formulario o un
-   `fetch` sin preflight no pueden enviarlo.
-6. **Token.** Las llamadas que cambian estado (cargar, liberar, cancelar, refrescar, apagar)
-   exigen `Authorization: Bearer <token>`. El token (256 bits aleatorios) se guarda en un fichero
-   legible solo por el usuario. Leer el estado y sintetizar no lo exigen por defecto, para que las
-   bibliotecas cliente de OpenAI funcionen sin configuración; `rest_require_token` lo extiende a
-   todo.
+1. **Loopback-only binding.** The service refuses to listen on any other interface unless the
+   configuration says `rest_allow_remote: true`, and in that case it requires the token on every
+   call. The port is opened exclusively (`SO_EXCLUSIVEADDRUSE` on Windows): another process cannot
+   bind to the same port to take over the connections.
+2. **`Host` header.** It must name the loopback interface and the port of the service. It blocks
+   DNS rebinding: the attacking page resolves its domain to `127.0.0.1`, but the browser keeps
+   sending its name.
+3. **`Origin` header.** A request with `Origin` only passes if that origin is in
+   `rest_allowed_origins`. No CORS by default: no web page can use the service.
+4. **`Sec-Fetch-Site`.** It covers what `Origin` does not: cross-site `GET` requests from `<img>`,
+   `<audio>` or links.
+5. **`Content-Type: application/json`** mandatory when there is a body: a form or a `fetch`
+   without preflight cannot send it.
+6. **Token.** Calls that change state (load, unload, cancel, refresh, shut down) require
+   `Authorization: Bearer <token>`. The token (256 random bits) is stored in a file readable only
+   by the user. Reading the status and synthesizing do not require it by default, so that the
+   OpenAI client libraries work without configuration; `rest_require_token` extends it to
+   everything.
 
-Además: límite de tamaño de cuerpo (8 MiB) y de longitud de texto, y cancelación de la síntesis
-cuando el cliente HTTP cierra la conexión.
+In addition: a limit on body size (8 MiB) and on text length, and cancellation of the synthesis
+when the HTTP client closes the connection.
 
-### `sdk/` — SDK nativo
+### `sdk/` — native SDK
 
-[sdk/c/include/utts.h](sdk/c/include/utts.h) es una ABI C estable con manejadores opacos: conectar,
-enumerar modelos y voces, sintetizar con callbacks, cancelar, consultar errores y liberar. Ningún
-tipo de C++, excepción ni memoria ajena cruza la frontera, y las estructuras llevan `struct_size`
-para que un programa compilado con una cabecera más antigua o más nueva siga funcionando.
-[sdk/cpp/include/utts.hpp](sdk/cpp/include/utts.hpp) es un envoltorio C++17 solo de cabeceras con
-RAII y excepciones.
+[sdk/c/include/utts.h](sdk/c/include/utts.h) is a stable C ABI with opaque handles: connect,
+enumerate models and voices, synthesize with callbacks, cancel, query errors and release. No C++
+type, exception or foreign memory crosses the boundary, and the structures carry `struct_size` so
+that a program compiled with an older or newer header keeps working.
+[sdk/cpp/include/utts.hpp](sdk/cpp/include/utts.hpp) is a header-only C++17 wrapper with RAII and
+exceptions.
 
-La biblioteca (`utts_client`, dinámica o estática) solo contiene el cliente IPC: no enlaza el motor
-ni carga modelos. Arranca el servicio si no está en marcha, buscándolo junto a la propia
-biblioteca; no consulta variables de entorno ni el registro para decidir qué ejecutar, porque se
-carga dentro de programas ajenos (clientes SAPI, lectores de pantalla).
+The library (`utts_client`, dynamic or static) contains only the IPC client: it does not link the
+engine or load models. It starts the service if it is not running, looking for it next to the
+library itself; it does not consult environment variables or the registry to decide what to
+execute, because it is loaded inside third-party programs (SAPI clients, screen readers).
 
-### Adaptadores de plataforma
+### Platform adapters
 
-Todos son clientes del SDK y no cargan modelos.
+All of them are clients of the SDK and do not load models.
 
 ```mermaid
 flowchart TB
     subgraph Windows
-        A1["Aplicación SAPI 5\n(Balabolka, NVDA, System.Speech)"] --> A2["utts_sapi.dll\nISpTTSEngine"]
+        A1["SAPI 5 application\n(Balabolka, NVDA, System.Speech)"] --> A2["utts_sapi.dll\nISpTTSEngine"]
     end
     subgraph Linux
-        B1["spd-say, Orca"] --> B2["speech-dispatcher"] --> B3["sd_utts\n(módulo de salida)"]
+        B1["spd-say, Orca"] --> B2["speech-dispatcher"] --> B3["sd_utts\n(output module)"]
     end
     subgraph macOS
-        C1["AVSpeechSynthesizer,\nVoiceOver"] --> C2["extensión Audio Unit\nAVSpeechSynthesisProviderAudioUnit"]
+        C1["AVSpeechSynthesizer,\nVoiceOver"] --> C2["Audio Unit extension\nAVSpeechSynthesisProviderAudioUnit"]
     end
     A2 & B3 & C2 --> S["utts-service"]
 ```
 
-Los detalles y limitaciones de cada integración están en [COMPATIBILITY.md](COMPATIBILITY.md) y en
+The details and limitations of each integration are in [COMPATIBILITY.md](COMPATIBILITY.md) and in
 [docs/research/](docs/research/).
 
-### `apps/desktop/` — aplicación Qt
+### `apps/desktop/` — Qt application
 
-Aplicación Qt 6 Widgets residente en la bandeja: lector universal de texto seleccionado, gestor de
-modelos y voces, ajustes. Es un cliente más del servicio y puede cerrarse sin detenerlo.
+A Qt 6 Widgets application that lives in the system tray: universal reader for selected text,
+model and voice manager, settings. It is one more client of the service and can be closed without
+stopping it.
 
-**Por qué Qt Widgets.** Se comparó con alternativas C++ ligeras:
+**Why Qt Widgets.** It was compared with lightweight C++ alternatives:
 
-| Opción | Accesibilidad | Memoria en reposo | Distribución | Veredicto |
+| Option | Accessibility | Idle memory | Distribution | Verdict |
 |---|---|---|---|---|
-| Qt 6 Widgets | UIA, AT-SPI y NSAccessibility integrados | Decenas de MB | LGPLv3, enlace dinámico | **Elegida** |
-| Qt Quick/QML | Buena, menos madura en lectores | Mayor (motor QML, escena GPU) | LGPLv3 | Descartada: más memoria sin beneficio aquí |
-| wxWidgets | Controles nativos, buena | Baja | Licencia permisiva | Alternativa razonable; menos soporte de Wayland y de bandeja |
-| Dear ImGui | Ninguna para lectores de pantalla | Muy baja, pero redibuja | MIT | Descartada: inaccesible |
-| FLTK | Sin UIA ni AT-SPI | Muy baja | LGPL con excepción | Descartada: inaccesible |
-| Win32 + GTK + AppKit nativos | Excelente | Mínima | Tres interfaces distintas | Descartada: triplica el trabajo |
+| Qt 6 Widgets | UIA, AT-SPI and NSAccessibility built in | Tens of MB | LGPLv3, dynamic linking | **Chosen** |
+| Qt Quick/QML | Good, less mature with screen readers | Higher (QML engine, GPU scene) | LGPLv3 | Rejected: more memory with no benefit here |
+| wxWidgets | Native controls, good | Low | Permissive license | Reasonable alternative; less support for Wayland and for the system tray |
+| Dear ImGui | None for screen readers | Very low, but it redraws | MIT | Rejected: inaccessible |
+| FLTK | No UIA or AT-SPI | Very low | LGPL with exception | Rejected: inaccessible |
+| Native Win32 + GTK + AppKit | Excellent | Minimal | Three different interfaces | Rejected: triples the work |
 
-Un proyecto de accesibilidad necesita que su propia interfaz funcione con lectores de pantalla, lo
-que deja a Qt Widgets y wxWidgets como únicas opciones realistas. Qt aporta además atajos, bandeja,
-multimedia y red en una sola dependencia. El coste de memoria se mitiga manteniendo la aplicación
-gráfica separada del servicio: quien solo use SAPI o REST no la necesita abierta.
+An accessibility project needs its own interface to work with screen readers, which leaves Qt
+Widgets and wxWidgets as the only realistic options. Qt also brings shortcuts, system tray,
+multimedia and networking in a single dependency. The memory cost is mitigated by keeping the
+graphical application separate from the service: someone who only uses SAPI or REST does not need
+it open.
 
-## Estructura del repositorio
+## Repository structure
 
 ```
-apps/        service/ (utts-service), cli/ (utts), common/ (argumentos, señales), desktop/ (fase 2)
-core/        utts_common (errores, registro), utts_core (inference, text, audio, models, service, platform) y utts_engine_audiocpp
-api/         common/ (API de gestión compartida), ipc/ (protocolo, transporte, cliente, servidor), rest/
-sdk/         c/ (utts.h, biblioteca utts_client), cpp/ (utts.hpp), examples/
-platform/    audio-out/ (reproducción con miniaudio, para la CLI y la aplicación de escritorio)
-adapters/    windows-sapi/, linux-speechd/, macos-avspeech/ (fases 3, 5 y 6)
+apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (phase 2)
+core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform) and utts_engine_audiocpp
+api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
+sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
+platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application)
+adapters/    windows-sapi/, linux-speechd/, macos-avspeech/ (phases 3, 5 and 6)
 tests/       unit/, api/, integration/, benchmarks/
-catalog/     catálogo de modelos y voces
-scripts/     compilación del motor y utilidades
-docs/        investigación, API, propuestas
-third_party/ dependencias de una sola cabecera, con sus licencias
+catalog/     catalog of models and voices
+scripts/     engine build and utilities
+docs/        research, API, proposals
+third_party/ single-header dependencies, with their licenses
 ```
 
-Cambios respecto a la estructura propuesta inicialmente:
+Changes with respect to the structure initially proposed:
 
-- `core/voices` se funde en `core/models`: en audio.cpp una voz es un atributo de un paquete de
-  modelo, no una entidad independiente.
-- El código de plataforma del núcleo (memoria, GPU, rutas, bloqueo de instancia) vive en
-  `core/src/platform/`, porque solo el núcleo lo usa. `platform/` queda para lo que comparten los
-  clientes: hoy, la salida de audio.
-- `core/scheduler` y `core/memory` son una sola pieza, `core/service`: decidir qué se sintetiza y
-  qué modelo está residente es la misma decisión, tomada bajo el mismo cerrojo.
-- Los errores y el registro forman una biblioteca aparte (`utts_common`) para que la CLI, el SDK y
-  los adaptadores no arrastren el motor.
-- `api/common` contiene la API de gestión que comparten IPC y REST.
-- Las pruebas de los transportes y del SDK están en `tests/api/`. `tests/compatibility/` y
-  `packaging/` se crearán con las fases que los llenan (3 y 7).
-- Se añade `catalog/` para que los datos del catálogo sean editables sin tocar código.
-- audio.cpp no se copia en `third_party/`: se compila aparte con `scripts/build-audiocpp.*` o se
-  usa un paquete precompilado, y se localiza con `UTTS_AUDIOCPP_ROOT`.
+- `core/voices` is merged into `core/models`: in audio.cpp a voice is an attribute of a model
+  package, not an independent entity.
+- The platform code of the core (memory, GPU, paths, instance lock) lives in
+  `core/src/platform/`, because only the core uses it. `platform/` is left for what the clients
+  share: today, the audio output.
+- `core/scheduler` and `core/memory` are a single piece, `core/service`: deciding what is
+  synthesized and which model is resident is the same decision, taken under the same lock.
+- Errors and logging form a separate library (`utts_common`) so that the CLI, the SDK and the
+  adapters do not drag in the engine.
+- `api/common` contains the management API shared by IPC and REST.
+- The tests of the transports and of the SDK are in `tests/api/`. `tests/compatibility/` and
+  `packaging/` will be created with the phases that fill them (3 and 7).
+- `catalog/` is added so that the catalog data can be edited without touching code.
+- audio.cpp is not copied into `third_party/`: it is built separately with
+  `scripts/build-audiocpp.*` or a prebuilt package is used, and it is located with
+  `UTTS_AUDIOCPP_ROOT`.
 
-## Dependencias de ejecución
+## Runtime dependencies
 
-| Dependencia | Uso | Licencia |
+| Dependency | Use | License |
 |---|---|---|
-| audio.cpp (biblioteca C) | Inferencia | Apache-2.0 |
-| eSpeak-ng (enlazado en la biblioteca de audio.cpp) | Fonemización de Kokoro y otras familias | GPL-3.0-or-later |
-| cpp-httplib | Servidor REST | MIT |
+| audio.cpp (C library) | Inference | Apache-2.0 |
+| eSpeak-ng (linked into the audio.cpp library) | Phonemization for Kokoro and other families | GPL-3.0-or-later |
+| cpp-httplib | REST server | MIT |
 | nlohmann/json | JSON | MIT |
-| miniaudio | Reproducción en la CLI | MIT-0 o dominio público |
-| Qt 6 (solo `utts-desktop`) | Interfaz gráfica | LGPL-3.0 |
+| miniaudio | Playback in the CLI | MIT-0 or public domain |
+| Qt 6 (`utts-desktop` only) | Graphical interface | LGPL-3.0 |
 
-No hay Electron, Tauri, Rust, Python, Node.js ni WebView en ejecución. El análisis de licencias
-está en [LICENSES.md](LICENSES.md).
+There is no Electron, Tauri, Rust, Python, Node.js or WebView at runtime. The license analysis is
+in [LICENSES.md](LICENSES.md).

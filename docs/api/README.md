@@ -1,106 +1,105 @@
-# API REST
+# REST API
 
-El servicio escucha en `http://127.0.0.1:7701` (solo en la interfaz de bucle local). La descripción
-formal está en [openapi.yaml](openapi.yaml); el servicio en marcha la sirve también en
+The service listens on `http://127.0.0.1:7701` (on the loopback interface only). The formal
+description is in [openapi.yaml](openapi.yaml); the running service also serves it at
 `GET /api/openapi.yaml`.
 
-Para una aplicación nativa en la misma máquina suele convenir más el [SDK](../../sdk/) sobre IPC:
-no necesita biblioteca HTTP, arranca el servicio si hace falta e informa de las fronteras de frase.
-REST existe para lo que ya habla HTTP: clientes de OpenAI, scripts y otros lenguajes.
+For a native application on the same machine the [SDK](../../sdk/) over IPC is usually the better
+fit: it needs no HTTP library, starts the service if necessary and reports sentence boundaries.
+REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other languages.
 
-## Qué es compatible con qué
+## What is compatible with what
 
-| Ruta | Método | Origen del diseño | Token |
+| Path | Method | Origin of the design | Token |
 |---|---|---|---|
 | `/v1/audio/speech` | POST | **OpenAI** | no |
 | `/v1/models` | GET | **OpenAI** | no |
-| `/health` | GET | servidor de audio.cpp | no |
-| `/v1/audio/voices` | GET | servidor de audio.cpp | no |
-| `/v1/models/load`, `/v1/models/unload` | POST | servidor de audio.cpp | sí |
-| `/api/status` | GET | extensión | no |
-| `/api/models` | GET | extensión | no |
-| `/api/voices` | GET | extensión | no |
-| `/api/languages` | GET | extensión | no |
-| `/api/devices` | GET | extensión | no |
-| `/api/memory` | GET | extensión | no |
-| `/api/metrics` | GET | extensión | no |
-| `/api/models/load`, `/api/models/unload` | POST | extensión | sí |
-| `/api/models/refresh` | POST | extensión | sí |
-| `/api/cancel` | POST | extensión | sí |
-| `/api/shutdown` | POST | extensión | sí |
-| `/api/openapi.yaml` | GET | extensión | no |
+| `/health` | GET | audio.cpp server | no |
+| `/v1/audio/voices` | GET | audio.cpp server | no |
+| `/v1/models/load`, `/v1/models/unload` | POST | audio.cpp server | yes |
+| `/api/status` | GET | extension | no |
+| `/api/models` | GET | extension | no |
+| `/api/voices` | GET | extension | no |
+| `/api/languages` | GET | extension | no |
+| `/api/devices` | GET | extension | no |
+| `/api/memory` | GET | extension | no |
+| `/api/metrics` | GET | extension | no |
+| `/api/models/load`, `/api/models/unload` | POST | extension | yes |
+| `/api/models/refresh` | POST | extension | yes |
+| `/api/cancel` | POST | extension | yes |
+| `/api/shutdown` | POST | extension | yes |
+| `/api/openapi.yaml` | GET | extension | no |
 
-Todavía no existe ninguna ruta de **descarga de modelos**: llegará con la fase 4 (ver
-[PLAN.md](../../PLAN.md)). Hoy los modelos se instalan copiándolos al directorio de modelos y
-llamando a `/api/models/refresh`.
+There is no path for **downloading models** yet: it will arrive with phase 4 (see
+[PLAN.md](../../PLAN.md)). Today models are installed by copying them into the models directory
+and calling `/api/models/refresh`.
 
-### `POST /v1/audio/speech` frente a OpenAI
+### `POST /v1/audio/speech` compared with OpenAI
 
-| Campo | Comportamiento |
+| Field | Behavior |
 |---|---|
-| `input` | Igual. Sin el límite de 4096 caracteres: el servicio trocea el texto (máximo configurable, 500 000 por defecto). |
-| `model` | Opcional. Acepta el identificador del catálogo (`kokoro-82m`), el alias `kokoro` y, para no tener que tocar clientes existentes, `tts-1`, `tts-1-hd` y `gpt-4o-mini-tts`, que eligen el modelo por defecto. |
-| `voice` | Opcional. Identificador de voz (`ef_dora`), `modelo/voz`, o un nombre de voz de OpenAI (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), que se traduce a una voz del modelo. También `{"id": "..."}`. |
-| `speed` | Igual, de 0,25 a 4. |
-| `response_format` | `wav` y `pcm` se producen de verdad. **`mp3`, `opus`, `aac` y `flac` se responden en WAV** con la cabecera `X-UTTS-Format-Fallback: wav`, porque el servicio aún no incluye ningún codificador. El valor por defecto es `wav`, no `mp3`. |
-| `stream_format` | `audio` (por defecto) o `sse`, con los mismos eventos `speech.audio.delta` y `speech.audio.done`. |
-| `instructions` | Se ignora: Kokoro no admite instrucciones de estilo. |
-| `stream` | Extensión: envía el audio según se sintetiza. `pcm` y `sse` siempre lo hacen. |
-| `language`, `volume`, `priority`, `input_format`, `seed`, `options` | Extensiones, descritas en [openapi.yaml](openapi.yaml). |
+| `input` | Same. Without the 4096-character limit: the service chunks the text (configurable maximum, 500 000 by default). |
+| `model` | Optional. Accepts the catalog identifier (`kokoro-82m`), the alias `kokoro` and, so that existing clients do not have to be touched, `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts`, which select the default model. |
+| `voice` | Optional. Voice identifier (`ef_dora`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of the model. Also `{"id": "..."}`. |
+| `speed` | Same, from 0.25 to 4. |
+| `response_format` | `wav` and `pcm` are actually produced. **`mp3`, `opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service does not include any encoder yet. The default value is `wav`, not `mp3`. |
+| `stream_format` | `audio` (default) or `sse`, with the same `speech.audio.delta` and `speech.audio.done` events. |
+| `instructions` | Ignored: Kokoro does not support style instructions. |
+| `stream` | Extension: sends the audio as it is synthesized. `pcm` and `sse` always do. |
+| `language`, `volume`, `priority`, `input_format`, `seed`, `options` | Extensions, described in [openapi.yaml](openapi.yaml). |
 
-Los errores usan el sobre de OpenAI, `{"error": {"message", "type", "code", "param"}}`, de modo que
-las bibliotecas cliente muestran el mensaje.
+Errors use the OpenAI envelope, `{"error": {"message", "type", "code", "param"}}`, so that client
+libraries show the message.
 
-Cerrar la conexión cancela la síntesis. Con respuestas en streaming, la cabecera
-`X-UTTS-Request-Id` permite además cancelarla desde otra conexión con `POST /api/cancel`.
+Closing the connection cancels the synthesis. With streaming responses, the `X-UTTS-Request-Id`
+header also makes it possible to cancel it from another connection with `POST /api/cancel`.
 
-## Seguridad
+## Security
 
-El servicio no es alcanzable desde otra máquina, pero sí desde cualquier página web abierta en el
-navegador del usuario, que puede hacer peticiones a `127.0.0.1`. Por eso cada petición pasa, antes
-de leerse su cuerpo, por estos controles (implementados en
-[api/rest/src/security.cpp](../../api/rest/src/security.cpp) y probados en
-[tests/api/test_security.cpp](../../tests/api/test_security.cpp) y
+The service is not reachable from another machine, but it is reachable from any web page open in
+the user's browser, which can make requests to `127.0.0.1`. That is why every request goes,
+before its body is read, through these checks (implemented in
+[api/rest/src/security.cpp](../../api/rest/src/security.cpp) and tested in
+[tests/api/test_security.cpp](../../tests/api/test_security.cpp) and
 [tests/api/test_rest.cpp](../../tests/api/test_rest.cpp)):
 
-1. **`Host`** debe ser una dirección de bucle local con el puerto del servicio. Corta el
+1. **`Host`** must be a loopback address with the port of the service. This stops
    *DNS rebinding*.
-2. **`Origin`**: si la petición lo trae, debe estar en `rest_allowed_origins`. Por defecto la
-   lista está vacía, así que ninguna página web puede llamar a la API.
-3. **`Sec-Fetch-Site`**: se rechazan las peticiones que el navegador marca como de otro sitio
-   (imágenes, `<audio>`, navegaciones).
-4. **`Content-Type`**: un cuerpo debe declararse `application/json`, lo que impide los envíos de
-   formulario que el navegador hace sin preguntar.
-5. **Token**: todo lo que no sea GET necesita `Authorization: Bearer <token>`, salvo
-   `POST /v1/audio/speech`. Con `rest_require_token` lo necesitan todas las llamadas.
-6. **Puerto en exclusiva**: ningún otro proceso puede enlazarse al mismo puerto para suplantar al
-   servicio.
+2. **`Origin`**: if the request carries one, it must be in `rest_allowed_origins`. By default the
+   list is empty, so no web page can call the API.
+3. **`Sec-Fetch-Site`**: requests that the browser marks as coming from another site are rejected
+   (images, `<audio>`, navigations).
+4. **`Content-Type`**: a body must be declared as `application/json`, which prevents the form
+   submissions that the browser makes without asking.
+5. **Token**: everything that is not a GET needs `Authorization: Bearer <token>`, except
+   `POST /v1/audio/speech`. With `rest_require_token` all calls need it.
+6. **Exclusive port**: no other process can bind to the same port to impersonate the service.
 
-El token se genera en el primer arranque (64 caracteres hexadecimales) en el fichero `api-token`
-del directorio de configuración del usuario, legible solo por ese usuario. `utts status` muestra su
-ruta.
+The token is generated on the first start (64 hexadecimal characters) in the `api-token` file of
+the user's configuration directory, readable only by that user. `utts status` shows its path.
 
-Lo que estos controles **no** impiden: que otro programa que se ejecute con la cuenta del mismo
-usuario pida síntesis de voz. Leer el token también está a su alcance. El límite de confianza es
-la cuenta de usuario, igual que en el canal IPC.
+What these checks do **not** prevent: another program running under the same user's account
+requesting speech synthesis. Reading the token is also within its reach. The trust boundary is
+the user account, the same as on the IPC channel.
 
-Escuchar fuera de `127.0.0.1` exige poner `rest_allow_remote` a `true` en la configuración; sin
-ello el servicio se niega a arrancar la API REST en esa dirección. Con ello, todas las llamadas
-exigen el token. El tráfico no va cifrado: para uso en red hace falta un proxy con TLS delante.
+Listening outside `127.0.0.1` requires setting `rest_allow_remote` to `true` in the
+configuration; without it the service refuses to start the REST API on that address. With it,
+all calls require the token. The traffic is not encrypted: for use over a network a proxy with
+TLS in front is needed.
 
-## Ejemplos
+## Examples
 
-Todos suponen el servicio en marcha (`utts start`) y un modelo instalado.
+All of them assume the service is running (`utts start`) and a model is installed.
 
-| Lenguaje | Fichero | Qué muestra |
+| Language | File | What it shows |
 |---|---|---|
-| curl | [examples/curl.sh](examples/curl.sh) | WAV completo, PCM en streaming, llamada con token |
-| Python | [examples/speak.py](examples/speak.py) | Solo biblioteca estándar; WAV o PCM en streaming con tiempo hasta el primer audio; uso con el cliente `openai` |
-| JavaScript | [examples/speak.mjs](examples/speak.mjs) | Node 18+, `fetch`, WAV en streaming |
-| PowerShell | [examples/speak.ps1](examples/speak.ps1) | Síntesis, reproducción y descarga del modelo con token |
-| C++ | [examples/rest_client.cpp](examples/rest_client.cpp) | cpp-httplib, PCM en streaming; se compila con el proyecto como `utts_example_rest` |
+| curl | [examples/curl.sh](examples/curl.sh) | Complete WAV, streaming PCM, call with token |
+| Python | [examples/speak.py](examples/speak.py) | Standard library only; WAV or streaming PCM with time to first audio; use with the `openai` client |
+| JavaScript | [examples/speak.mjs](examples/speak.mjs) | Node 18+, `fetch`, streaming WAV |
+| PowerShell | [examples/speak.ps1](examples/speak.ps1) | Synthesis, playback and unloading the model with token |
+| C++ | [examples/rest_client.cpp](examples/rest_client.cpp) | cpp-httplib, streaming PCM; it is built with the project as `utts_example_rest` |
 
-Con el cliente oficial de OpenAI para Python:
+With the official OpenAI client for Python:
 
 ```python
 from openai import OpenAI

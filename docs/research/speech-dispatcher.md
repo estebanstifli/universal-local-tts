@@ -1,43 +1,44 @@
-# Speech Dispatcher y el escritorio Linux
+# Speech Dispatcher and the Linux desktop
 
-Análisis de [brailcom/speechd](https://github.com/brailcom/speechd) en HEAD `019abfa` (0.12.0),
-leído del código clonado en `references/speechd`. Nada de esto se ha ejecutado: son lecturas de
-código y documentación. Las funciones de HEAD pueden faltar en las versiones de las distribuciones.
+Analysis of [brailcom/speechd](https://github.com/brailcom/speechd) at HEAD `019abfa` (0.12.0),
+read from the code cloned in `references/speechd`. None of this has been run: these are readings
+of code and documentation. Features in HEAD may be missing from the versions in distributions.
 
-## Cómo se escribe un módulo de salida
+## How an output module is written
 
-Hay tres vías (`doc/speech-dispatcher.texi:3131-3152`):
+There are three routes (`doc/speech-dispatcher.texi:3131-3152`):
 
-1. **Protocolo de texto por stdin/stdout.** El servidor ejecuta `sd_<nombre> <fichero de config>`.
-2. **`libspeechd_module`**: `module_main.c`, `module_readline.c` y `module_process.c`, bajo BSD-2.
-3. **`sd_generic`** con un fichero `<nombre>-generic.conf` que lanza una orden de shell por frase.
-   No da marcas y arranca un proceso por enunciado.
+1. **Text protocol over stdin/stdout.** The server runs `sd_<name> <config file>`.
+2. **`libspeechd_module`**: `module_main.c`, `module_readline.c` and `module_process.c`, under
+   BSD-2.
+3. **`sd_generic`** with a `<name>-generic.conf` file that launches a shell command per sentence.
+   It gives no marks and starts one process per utterance.
 
-### Protocolo
+### Protocol
 
-Secuencia de arranque: `INIT`, `AUDIO`, `LOGLEVEL`, `LIST VOICES` (`src/server/module.c:533-635`).
-Solo se usa LF. El servidor mira el primer dígito de la respuesta y lee sin tiempo de espera.
+Startup sequence: `INIT`, `AUDIO`, `LOGLEVEL`, `LIST VOICES` (`src/server/module.c:533-635`).
+Only LF is used. The server looks at the first digit of the response and reads with no timeout.
 
-| Orden | Respuesta |
+| Command | Response |
 |---|---|
-| `INIT` | `299-<mensaje>` y `299 OK LOADED SUCCESSFULLY`; si falla, `399-<mensaje>` y `399 ERR CANT INIT MODULE` |
-| `AUDIO`, `SET`, `LOGLEVEL` | `207`/`203` para recibir; líneas `clave=valor`; `.`; luego `203 OK …` |
-| `SPEAK`, `CHAR`, `KEY`, `SOUND_ICON` | `202 OK RECEIVING MESSAGE`; texto; `.`; luego `200 OK SPEAKING` o `301 ERROR CANT SPEAK` |
-| `STOP`, `PAUSE` | Sin respuesta; solo eventos |
-| `LIST VOICES [idioma [variante]]` | Líneas `200-nombre\tidioma\tvariante` y `200 OK VOICE LIST SENT` |
-| `QUIT` | `210 OK QUIT` y salir; SIGKILL al cabo de 1 s |
+| `INIT` | `299-<message>` and `299 OK LOADED SUCCESSFULLY`; if it fails, `399-<message>` and `399 ERR CANT INIT MODULE` |
+| `AUDIO`, `SET`, `LOGLEVEL` | `207`/`203` to receive; `key=value` lines; `.`; then `203 OK …` |
+| `SPEAK`, `CHAR`, `KEY`, `SOUND_ICON` | `202 OK RECEIVING MESSAGE`; text; `.`; then `200 OK SPEAKING` or `301 ERROR CANT SPEAK` |
+| `STOP`, `PAUSE` | No response; only events |
+| `LIST VOICES [language [variant]]` | `200-name\tlanguage\tvariant` lines and `200 OK VOICE LIST SENT` |
+| `QUIT` | `210 OK QUIT` and exit; SIGKILL after 1 s |
 
-- Las líneas que empiezan por `.` llegan con un punto extra que hay que quitar.
-- Un módulo sin lista de voces se descarta (`module.c:624-635`).
-- Eventos: `701 BEGIN`, `702 END`, `703 STOP`, `704 PAUSE`, `700-<nombre>` + `700 INDEX MARK`,
+- Lines that start with `.` arrive with an extra dot that has to be removed.
+- A module without a voice list is discarded (`module.c:624-635`).
+- Events: `701 BEGIN`, `702 END`, `703 STOP`, `704 PAUSE`, `700-<name>` + `700 INDEX MARK`,
   `705` audio.
 
-### Audio por el servidor
+### Audio through the server
 
-Disponible desde la versión 0.11. El servidor envía primero un bloque `AUDIO` con solo
-`audio_output_method=server`; responder `203` lo acepta (`src/server/output.c:768-799`).
+Available since version 0.11. The server first sends an `AUDIO` block with only
+`audio_output_method=server`; answering `203` accepts it (`src/server/output.c:768-799`).
 
-Trama (`src/modules/module_process.c:76-128`):
+Frame (`src/modules/module_process.c:76-128`):
 
 ```
 705-bits=16
@@ -45,106 +46,107 @@ Trama (`src/modules/module_process.c:76-128`):
 705-sample_rate=24000
 705-num_samples=N
 705-big_endian=0
-705-AUDIO<NUL><PCM escapado>\n
+705-AUDIO<NUL><escaped PCM>\n
 705 AUDIO
 ```
 
-- Los bytes `0x0A` y `0x7D` se escapan como `0x7D, byte^0x20`.
-- Conviene enviar mono: la cola copia `bits/8 × num_samples` bytes sin contar canales
+- Bytes `0x0A` and `0x7D` are escaped as `0x7D, byte^0x20`.
+- It is best to send mono: the queue copies `bits/8 × num_samples` bytes without counting channels
   (`src/common/speak_queue.c:246`).
-- Un único formato por enunciado.
-- El servidor reproduce a volumen fijo, así que el volumen lo aplica el módulo.
-- Las escrituras bloquean cuando la cola del servidor está llena, lo que da contrapresión natural.
+- A single format per utterance.
+- The server plays at a fixed volume, so the volume is applied by the module.
+- Writes block when the server's queue is full, which gives natural backpressure.
 
-### Ajustes, SSML y eventos
+### Settings, SSML and events
 
-- `SET` precede a cada mensaje: `rate`, `pitch`, `volume` en −100..100; `voice` (male1…),
+- `SET` precedes each message: `rate`, `pitch`, `volume` in −100..100; `voice` (male1…),
   `language`, `synthesis_voice`.
-- El servidor expande los símbolos y fuerza `punctuation_mode=none`.
-- El contenido de `SPEAK` es siempre SSML. El servidor envuelve el texto en `<speak>`, escapa
-  `< > &` e inserta `<mark name="__spd_N"/>` tras cada final de frase
+- The server expands symbols and forces `punctuation_mode=none`.
+- The content of `SPEAK` is always SSML. The server wraps the text in `<speak>`, escapes
+  `< > &` and inserts `<mark name="__spd_N"/>` after each end of sentence
   (`src/server/index_marking.c:49-120`).
-- Reglas de eventos: nada antes de `200 OK SPEAKING`; luego `701`, audio y marcas en orden, y un
-  único evento final `702`, `703` o `704`.
-- Con audio por el servidor, este cronometra las marcas por su posición en la cola: el módulo solo
-  las intercala entre tramas `705`.
+- Event rules: nothing before `200 OK SPEAKING`; then `701`, audio and marks in order, and a
+  single final event `702`, `703` or `704`.
+- With audio through the server, the server times the marks by their position in the queue: the
+  module only interleaves them between `705` frames.
 
-### Detener y pausar
+### Stopping and pausing
 
-- `STOP` y `PAUSE` llegan a mitad de enunciado: hay que seguir leyendo stdin mientras se sintetiza.
-- Tras `STOP` hay que emitir exactamente un evento final. Los esqueletos de ejemplo emiten `703` y
-  luego `702`; el servidor descarta el sobrante. No conviene copiarlo.
-- El esqueleto asíncrono llama a `module_readline` desde dos hilos sobre búferes estáticos sin
-  cerrojo. Tampoco conviene copiarlo.
+- `STOP` and `PAUSE` arrive in the middle of an utterance: stdin has to keep being read while
+  synthesizing.
+- After `STOP` exactly one final event has to be emitted. The example skeletons emit `703` and
+  then `702`; the server discards the extra one. It should not be copied.
+- The asynchronous skeleton calls `module_readline` from two threads over static buffers without a
+  lock. It should not be copied either.
 
-### Instalación
+### Installation
 
-- Binario `sd_<nombre>` en `~/.local/libexec/speech-dispatcher-modules/` o en
+- Binary `sd_<name>` in `~/.local/libexec/speech-dispatcher-modules/` or in
   `${libexecdir}/speech-dispatcher-modules/`.
-- Configuración `<nombre>.conf` en `~/.config/speech-dispatcher/modules/` o
+- Configuration `<name>.conf` in `~/.config/speech-dispatcher/modules/` or
   `/etc/speech-dispatcher/modules/`.
-- La autodetección solo funciona si no hay ninguna línea `AddModule`. Añadir una la desactiva para
-  los demás módulos.
-- Pruebas: `spd-say -O`, `spd-say -o utts -L`, `spd-say -w -o utts -l es "hola"`.
+- Autodetection only works if there is no `AddModule` line at all. Adding one disables it for
+  the other modules.
+- Tests: `spd-say -O`, `spd-say -o utts -L`, `spd-say -w -o utts -l es "hola"`.
 
-### Licencia
+### License
 
-- `libspeechd_module` y los esqueletos: BSD-2, permiten expresamente módulos propietarios.
-- `module_utils*.c`: LGPL-2.1+, requiere GLib y dotconf.
-- El servidor: GPL-2+. La frontera de la tubería evita la propagación (`README.md:189-191`).
-- Una implementación propia del protocolo no tiene ninguna restricción ni necesita GLib.
+- `libspeechd_module` and the skeletons: BSD-2, they expressly allow proprietary modules.
+- `module_utils*.c`: LGPL-2.1+, requires GLib and dotconf.
+- The server: GPL-2+. The pipe boundary avoids propagation (`README.md:189-191`).
+- A custom implementation of the protocol has no restriction and does not need GLib.
 
 ### Orca
 
-Usa modo SSML con una marca por palabra, se suscribe a BEGIN, END, CANCEL e INDEX_MARK y avanza la
-lectura continua con END. El módulo necesita un STOP rápido, poca latencia hasta el primer audio,
-un END correcto, soporte de `CHAR` y tolerar nombres de marca arbitrarios.
+It uses SSML mode with one mark per word, subscribes to BEGIN, END, CANCEL and INDEX_MARK and
+advances continuous reading with END. The module needs a fast STOP, low latency to first audio,
+a correct END, support for `CHAR` and to tolerate arbitrary mark names.
 
-## Módulos neuronales existentes
+## Existing neural modules
 
-| Proyecto | Motor | Arquitectura | Licencia |
+| Project | Engine | Architecture | License |
 |---|---|---|---|
-| `src/modules/piper.cpp` (en el árbol) | libpiper | Nativo, síncrono, audio por servidor, sin marcas | LGPL-2.1+ |
-| `src/modules/kitten_*.c` (en el árbol) | KittenTTS sobre ONNX Runtime | Nativo con hilos y marcas | MIT |
-| [gtubolcev/linux-tts](https://github.com/gtubolcev/linux-tts) `sd_audiocpp` | **audio.cpp** (Piper, Kokoro, Pocket, Supertonic) | En proceso, en C | GPL-3.0-or-later |
-| [AACTools/VoiceGarden-SPD](https://github.com/AACTools/VoiceGarden-SPD) | sherpa-onnx | Rust, audio por servidor y marcas | MIT |
-| [churst90/sd-piper](https://github.com/churst90/sd-piper) | Piper | Un fichero Python, protocolo en crudo | GPL-3 |
+| `src/modules/piper.cpp` (in the tree) | libpiper | Native, synchronous, audio through the server, no marks | LGPL-2.1+ |
+| `src/modules/kitten_*.c` (in the tree) | KittenTTS on ONNX Runtime | Native with threads and marks | MIT |
+| [gtubolcev/linux-tts](https://github.com/gtubolcev/linux-tts) `sd_audiocpp` | **audio.cpp** (Piper, Kokoro, Pocket, Supertonic) | In-process, in C | GPL-3.0-or-later |
+| [AACTools/VoiceGarden-SPD](https://github.com/AACTools/VoiceGarden-SPD) | sherpa-onnx | Rust, audio through the server and marks | MIT |
+| [churst90/sd-piper](https://github.com/churst90/sd-piper) | Piper | One Python file, raw protocol | GPL-3 |
 
-`sd_audiocpp` es el antecedente más directo. Carga el modelo dentro del módulo, justo lo que
-nuestro diseño evita para no duplicar modelos entre clientes.
+`sd_audiocpp` is the most direct precedent. It loads the model inside the module, exactly what
+our design avoids so as not to duplicate models between clients.
 
-## Restricciones del escritorio
+## Desktop constraints
 
-| Función | ¿Universal? | Alternativa |
+| Feature | Universal? | Alternative |
 |---|---|---|
-| Atajo global | No: wlroots y niri no implementan el portal | Atajo del compositor que ejecute la CLI |
-| Leer la selección en segundo plano | No en GNOME | Selección primaria de X11 o XWayland, AT-SPI, portapapeles |
-| Copia sintética | No | Pedir al usuario que copie; portal RemoteDesktop con libei en GNOME y KDE |
-| Ventana flotante sin foco | No en GNOME ni Weston | Ventana normal o notificación |
-| Icono de bandeja | No en GNOME sin extensión | Ventana o CLI |
-| Arranque automático | Sí, autostart de XDG | Unidad de usuario de systemd |
-| Reproducción de audio | Sí, PulseAudio y ALSA a través de PipeWire | — |
+| Global shortcut | No: wlroots and niri do not implement the portal | Compositor shortcut that runs the CLI |
+| Reading the selection in the background | Not on GNOME | Primary selection of X11 or XWayland, AT-SPI, clipboard |
+| Synthetic copy | No | Ask the user to copy; RemoteDesktop portal with libei on GNOME and KDE |
+| Floating window without focus | Not on GNOME or Weston | Normal window or notification |
+| System tray icon | Not on GNOME without an extension | Window or CLI |
+| Autostart | Yes, XDG autostart | systemd user unit |
+| Audio playback | Yes, PulseAudio and ALSA through PipeWire | — |
 
-Detalles:
+Details:
 
-- **Portal `GlobalShortcuts`**: GNOME 48+, Plasma 5.27+, Hyprland. No en `xdg-desktop-portal-wlr`
-  ([incidencia 240](https://github.com/emersion/xdg-desktop-portal-wlr/issues/240)).
-- **Selección primaria en Wayland**: `zwp_primary_selection_v1` solo entrega al cliente con el foco
-  del teclado. Leer en segundo plano exige `ext-data-control-v1` o `wlr-data-control`, que Mutter
-  no implementa.
-- **Ventanas**: `layer-shell` existe en KWin, Sway, Hyprland y otros; no en Mutter.
-- **Audio**: miniaudio no tiene backend nativo de PipeWire y funciona a través de `pipewire-pulse`.
+- **`GlobalShortcuts` portal**: GNOME 48+, Plasma 5.27+, Hyprland. Not in `xdg-desktop-portal-wlr`
+  ([issue 240](https://github.com/emersion/xdg-desktop-portal-wlr/issues/240)).
+- **Primary selection on Wayland**: `zwp_primary_selection_v1` only delivers to the client with
+  the keyboard focus. Reading in the background requires `ext-data-control-v1` or
+  `wlr-data-control`, which Mutter does not implement.
+- **Windows**: `layer-shell` exists in KWin, Sway, Hyprland and others; not in Mutter.
+- **Audio**: miniaudio has no native PipeWire backend and works through `pipewire-pulse`.
 
-## Diseño mínimo correcto para nuestro módulo
+## Minimal correct design for our module
 
-- Implementación propia del protocolo de texto en C++, sin GLib ni dotconf. Binario `sd_utts`.
-- Dos hilos: un lector de stdin, que es el único que lee, y un trabajador dueño del socket con el
-  servicio. Un cerrojo de stdout con escrituras de trama completa.
-- `INIT`: conectar con el servicio sin cargar modelos; responder `399` si no está disponible.
-- `AUDIO`: aceptar solo `audio_output_method=server` (speechd ≥ 0.11).
-- `SPEAK`: partir en las marcas `<mark>`, quitar el resto de etiquetas, decodificar entidades,
-  sintetizar por frase, enviar `701` con el primer PCM, tramas `705` mono de unos 10 kB, cada `700`
-  tras el audio que lo precede, y `702` al final.
-- `STOP`: cancelar en el servicio y emitir exactamente un `703`. `PAUSE` igual con `704`.
-- Pruebas desde Windows: transcripciones de stdin/stdout contra un servicio de prueba. La prueba
-  real con `spd-say` necesita una máquina Linux.
+- Custom implementation of the text protocol in C++, without GLib or dotconf. Binary `sd_utts`.
+- Two threads: a stdin reader, which is the only one that reads, and a worker that owns the
+  socket to the service. A stdout lock with whole-frame writes.
+- `INIT`: connect to the service without loading models; answer `399` if it is not available.
+- `AUDIO`: accept only `audio_output_method=server` (speechd ≥ 0.11).
+- `SPEAK`: split at the `<mark>` marks, strip the rest of the tags, decode entities, synthesize
+  per sentence, send `701` with the first PCM, mono `705` frames of about 10 kB, each `700` after
+  the audio that precedes it, and `702` at the end.
+- `STOP`: cancel in the service and emit exactly one `703`. `PAUSE` likewise with `704`.
+- Tests from Windows: stdin/stdout transcripts against a test service. The real test with
+  `spd-say` needs a Linux machine.

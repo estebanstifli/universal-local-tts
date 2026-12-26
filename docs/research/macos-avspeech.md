@@ -1,131 +1,133 @@
-# Voces de sistema en macOS
+# System voices on macOS
 
-Investigación en la web, sin Mac disponible. Cada afirmación lleva su origen: **[A]** documentación
-de Apple consultada, **[D]** informado por desarrolladores (repositorios, CI, incidencias),
-**[S]** sin verificar. Nada de esto se ha probado en hardware.
+Web research, with no Mac available. Each statement carries its origin: **[A]** Apple
+documentation consulted, **[D]** reported by developers (repositories, CI, issues),
+**[S]** not verified. None of this has been tested on hardware.
 
-## Estructura que exige Apple
+## Structure that Apple requires
 
-- **[A]** `AVSpeechSynthesisProviderAudioUnit : AUAudioUnit` existe desde macOS 13.0 e iOS 16.0. Sus
-  voces llegan a `AVSpeechSynthesizer`, VoiceOver y Contenido Leído. La página dice: «Network
-  access isn't allowed in speech synthesizers.»
-  ([referencia](https://developer.apple.com/documentation/avfaudio/avspeechsynthesisprovideraudiounit))
-- **[A]** La forma es una aplicación anfitriona más una extensión Audio Unit
-  ([guía](https://developer.apple.com/documentation/avfaudio/creating-a-custom-speech-synthesizer)).
-- **[A, vía una copia del ejemplo de Apple]** Info.plist de la extensión:
-  `NSExtensionPointIdentifier = com.apple.AudioUnit` y un `AudioComponents` de tipo `ausp` con
-  subtipo y fabricante de cuatro caracteres, `sandboxSafe` verdadero y la etiqueta
+- **[A]** `AVSpeechSynthesisProviderAudioUnit : AUAudioUnit` exists since macOS 13.0 and iOS 16.0.
+  Its voices reach `AVSpeechSynthesizer`, VoiceOver and Spoken Content. The page says: "Network
+  access isn't allowed in speech synthesizers."
+  ([reference](https://developer.apple.com/documentation/avfaudio/avspeechsynthesisprovideraudiounit))
+- **[A]** The form is a host application plus an Audio Unit extension
+  ([guide](https://developer.apple.com/documentation/avfaudio/creating-a-custom-speech-synthesizer)).
+- **[A, via a copy of Apple's sample]** Info.plist of the extension:
+  `NSExtensionPointIdentifier = com.apple.AudioUnit` and an `AudioComponents` of type `ausp` with
+  a four-character subtype and manufacturer, `sandboxSafe` true and the tag
   `Speech Synthesizer`.
-- **[A]** La extensión lleva `app-sandbox` y `application-groups`; la aplicación anfitriona del
-  ejemplo solo `application-groups`, es decir, no está en sandbox.
-- **[A]** Se sobrescriben `speechVoices`, `synthesizeSpeechRequest:`, `cancelSpeechRequest` e
-  `internalRenderBlock`. El sistema es dueño de la reproducción.
-- **[A]** La petición trae `ssmlRepresentation` y `voice`. La velocidad y el tono viajan en el SSML.
-- Apple no documenta el formato de audio. Su ejemplo usa 22 050 Hz mono Float32. **[D]** Los
-  proveedores de Kokoro usan 24 000 Hz.
-- **[A]** Marcadores con `speechSynthesisOutputMetadataBlock` y `AVSpeechSynthesisMarker`.
-- **[A]** Las voces se publican escribiendo la lista en los `UserDefaults` del grupo de aplicaciones
-  y llamando a `AVSpeechSynthesisProviderVoice.updateSpeechVoices()`. El refresco tarda «hasta 30
-  segundos».
+- **[A]** The extension carries `app-sandbox` and `application-groups`; the host application of
+  the sample only `application-groups`, that is, it is not sandboxed.
+- **[A]** `speechVoices`, `synthesizeSpeechRequest:`, `cancelSpeechRequest` and
+  `internalRenderBlock` are overridden. The system owns the playback.
+- **[A]** The request brings `ssmlRepresentation` and `voice`. Rate and pitch travel in the SSML.
+- Apple does not document the audio format. Its sample uses 22 050 Hz mono Float32. **[D]** The
+  Kokoro providers use 24 000 Hz.
+- **[A]** Markers with `speechSynthesisOutputMetadataBlock` and `AVSpeechSynthesisMarker`.
+- **[A]** Voices are published by writing the list to the `UserDefaults` of the app group and
+  calling `AVSpeechSynthesisProviderVoice.updateSpeechVoices()`. The refresh takes "up to 30
+  seconds".
 
-## Sandbox e IPC con el servicio central
+## Sandbox and IPC with the central service
 
-La pregunta decisiva es si una extensión en sandbox puede hablar con un servicio por usuario fuera
-del sandbox.
+The decisive question is whether a sandboxed extension can talk to a per-user service outside the
+sandbox.
 
-- **[A]** La página del entitlement de grupos de aplicaciones dice: «In macOS, use app groups to
+- **[A]** The page of the app groups entitlement says: "In macOS, use app groups to
   enable IPC communication between two sandboxed apps, or between a sandboxed app and a
-  nonsandboxed app»
-  ([referencia](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups)).
-  Reglas: el nombre del servicio Mach/XPC es `<id del grupo>.<nombre>`; los sockets Unix deben estar
-  en el contenedor del grupo, con rutas de menos de 104 bytes.
-- **[A]** macOS 15 añadió protección del contenedor de grupo: acceder sin aviso al usuario exige el
-  entitlement y un identificador de grupo que empiece por el Team ID.
+  nonsandboxed app"
+  ([reference](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups)).
+  Rules: the name of the Mach/XPC service is `<group id>.<name>`; Unix sockets must be in the
+  group container, with paths of less than 104 bytes.
+- **[A]** macOS 15 added group container protection: accessing it without a prompt to the user
+  requires the entitlement and a group identifier that starts with the Team ID.
 
-| Opción | Estado |
+| Option | Status |
 |---|---|
-| Socket Unix en el contenedor del grupo | **[D]** guidepup/voiceover lo usa desde una extensión `ausp`, pero su servidor es la aplicación en sandbox y no devuelve audio. Con un servicio fuera del sandbox hace falta firma con Team ID real |
-| Servicio XPC Mach con prefijo del grupo | **[A]** Regla documentada. **[S]** No se encontró ninguna extensión `ausp` que lo use |
-| TCP en localhost | Contradice el «sin red» de Apple. No recomendado |
-| Cargar el modelo dentro de la extensión | **[D]** Es lo que hacen todos los proveedores reales; uno con Kokoro informa de 1 GB de memoria residente |
+| Unix socket in the group container | **[D]** guidepup/voiceover uses it from an `ausp` extension, but its server is the sandboxed application and it does not return audio. With a service outside the sandbox, signing with a real Team ID is needed |
+| Mach XPC service with the group prefix | **[A]** Documented rule. **[S]** No `ausp` extension that uses it was found |
+| TCP on localhost | Contradicts Apple's "no network". Not recommended |
+| Loading the model inside the extension | **[D]** It is what all real providers do; one with Kokoro reports 1 GB of resident memory |
 
-**Ningún proyecto encontrado transmite audio desde un servicio externo a la extensión.** Esa parte
-de nuestro diseño es nueva y solo puede validarse en un Mac.
+**No project found transmits audio from an external service to the extension.** That part of our
+design is new and can only be validated on a Mac.
 
-## Firma y distribución
+## Signing and distribution
 
-- **[D]** `pkd` rechaza las extensiones sin `app-sandbox`.
-- **[D]** Las compilaciones firmadas ad hoc cargan en local: guidepup las registra en CI con
-  `lsregister` y `pluginkit -e use`.
-- **[A/D]** Distribuir a otros Mac exige Developer ID, runtime reforzado y notarización, es decir,
-  el programa de desarrolladores de pago.
-- **[S]** Una compilación ad hoc no tiene Team ID, así que el comportamiento del grupo con un
-  servicio fuera del sandbox en macOS 15+ es desconocido.
+- **[D]** `pkd` rejects extensions without `app-sandbox`.
+- **[D]** Ad hoc signed builds load locally: guidepup registers them in CI with
+  `lsregister` and `pluginkit -e use`.
+- **[A/D]** Distributing to other Macs requires Developer ID, hardened runtime and notarization,
+  that is, the paid developer program.
+- **[S]** An ad hoc build has no Team ID, so the behavior of the group with a service outside the
+  sandbox on macOS 15+ is unknown.
 
-## Dónde aparecen las voces y problemas conocidos
+## Where the voices appear and known problems
 
-- **[A]** VoiceOver, Contenido Leído y aplicaciones con `AVSpeechSynthesizer`.
-- **[D]** `say -v '?'` lista la voz en los ejecutores de CI de macOS 15 y 26.
-- **[S]** `NSSpeechSynthesizer`, obsoleta desde macOS 14.
-- **[D]** Problemas informados: voces que no aparecen hasta reiniciar la aplicación o matar
-  `speechsynthesisd`; VoiceOver que vuelve a la voz por defecto con textos largos; primer audio
-  entre 0,5 y 4 s sin streaming; la velocidad llega solo como `<prosody rate>` en el SSML.
+- **[A]** VoiceOver, Spoken Content and applications with `AVSpeechSynthesizer`.
+- **[D]** `say -v '?'` lists the voice on the macOS 15 and 26 CI runners.
+- **[S]** `NSSpeechSynthesizer`, deprecated since macOS 14.
+- **[D]** Reported problems: voices that do not appear until the application is restarted or
+  `speechsynthesisd` is killed; VoiceOver going back to the default voice with long texts; first
+  audio between 0.5 and 4 s without streaming; the rate arrives only as `<prosody rate>` in the
+  SSML.
 
-## Proyectos de referencia
+## Reference projects
 
-| Proyecto | Licencia | Notas |
+| Project | License | Notes |
 |---|---|---|
-| [espeak-ng/espeak-ng-ios-app](https://github.com/espeak-ng/espeak-ng-ios-app) | Extensión GPLv3, aplicación MIT | Swift, biblioteca en proceso; el más antiguo |
-| [piper-tts-apps/piper-app-apple](https://github.com/piper-tts-apps/piper-app-apple) | GPL-3.0 | Swift, ONNX Runtime en proceso, streaming; el más completo |
-| [guidepup/voiceover](https://github.com/guidepup/voiceover) | MIT | Único ejemplo de IPC desde la extensión, con scripts de CI |
-| [vicnaum/kokoro-tts-macos](https://github.com/vicnaum/kokoro-tts-macos) | MIT | Swift con MLX, marcadores de palabra |
-| [bocoup/apple-custom-speech-synthesizer](https://github.com/bocoup/apple-custom-speech-synthesizer) | Licencia de ejemplo de Apple | Copia del ejemplo de Apple |
+| [espeak-ng/espeak-ng-ios-app](https://github.com/espeak-ng/espeak-ng-ios-app) | GPLv3 extension, MIT application | Swift, in-process library; the oldest |
+| [piper-tts-apps/piper-app-apple](https://github.com/piper-tts-apps/piper-app-apple) | GPL-3.0 | Swift, in-process ONNX Runtime, streaming; the most complete |
+| [guidepup/voiceover](https://github.com/guidepup/voiceover) | MIT | Only example of IPC from the extension, with CI scripts |
+| [vicnaum/kokoro-tts-macos](https://github.com/vicnaum/kokoro-tts-macos) | MIT | Swift with MLX, word markers |
+| [bocoup/apple-custom-speech-synthesizer](https://github.com/bocoup/apple-custom-speech-synthesizer) | Apple sample license | Copy of Apple's sample |
 
-Los plug-ins antiguos de Speech Synthesis Manager están obsoletos y no hay indicios de que carguen
-en Apple Silicon. No se construye sobre ellos.
+The old Speech Synthesis Manager plug-ins are deprecated and there is no indication that they
+load on Apple Silicon. Nothing is built on them.
 
-## C++, CMake y CI
+## C++, CMake and CI
 
-- **[A]** La clase tiene interfaz Objective-C, así que una subclase en Objective-C++ es válida.
-  **[S]** Todos los ejemplos encontrados son Swift.
-- **[A]** El generador Xcode de CMake tiene `XCODE_EMBED_APP_EXTENSIONS` desde la versión 3.21.
-  **[D]** JUCE compila extensiones AUv3 así. No se encontró un ejemplo `ausp` con CMake.
-- **[D]** La CI puede hacer más que compilar: registrar la extensión, ejecutar
-  `auval -v ausp <sub> <fab>` y comprobar `say`. Es inestable.
+- **[A]** The class has an Objective-C interface, so a subclass in Objective-C++ is valid.
+  **[S]** All the examples found are Swift.
+- **[A]** The Xcode generator of CMake has `XCODE_EMBED_APP_EXTENSIONS` since version 3.21.
+  **[D]** JUCE builds AUv3 extensions this way. No `ausp` example with CMake was found.
+- **[D]** CI can do more than build: register the extension, run
+  `auval -v ausp <sub> <mfr>` and check `say`. It is unstable.
 
-## Vehículo del servicio
+## Vehicle for the service
 
-- **[A]** `SMAppService.agent(plistName:)` (macOS 13+) sustituye a instalar plists en
-  `~/Library/LaunchAgents` y requiere aprobación del usuario.
-- Un LaunchAgent por usuario con `MachServices` es el vehículo adecuado para el servicio XPC.
-- **[S]** Acceso a Metal desde el agente y disponibilidad en la ventana de inicio de sesión.
+- **[A]** `SMAppService.agent(plistName:)` (macOS 13+) replaces installing plists in
+  `~/Library/LaunchAgents` and requires user approval.
+- A per-user LaunchAgent with `MachServices` is the right vehicle for the XPC service.
+- **[S]** Access to Metal from the agent and availability at the login window.
 
-## Arquitectura recomendada
+## Recommended architecture
 
-- Aplicación anfitriona fuera del sandbox, firmada con Developer ID y notarizada, que contiene la
-  extensión `ausp` en sandbox (un adaptador fino en Objective-C++), el binario del servicio y el
-  plist del LaunchAgent.
-- Grupo de aplicaciones `<TeamID>.<nombre corto>`.
-- IPC principal: servicio XPC Mach `<grupo>.svc`, lanzado bajo demanda. El transporte queda
-  abstraído, con el socket Unix en el contenedor del grupo como alternativa.
-- `speechVoices` lee una lista en caché de los `UserDefaults` del grupo y nunca espera al servicio.
-- La extensión interpreta el SSML, escribe el PCM en un anillo sin bloqueo, entrega silencio si
-  falta audio y reenvía la cancelación.
-- **Alternativa si el IPC resulta inviable**: cargar un modelo ligero dentro de la extensión con la
-  biblioteca de audio.cpp, aceptando la copia duplicada del modelo. Es lo que hacen todos los
-  proyectos existentes.
+- Host application outside the sandbox, signed with Developer ID and notarized, which contains
+  the sandboxed `ausp` extension (a thin adapter in Objective-C++), the service binary and the
+  LaunchAgent plist.
+- App group `<TeamID>.<short name>`.
+- Main IPC: Mach XPC service `<group>.svc`, launched on demand. The transport is abstracted, with
+  the Unix socket in the group container as the alternative.
+- `speechVoices` reads a cached list from the `UserDefaults` of the group and never waits for the
+  service.
+- The extension parses the SSML, writes the PCM into a lock-free ring, delivers silence if audio
+  is missing and forwards the cancellation.
+- **Alternative if the IPC turns out to be unworkable**: load a lightweight model inside the
+  extension with the audio.cpp library, accepting the duplicated copy of the model. It is what
+  all existing projects do.
 
-## Solo se puede resolver en hardware real
+## Can only be resolved on real hardware
 
-- La búsqueda del servicio Mach con prefijo de grupo desde una extensión `ausp`.
-- El aviso de contenedor de macOS 15+ para el servicio.
-- La vida de la extensión y cuántas instancias crea el sistema.
-- La latencia con VoiceOver y su vuelta a la voz por defecto.
-- La semántica de las posiciones de los marcadores.
-- Metal desde el agente.
-- Gatekeeper y la notarización.
+- The lookup of the group-prefixed Mach service from an `ausp` extension.
+- The macOS 15+ container prompt for the service.
+- The lifetime of the extension and how many instances the system creates.
+- The latency with VoiceOver and its return to the default voice.
+- The semantics of the marker positions.
+- Metal from the agent.
+- Gatekeeper and notarization.
 
-## Qué se puede afirmar sin probar
+## What can be claimed without testing
 
-«Compila en los ejecutores de macOS» solo si la CI lo hace. «Compatible con VoiceOver» no se puede
-afirmar sin un Mac.
+"Builds on the macOS runners" only if CI does it. "Compatible with VoiceOver" cannot be claimed
+without a Mac.

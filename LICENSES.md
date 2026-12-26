@@ -1,115 +1,116 @@
-# Licencias
+# Licenses
 
-Este documento separa tres cosas que no deben mezclarse: la licencia del **código** del proyecto,
-las licencias de lo que se **distribuye junto a él**, y las licencias de los **modelos**, que son
-datos que el usuario descarga aparte.
+This document separates three things that must not be mixed up: the license of the project's
+**code**, the licenses of what is **distributed along with it**, and the licenses of the
+**models**, which are data that the user downloads separately.
 
-No es asesoramiento jurídico. Recoge lo que dicen las licencias de cada componente y las
-decisiones tomadas a partir de ellas; antes de una distribución pública conviene que lo revise
-alguien con formación legal.
+This is not legal advice. It records what the licenses of each component say and the decisions
+taken on the basis of them; before a public distribution it should be reviewed by someone with
+legal training.
 
-## Propuesta: Apache-2.0 para el código, GPL-3.0-or-later para los binarios con eSpeak-ng
+## Proposal: Apache-2.0 for the code, GPL-3.0-or-later for the binaries with eSpeak-ng
 
-**Código fuente del proyecto: Apache-2.0.** Motivos:
+**Source code of the project: Apache-2.0.** Reasons:
 
-- Es la licencia de audio.cpp, el motor del que depende todo. Usar la misma evita fricciones al
-  proponer mejoras al proyecto original.
-- Concede licencia de patentes, relevante en síntesis de voz.
-- Es compatible con todo lo que se enlaza: MIT (cpp-httplib, nlohmann/json, doctest, ggml), MIT-0
-  (miniaudio) y Qt bajo LGPL-3.0 con enlace dinámico.
-- Permite que terceros integren el SDK en aplicaciones de cualquier licencia, incluidas las
-  propietarias, que es lo que se espera de un proveedor de voz del sistema.
-- Es compatible en un sentido con la GPL-3.0: código Apache-2.0 puede formar parte de una obra
-  GPL-3.0. Eso es exactamente lo que hace falta por el punto siguiente.
+- It is the license of audio.cpp, the engine on which everything depends. Using the same one
+  avoids friction when proposing improvements to the upstream project.
+- It grants a patent license, which is relevant in speech synthesis.
+- It is compatible with everything that is linked: MIT (cpp-httplib, nlohmann/json, doctest,
+  ggml), MIT-0 (miniaudio) and Qt under LGPL-3.0 with dynamic linking.
+- It lets third parties integrate the SDK into applications under any license, including
+  proprietary ones, which is what is expected of a system voice provider.
+- It is compatible in one direction with the GPL-3.0: Apache-2.0 code can be part of a GPL-3.0
+  work. That is exactly what is needed because of the next point.
 
-**Binarios que incluyen eSpeak-ng: GPL-3.0-or-later en su conjunto.** Kokoro (y otras familias)
-fonemizan con [eSpeak-ng](https://github.com/espeak-ng/espeak-ng), que es GPL-3.0-or-later y se
-enlaza dentro de la biblioteca del motor. El servicio carga esa biblioteca, así que
-`utts-service` más `audiocpp` más eSpeak-ng forman una obra combinada que solo puede distribuirse
-bajo los términos de la GPL-3.0-or-later. En la práctica:
+**Binaries that include eSpeak-ng: GPL-3.0-or-later as a whole.** Kokoro (and other families)
+phonemize with [eSpeak-ng](https://github.com/espeak-ng/espeak-ng), which is GPL-3.0-or-later and
+is linked inside the engine library. The service loads that library, so `utts-service` plus
+`audiocpp` plus eSpeak-ng form a combined work that can only be distributed under the terms of
+the GPL-3.0-or-later. In practice:
 
-- Cada distribución binaria incluye el texto de la GPL-3.0, los avisos de todos los componentes y
-  el código fuente correspondiente (o una oferta escrita de entregarlo): este repositorio, el
-  commit exacto de audio.cpp y las fuentes de eSpeak-ng con su parche. El script de compilación del
-  motor ya deja `licenses/espeak-ng/` (licencia, tarball de fuentes y parche) junto a la biblioteca.
-- No se añade ninguna restricción adicional (sin DRM, sin cláusulas de uso).
-- El proyecto es gratuito y sin monetización, de modo que esto no entra en conflicto con ningún
-  objetivo; es una obligación de cumplimiento, no un problema.
+- Every binary distribution includes the text of the GPL-3.0, the notices of all the components
+  and the corresponding source code (or a written offer to provide it): this repository, the
+  exact commit of audio.cpp and the eSpeak-ng sources with their patch. The engine build script
+  already leaves `licenses/espeak-ng/` (license, source tarball and patch) next to the library.
+- No additional restriction is added (no DRM, no usage clauses).
+- The project is free of charge and has no monetization, so this does not conflict with any
+  goal; it is a compliance obligation, not a problem.
 
-**Qué no arrastra la GPL.** Los clientes no enlazan el motor: hablan con el servicio por una
-tubería local o por HTTP. La biblioteca del SDK (`utts_client`), la CLI, la DLL de SAPI, el módulo
-de Speech Dispatcher y la extensión de macOS contienen solo el cliente IPC. Una aplicación que
-enlaza el SDK enlaza código Apache-2.0 y se comunica con un programa aparte, igual que quien habla
-con un servidor GPL por un socket. Es una consecuencia buscada de la arquitectura de un solo
-proceso con los modelos.
+**What the GPL does not pull in.** The clients do not link the engine: they talk to the service
+over a local pipe or over HTTP. The SDK library (`utts_client`), the CLI, the SAPI DLL, the
+Speech Dispatcher module and the macOS extension contain only the IPC client. An application
+that links the SDK links Apache-2.0 code and communicates with a separate program, the same as
+someone who talks to a GPL server over a socket. It is an intended consequence of the
+architecture of a single process holding the models.
 
-**Alternativa descartada por ahora.** Compilar el motor sin eSpeak-ng dejaría los binarios bajo
-Apache-2.0, pero Kokoro solo conservaría el chino. Queda abierta para una edición sin GPL si
-aparece un fonemizador permisivo de calidad equivalente.
+**Alternative ruled out for now.** Building the engine without eSpeak-ng would leave the binaries
+under Apache-2.0, but Kokoro would keep only Chinese. It remains open for a GPL-free edition if a
+permissively licensed phonemizer of equivalent quality appears.
 
-## Componentes que se distribuyen
+## Components that are distributed
 
-| Componente | Uso | Licencia | Cómo se incluye |
+| Component | Use | License | How it is included |
 |---|---|---|---|
-| Este proyecto | Servicio, CLI, SDK, adaptadores | Apache-2.0 (propuesta) | Código propio |
-| [audio.cpp](https://github.com/0xShug0/audio.cpp) | Motor de inferencia | Apache-2.0 | Biblioteca dinámica compilada aparte, sin modificar |
-| [ggml](https://github.com/ggml-org/ggml) | Tensores y backends, dentro de audio.cpp | MIT | Dentro de la biblioteca del motor |
-| [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Fonemización | **GPL-3.0-or-later** | Enlazado estáticamente en la biblioteca del motor; datos en `espeak-ng-data.bin` |
-| [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.72.0 | Servidor REST | MIT | Una cabecera en `third_party/` |
-| [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 | JSON | MIT | Cabecera en `third_party/` |
-| [miniaudio](https://miniaud.io) 0.11.26 | Reproducción de audio | MIT-0 o dominio público | Una cabecera en `third_party/` |
-| [doctest](https://github.com/doctest/doctest) 2.5.3 | Pruebas | MIT | Solo en los ejecutables de prueba; no se distribuye |
-| Qt 6 (fase 2) | Interfaz gráfica | LGPL-3.0 | Enlace dinámico, solo módulos LGPL (Core, Gui, Widgets, Network, Multimedia). Se evitarán los módulos solo GPL |
-| Entorno de ejecución de MSVC y OpenMP | Bibliotecas del compilador | Redistribuibles de Microsoft | Instalador de Visual C++ Redistributable |
+| This project | Service, CLI, SDK, adapters | Apache-2.0 (proposal) | Own code |
+| [audio.cpp](https://github.com/0xShug0/audio.cpp) | Inference engine | Apache-2.0 | Dynamic library built separately, unmodified |
+| [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | Inside the engine library |
+| [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Phonemization | **GPL-3.0-or-later** | Statically linked into the engine library; data in `espeak-ng-data.bin` |
+| [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.72.0 | REST server | MIT | One header in `third_party/` |
+| [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 | JSON | MIT | Header in `third_party/` |
+| [miniaudio](https://miniaud.io) 0.11.26 | Audio playback | MIT-0 or public domain | One header in `third_party/` |
+| [doctest](https://github.com/doctest/doctest) 2.5.3 | Tests | MIT | Only in the test executables; not distributed |
+| Qt 6 (phase 2) | Graphical interface | LGPL-3.0 | Dynamic linking, LGPL modules only (Core, Gui, Widgets, Network, Multimedia). GPL-only modules will be avoided |
+| MSVC runtime and OpenMP | Compiler libraries | Microsoft redistributables | Visual C++ Redistributable installer |
 
-Los textos de licencia de lo que hay en `third_party/` están junto a cada cabecera. audio.cpp
-incorpora otras dependencias propias; su lista y sus avisos se toman del proyecto original en cada
-versión que se empaquete.
+The license texts of what is in `third_party/` are next to each header. audio.cpp brings in
+other dependencies of its own; their list and their notices are taken from the upstream project
+for each version that is packaged.
 
-## Proyectos de referencia
+## Reference projects
 
-De ninguno se ha copiado código hasta ahora. Se usan como referencia de diseño; si en fases
-posteriores se adapta código, se conservará el aviso de copyright correspondiente.
+No code has been copied from any of them so far. They are used as a design reference; if code is
+adapted in later phases, the corresponding copyright notice will be kept.
 
-| Proyecto | Licencia | Qué se toma |
+| Project | License | What is taken |
 |---|---|---|
-| [Parrot](https://github.com/rishiskhare/parrot) | MIT (© 2026 Rishi Khare; © 2025 CJ Pais por Handy) | Ideas: primer fragmento corto, captura de la selección con restauración del portapapeles, reproductor que no roba el foco. Ver [docs/research/parrot.md](docs/research/parrot.md) |
-| [VoiceGarden-SAPI](https://github.com/AACTools/VoiceGarden-SAPI) | MIT (© 2024 gexgd0419) | Estructura del proveedor SAPI 5 y del registro de voces. Ver [docs/research/windows-sapi.md](docs/research/windows-sapi.md) |
-| [Speech Dispatcher](https://github.com/brailcom/speechd) | Servidor GPL-2.0-or-later; `libspeechd_module` y esqueletos BSD-2 | El protocolo de módulos. El módulo propio será un proceso aparte que habla por una tubería con el servidor |
-| Documentación de Apple (AVSpeechSynthesisProviderAudioUnit) | — | Uso de la API pública |
-| pipertts-sapi5-edition, kokoro-sapi5-edition, `sd_audiocpp`, eSpeak NG SAPI, RHVoice SAPI | GPL | **Solo se estudian.** No se copia código de proyectos GPL en las partes Apache-2.0 |
+| [Parrot](https://github.com/rishiskhare/parrot) | MIT (© 2026 Rishi Khare; © 2025 CJ Pais for Handy) | Ideas: short first chunk, capture of the selection with clipboard restoration, player that does not steal focus. See [docs/research/parrot.md](docs/research/parrot.md) |
+| [VoiceGarden-SAPI](https://github.com/AACTools/VoiceGarden-SAPI) | MIT (© 2024 gexgd0419) | Structure of the SAPI 5 provider and of the voice registration. See [docs/research/windows-sapi.md](docs/research/windows-sapi.md) |
+| [Speech Dispatcher](https://github.com/brailcom/speechd) | Server GPL-2.0-or-later; `libspeechd_module` and skeletons BSD-2 | The module protocol. The project's own module will be a separate process that talks to the server over a pipe |
+| Apple documentation (AVSpeechSynthesisProviderAudioUnit) | — | Use of the public API |
+| pipertts-sapi5-edition, kokoro-sapi5-edition, `sd_audiocpp`, eSpeak NG SAPI, RHVoice SAPI | GPL | **Studied only.** No code is copied from GPL projects into the Apache-2.0 parts |
 
-## Modelos
+## Models
 
-Los modelos no forman parte del código ni del instalador: se descargan a petición del usuario y
-cada uno tiene su propia licencia, que puede ser más restrictiva que la del programa. El catálogo
-guarda por modelo el identificador SPDX, la URL de la licencia, si permite uso comercial y notas, y
-el servicio lo expone (`GET /api/models`, `utts models`).
+The models are not part of the code or of the installer: they are downloaded at the user's
+request and each one has its own license, which may be more restrictive than that of the
+program. For each model the catalog stores the SPDX identifier, the license URL, whether it
+allows commercial use and notes, and the service exposes it (`GET /api/models`, `utts models`).
 
-Estado según [`docs/model_licenses.md`](https://github.com/0xShug0/audio.cpp/blob/main/docs/model_licenses.md)
-de audio.cpp (fechas de comprobación del proyecto original) para el modelo incluido y los
-candidatos de fases posteriores:
+Status according to
+[`docs/model_licenses.md`](https://github.com/0xShug0/audio.cpp/blob/main/docs/model_licenses.md)
+of audio.cpp (the verification dates are those of the upstream project) for the included model
+and the candidates for later phases:
 
-| Modelo | Licencia de los pesos | Uso comercial | Estado aquí |
+| Model | License of the weights | Commercial use | Status here |
 |---|---|---|---|
-| Kokoro-82M | Apache-2.0 | Sí | **En el catálogo**, verificado |
-| Phonon 31M (inglés) | Apache-2.0 | Sí | Candidato |
-| Phonon 40M (otros idiomas y multilingüe) | CC-BY-NC-4.0 | **No** | Candidato solo con aviso de uso no comercial |
-| KittenTTS mini 0.8 y TTS2 mini | Apache-2.0 | Sí | Candidato |
-| KittenTTS 2 | Stellon Labs Community License | Condicional | Pendiente de valorar |
-| Pocket TTS | CC-BY-4.0 | Sí, con atribución | Candidato; hay que mostrar la atribución |
-| Supertonic 3 | BigScience OpenRAIL-M | Sí, con restricciones de uso que se transmiten | Candidato; hay que mostrar las restricciones |
-| Piper (voces) | MIT el modelo; el conjunto de datos de cada voz varía | Dudoso según la voz | Solo voces con licencia de datos clara |
-| Qwen3-TTS | Apache-2.0 | Sí | Fase 4 |
-| OmniVoice | CC-BY-NC | **No** | Fase 4, con aviso |
-| Drama 3 (Fish Audio) | Fish Audio Community License v1.0 | Condicional (umbral de ingresos) | Fase 4, con aviso |
+| Kokoro-82M | Apache-2.0 | Yes | **In the catalog**, verified |
+| Phonon 31M (English) | Apache-2.0 | Yes | Candidate |
+| Phonon 40M (other languages and multilingual) | CC-BY-NC-4.0 | **No** | Candidate only with a non-commercial use notice |
+| KittenTTS mini 0.8 and TTS2 mini | Apache-2.0 | Yes | Candidate |
+| KittenTTS 2 | Stellon Labs Community License | Conditional | Pending assessment |
+| Pocket TTS | CC-BY-4.0 | Yes, with attribution | Candidate; the attribution has to be shown |
+| Supertonic 3 | BigScience OpenRAIL-M | Yes, with use restrictions that are passed on | Candidate; the restrictions have to be shown |
+| Piper (voices) | MIT for the model; the dataset of each voice varies | Doubtful depending on the voice | Only voices with a clear data license |
+| Qwen3-TTS | Apache-2.0 | Yes | Phase 4 |
+| OmniVoice | CC-BY-NC | **No** | Phase 4, with notice |
+| Drama 3 (Fish Audio) | Fish Audio Community License v1.0 | Conditional (revenue threshold) | Phase 4, with notice |
 
-Reglas del catálogo:
+Catalog rules:
 
-1. Un modelo solo se marca como `verified` cuando su licencia está identificada y se ha
-   sintetizado audio real con él en las pruebas de integración.
-2. La licencia y sus restricciones se muestran antes de descargar.
-3. Las licencias no comerciales o condicionales se señalan de forma visible; el programa no decide
-   por el usuario si su uso las cumple.
-4. Las voces clonadas a partir de audio de referencia quedan fuera del alcance actual; cuando se
-   aborden, el consentimiento de la persona cuya voz se clona será un requisito de la interfaz.
+1. A model is marked as `verified` only when its license is identified and real audio has been
+   synthesized with it in the integration tests.
+2. The license and its restrictions are shown before downloading.
+3. Non-commercial or conditional licenses are flagged visibly; the program does not decide for
+   the user whether their use complies with them.
+4. Voices cloned from reference audio are outside the current scope; when they are addressed,
+   the consent of the person whose voice is cloned will be a requirement of the interface.

@@ -1,126 +1,126 @@
-# Compatibilidad
+# Compatibility
 
-Qué se ha probado, dónde y cómo. Una casilla solo dice «probado» si alguien lo ejecutó y miró el
-resultado; «compila» significa que compila y nada más. Lo que no aparece aquí no se ha probado.
+What has been tested, where and how. A cell says "tested" only if someone ran it and looked at
+the result; "builds" means that it builds and nothing more. Whatever does not appear here has not
+been tested.
 
-Leyenda: ✅ probado · 🟡 parcial, con la salvedad indicada · ⬜ sin probar · ❌ no funciona o no existe
+Legend: ✅ tested · 🟡 partial, with the stated caveat · ⬜ not tested · ❌ does not work or does not exist
 
-## Sistemas operativos
+## Operating systems
 
-| Sistema | Compila | Tests unitarios y de API | Audio real (Kokoro) | Servicio de extremo a extremo | Reproducción por altavoz |
+| System | Builds | Unit and API tests | Real audio (Kokoro) | End-to-end service | Playback through speakers |
 |---|---|---|---|---|---|
-| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ 74 + 81 | ✅ 11 casos | ✅ CLI, REST, SDK | 🟡 se envió audio al dispositivo WASAPI; nadie lo ha escuchado todavía |
+| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ 74 + 81 | ✅ 11 test cases | ✅ CLI, REST, SDK | 🟡 audio was sent to the WASAPI device; nobody has listened to it yet |
 | Windows 11 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Windows x86 (32 bits) | ⬜ | ⬜ | — | — | — |
+| Windows x86 (32-bit) | ⬜ | ⬜ | — | — | — |
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Ubuntu 24.04 x64 **en WSL2** (g++ 13.3) | ✅ | ✅ 74 + 81 | ✅ 11 casos | ✅ CLI, REST, SDK | ⬜ |
-| Linux en hardware real, con escritorio | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Windows Server 2022 x64 **en CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | — |
-| Ubuntu 24.04 x64 **en CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | — |
-| macOS 15 arm64 **en CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | ⬜ |
-| macOS en un Mac real | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Ubuntu 24.04 x64 **in WSL2** (g++ 13.3) | ✅ | ✅ 74 + 81 | ✅ 11 test cases | ✅ CLI, REST, SDK | ⬜ |
+| Linux on real hardware, with a desktop | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Windows Server 2022 x64 **in CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | — |
+| Ubuntu 24.04 x64 **in CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | — |
+| macOS 15 arm64 **in CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | ⬜ |
+| macOS on a real Mac | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | macOS x86_64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
-Notas:
+Notes:
 
-- La máquina de pruebas es una sola: Ryzen 9 3900XT, 32 GB, Windows 10 Home. Linux se probó en
-  WSL2 sobre esa misma máquina, que valida el compilador, la biblioteca estándar, los sockets Unix
-  y el motor, pero **no** un escritorio Linux, PipeWire ni PulseAudio.
-- «En CI» son los ejecutores de GitHub Actions, que en cada cambio compilan el motor, descargan
-  Kokoro, pasan las tres suites y ejecutan la prueba de extremo a extremo (`scripts/smoke.ps1` y
+- There is a single test machine: Ryzen 9 3900XT, 32 GB, Windows 10 Home. Linux was tested in
+  WSL2 on that same machine, which validates the compiler, the standard library, Unix sockets
+  and the engine, but **not** a Linux desktop, PipeWire or PulseAudio.
+- "In CI" means the GitHub Actions runners, which on every change build the engine, download
+  Kokoro, pass the three suites and run the end-to-end test (`scripts/smoke.ps1` and
   `scripts/smoke.sh`).
-- **macOS solo se ha ejecutado en ese ejecutor.** Nadie ha usado el servicio en un Mac de verdad
-  ni ha oído audio en uno. La primera ejecución destapó que en macOS no se medía la memoria
-  privada del proceso; está corregido y comprobado en las siguientes.
-- «Servicio de extremo a extremo» significa: arrancar `utts-service`, sintetizar con `utts` y por
-  REST, comprobar el rechazo de un `Origin` ajeno y de una llamada de gestión sin token,
-  comprobar que una segunda instancia se niega a arrancar, descargar el modelo y parar el
-  servicio. En las dos máquinas locales se hizo además con el ejemplo del SDK.
+- **macOS has only been run on that runner.** Nobody has used the service on a real Mac or heard
+  audio on one. The first run revealed that on macOS the private memory of the process was not
+  being measured; it is fixed and verified in the following runs.
+- "End-to-end service" means: starting `utts-service`, synthesizing with `utts` and over REST,
+  checking that a foreign `Origin` and a management call without a token are rejected, checking
+  that a second instance refuses to start, unloading the model and stopping the service. On the
+  two local machines it was also done with the SDK example.
 
-## Backends de inferencia
+## Inference backends
 
-| Backend | Estado |
+| Backend | Status |
 |---|---|
-| CPU (x86-64) | ✅ en Windows y en Linux/WSL2, con la biblioteca del motor compilada para la CPU local |
-| CPU (x86-64), compilación portable `avx2` | ✅ en CI, en Windows y en Linux: pasan las pruebas de audio real. Velocidad solo de una ejecución, en [BENCHMARKS.md](BENCHMARKS.md) |
-| CPU (arm64), compilación `baseline` | ✅ en CI, en macOS, sin Metal ni OpenMP |
-| CPU (x86-64), compilación `baseline` | ⬜ |
-| CUDA | ⬜ el equipo tiene una RTX 3070 y el toolkit, pero no se ha compilado el motor con CUDA |
+| CPU (x86-64) | ✅ on Windows and on Linux/WSL2, with the engine library built for the local CPU |
+| CPU (x86-64), portable `avx2` build | ✅ in CI, on Windows and on Linux: the real-audio tests pass. Speed from a single run only, in [BENCHMARKS.md](BENCHMARKS.md) |
+| CPU (arm64), `baseline` build | ✅ in CI, on macOS, without Metal or OpenMP |
+| CPU (x86-64), `baseline` build | ⬜ |
+| CUDA | ⬜ the machine has an RTX 3070 and the toolkit, but the engine has not been built with CUDA |
 | Vulkan | ⬜ |
 | Metal | ⬜ |
 | HIP/ROCm | ⬜ |
 
-El catálogo lista para Kokoro los backends que audio.cpp declara; **solo CPU está comprobado**.
-Si se pide un backend que el motor no tiene, el servicio recurre a CPU y lo registra.
+For Kokoro the catalog lists the backends that audio.cpp declares; **only CPU is verified**.
+If a backend that the engine does not have is requested, the service falls back to CPU and logs
+it.
 
-## Modelos
+## Models
 
-| Modelo | Estado |
+| Model | Status |
 |---|---|
-| Kokoro-82M q8_0 | ✅ voces de los ocho idiomas sintetizadas y medidas (duración y nivel) en cada ejecución de las pruebas de integración |
-| Kokoro, voces japonesas | ❌ excluidas: necesitan MeCab y UniDic, que el paquete no trae |
-| Pocket TTS, Supertonic, KittenTTS, Piper | ⬜ el motor se compila con esas familias, pero no están en el catálogo ni se han probado |
+| Kokoro-82M q8_0 | ✅ voices of the eight languages synthesized and measured (duration and level) on every run of the integration tests |
+| Kokoro, Japanese voices | ❌ excluded: they need MeCab and UniDic, which the package does not include |
+| Pocket TTS, Supertonic, KittenTTS, Piper | ⬜ the engine is built with those families, but they are not in the catalog and have not been tested |
 | Phonon, Qwen3-TTS, OmniVoice, Drama 3 | ⬜ |
 
-Idiomas comprobados con Kokoro: inglés (EE. UU. y Reino Unido), español, francés, italiano,
-portugués de Brasil, hindi y chino mandarín. «Comprobado» quiere decir que produce audio no
-silencioso de duración plausible; **la calidad y la pronunciación no las ha evaluado nadie de
-oído**.
+Languages verified with Kokoro: English (US and UK), Spanish, French, Italian, Brazilian
+Portuguese, Hindi and Mandarin Chinese. "Verified" means that it produces non-silent audio of
+plausible duration; **nobody has evaluated the quality or the pronunciation by ear**.
 
-## Clientes de la API
+## API clients
 
-| Cliente | Estado |
+| Client | Status |
 |---|---|
-| `curl` (Windows y Linux) | ✅ WAV, PCM en streaming, llamadas con token |
-| Biblioteca `openai` de Python 2.41 | ✅ `models.list()`, `audio.speech.create()` con `tts-1`/`alloy`, respuesta en streaming a fichero |
-| Python 3.13, biblioteca estándar | ✅ |
+| `curl` (Windows and Linux) | ✅ WAV, streaming PCM, calls with token |
+| Python `openai` library 2.41 | ✅ `models.list()`, `audio.speech.create()` with `tts-1`/`alloy`, streaming response to a file |
+| Python 3.13, standard library | ✅ |
 | Node.js 22 (`fetch`) | ✅ |
-| Windows PowerShell 5.1 | ✅ incluida una petición con eñes y acentos, enviada como UTF-8 |
+| Windows PowerShell 5.1 | ✅ including a request with ñ characters and accents, sent as UTF-8 |
 | PowerShell 7 | ⬜ |
-| C++ con cpp-httplib | ✅ |
-| SDK propio en C y C++ | ✅ en Windows y en Linux/WSL2; en macOS solo sus pruebas en CI |
-| Un navegador web | 🟡 las reglas de `Origin`, `Sec-Fetch-Site` y preflight están probadas con peticiones construidas a mano, no con un navegador real |
+| C++ with cpp-httplib | ✅ |
+| The project's own SDK in C and C++ | ✅ on Windows and on Linux/WSL2; on macOS only its tests in CI |
+| A web browser | 🟡 the `Origin`, `Sec-Fetch-Site` and preflight rules are tested with hand-built requests, not with a real browser |
 
-Diferencia conocida con OpenAI: `mp3`, `opus`, `aac` y `flac` se responden en WAV (con la cabecera
-`X-UTTS-Format-Fallback`), y sin `response_format` la respuesta es WAV, no MP3. Un cliente que
-espere MP3 sin mirar el tipo de contenido no funcionará.
+Known difference from OpenAI: `mp3`, `opus`, `aac` and `flac` are answered in WAV (with the
+`X-UTTS-Format-Fallback` header), and without `response_format` the response is WAV, not MP3. A
+client that expects MP3 without looking at the content type will not work.
 
-## Voces nativas del sistema
+## Native system voices
 
-Nada de esto existe todavía. Lo que sigue es lo que la investigación permite esperar, no un
-resultado.
+None of this exists yet. What follows is what the research allows us to expect, not a result.
 
 ### Windows
 
-| Destino | Estado | Qué se sabe |
+| Target | Status | What is known |
 |---|---|---|
-| SAPI 5 (`System.Speech`, `SAPI.SpVoice`) | ❌ fase 3 | Vía documentada: DLL COM con `ISpTTSEngine`, voces en `HKLM\…\Speech\Voices\Tokens`, en las vistas de 64 y de 32 bits |
-| Balabolka | ❌ fase 3 | Usa SAPI 5; se probará con el adaptador |
-| NVDA | ❌ fase 3 | Usa SAPI 5 y depende de los marcadores (`SPEI_TTS_BOOKMARK`), que habrá que implementar |
-| Narrador | ❌ | La documentación de Microsoft dice que admite sintetizadores SAPI 5; los informes de usuarios se contradicen. Habrá que probarlo |
-| Office («Leer en voz alta», «Hablar») | ❌ | Sin declaración oficial sobre qué API usa cada función |
-| OneCore y `Windows.Media.SpeechSynthesis` | ❌ **no se hará** | Microsoft solo admite voces firmadas por Microsoft. Duplicar los tokens bajo `Speech_OneCore` es una modificación del registro no documentada y queda descartada |
-| Edge y Chrome (Web Speech) | ❌ | Leen la categoría OneCore; mismo caso |
+| SAPI 5 (`System.Speech`, `SAPI.SpVoice`) | ❌ phase 3 | Documented route: COM DLL with `ISpTTSEngine`, voices in `HKLM\…\Speech\Voices\Tokens`, in the 64-bit and 32-bit views |
+| Balabolka | ❌ phase 3 | Uses SAPI 5; it will be tested with the adapter |
+| NVDA | ❌ phase 3 | Uses SAPI 5 and depends on bookmarks (`SPEI_TTS_BOOKMARK`), which will have to be implemented |
+| Narrator | ❌ | Microsoft's documentation says it supports SAPI 5 synthesizers; user reports contradict each other. It will have to be tested |
+| Office ("Read Aloud", "Speak") | ❌ | No official statement on which API each feature uses |
+| OneCore and `Windows.Media.SpeechSynthesis` | ❌ **will not be done** | Microsoft only supports voices signed by Microsoft. Duplicating the tokens under `Speech_OneCore` is an undocumented registry modification and is ruled out |
+| Edge and Chrome (Web Speech) | ❌ | They read the OneCore category; same case |
 
 ### Linux
 
-| Destino | Estado | Qué se sabe |
+| Target | Status | What is known |
 |---|---|---|
-| Speech Dispatcher (`spd-say`, Orca) | ❌ fase 5 | Módulo propio como proceso aparte que habla con el servicio; exige speechd 0.11 o posterior para el audio por servidor |
-| Lector de selección en X11 | ❌ fase 5 | Selección primaria y atajo global |
-| Lector de selección en Wayland | ❌ fase 5 | No hay solución universal: el portal de atajos existe en GNOME 48+, Plasma y Hyprland, no en wlroots; leer la selección en segundo plano no es posible en GNOME. Alternativa prevista: atajo del compositor que ejecute `utts` |
-| PipeWire, PulseAudio, ALSA | ⬜ | miniaudio los cubre (PipeWire a través de `pipewire-pulse`); sin probar |
+| Speech Dispatcher (`spd-say`, Orca) | ❌ phase 5 | The project's own module as a separate process that talks to the service; requires speechd 0.11 or later for audio through the server |
+| Selection reader on X11 | ❌ phase 5 | Primary selection and global shortcut |
+| Selection reader on Wayland | ❌ phase 5 | There is no universal solution: the shortcuts portal exists in GNOME 48+, Plasma and Hyprland, not in wlroots; reading the selection in the background is not possible in GNOME. Planned alternative: a compositor shortcut that runs `utts` |
+| PipeWire, PulseAudio, ALSA | ⬜ | miniaudio covers them (PipeWire through `pipewire-pulse`); not tested |
 
 ### macOS
 
-| Destino | Estado | Qué se sabe |
+| Target | Status | What is known |
 |---|---|---|
-| `AVSpeechSynthesisProviderAudioUnit` (VoiceOver, Contenido Leído) | ❌ fase 6 | Extensión en sandbox. Apple documenta el IPC entre una extensión en sandbox y un proceso fuera de él mediante grupos de aplicaciones; **no se ha encontrado ningún proyecto que transmita audio así**, y solo puede validarse en un Mac con un Team ID real |
-| Distribución | ❌ | Exige Developer ID y notarización |
+| `AVSpeechSynthesisProviderAudioUnit` (VoiceOver, Spoken Content) | ❌ phase 6 | Sandboxed extension. Apple documents IPC between a sandboxed extension and a process outside the sandbox through app groups; **no project has been found that transmits audio this way**, and it can only be validated on a Mac with a real Team ID |
+| Distribution | ❌ | Requires Developer ID and notarization |
 
-Las fuentes de cada afirmación están en [docs/research/](docs/research/).
+The sources for each claim are in [docs/research/](docs/research/).
 
-## Aplicaciones de escritorio
+## Desktop applications
 
-La aplicación Qt y el lector de texto seleccionado (fase 2) no existen. No hay ninguna aplicación
-de terceros probada con este proyecto.
+The Qt application and the selected-text reader (phase 2) do not exist. No third-party
+application has been tested with this project.

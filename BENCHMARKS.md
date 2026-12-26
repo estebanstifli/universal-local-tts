@@ -1,168 +1,170 @@
 # Benchmarks
 
-Todas las cifras de este documento se midieron; ninguna es una estimación. Lo que no se ha medido
-está al final, en su propia lista. Fecha de las medidas: 26 de diciembre de 2026.
+Every figure in this document was measured; none is an estimate. What has not been measured is
+at the end, in its own list. Date of the measurements: 26 December 2026.
 
-## Equipo y método
+## Machine and method
 
 | | |
 |---|---|
-| Equipo | Ryzen 9 3900XT (12 núcleos físicos), 32 GB, Windows 10 Home 22H2 |
-| Compilador | MSVC 14.44, `Release` |
-| Motor | audio.cpp en el commit `def3c5f`, compilado para la CPU local, backend CPU |
-| Modelo | Kokoro-82M q8_0 (190 MB), voz `af_heart`, con las opciones de sesión del catálogo |
+| Machine | Ryzen 9 3900XT (12 physical cores), 32 GB, Windows 10 Home 22H2 |
+| Compiler | MSVC 14.44, `Release` |
+| Engine | audio.cpp at commit `def3c5f`, built for the local CPU, CPU backend |
+| Model | Kokoro-82M q8_0 (190 MB), voice `af_heart`, with the session options from the catalog |
 
-La herramienta es `utts_bench` ([tests/benchmarks/utts_bench.cpp](tests/benchmarks/utts_bench.cpp)).
-Usa `TtsService` dentro de su propio proceso, igual que lo usa `utts-service`: mismo troceado,
-mismo recorte de silencios, mismo motor. No pasa por IPC ni por REST. Cada cifra es la mediana de
-tres ejecuciones, salvo la carga y el primer audio en frío, que se miden una vez por fila.
+The tool is `utts_bench` ([tests/benchmarks/utts_bench.cpp](tests/benchmarks/utts_bench.cpp)).
+It uses `TtsService` inside its own process, the same way `utts-service` uses it: same chunking,
+same silence trimming, same engine. It does not go through IPC or REST. Each figure is the median
+of three runs, except load and cold first audio, which are measured once per row.
 
 ```powershell
-build\release\bin\utts_bench.exe --models-dir <carpeta de modelos> --threads 1,2,4,6,8,12 --runs 3
+build\release\bin\utts_bench.exe --models-dir <models folder> --threads 1,2,4,6,8,12 --runs 3
 ```
 
-Términos:
+Terms:
 
-- **RTF**: tiempo de inferencia dividido por la duración del audio entregado. Por debajo de 1 es
-  más rápido que el tiempo real.
-- **En streaming** y **de una vez**: una petición en streaming se trocea para que el primer audio
-  llegue pronto; una que quiere el audio entero se trocea para hacer las menos llamadas posibles
-  al motor. Son velocidades distintas y la tabla da las dos.
-- **Parones**: se simula un reproductor que empieza a sonar con el primer fragmento. Es el
-  silencio total que oiría el usuario porque el fragmento siguiente todavía no estaba listo.
-- Textos en inglés: corto de 36 caracteres, largo de 213 y un párrafo de 641.
+- **RTF**: inference time divided by the duration of the audio delivered. Below 1 is faster than
+  real time.
+- **Streaming** and **one-shot**: a streaming request is chunked so that the first audio arrives
+  early; one that wants the whole audio is chunked to make as few calls to the engine as
+  possible. They are different speeds and the table gives both.
+- **Stalls**: a player that starts playing with the first chunk is simulated. It is the total
+  silence the user would hear because the next chunk was not ready yet.
+- Texts in English: a short one of 36 characters, a long one of 213 and a paragraph of 641.
 
-## Kokoro-82M en CPU, por número de hilos
+## Kokoro-82M on CPU, by number of threads
 
-| Hilos | Carga ms | Primer audio en frío ms | Primer audio, corto ms | Primer audio, párrafo ms | Parones, párrafo ms | Fragmentos, párrafo | RTF en streaming, párrafo | RTF de una vez, corto | RTF de una vez, largo | MiB privados, cargado | MiB privados, tras descargar | Cancelación ms |
+| Threads | Load ms | Cold first audio ms | First audio, short ms | First audio, paragraph ms | Stalls, paragraph ms | Chunks, paragraph | Streaming RTF, paragraph | One-shot RTF, short | One-shot RTF, long | Private MiB, loaded | Private MiB, after unloading | Cancellation ms |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1352 | 5627 | 4327 | 4985 | 47391 | 21 | 2,534 | 2,447 | 1,787 | 1840 | 11 | 0,01 |
-| 2 | 1338 | 3750 | 2559 | 2842 | 13918 | 21 | 1,464 | 1,422 | 0,987 | 1840 | 8 | 0,01 |
-| 4 | 1340 | 2993 | 1796 | 1887 | 0 | 11 | 0,778 | 0,991 | 0,611 | 1840 | 7 | 0,01 |
-| 6 | 1373 | 2701 | 1500 | 1574 | 0 | 6 | 0,549 | 0,837 | 0,486 | 1841 | 8 | 0,00 |
-| 8 | 1384 | 2644 | 1414 | 1476 | 0 | 6 | 0,500 | 0,787 | 0,446 | 1846 | 9 | 0,00 |
-| 12 | 1376 | 2557 | 1344 | 1411 | 0 | 6 | 0,475 | 0,740 | 0,421 | 1848 | 8 | 0,01 |
+| 1 | 1352 | 5627 | 4327 | 4985 | 47391 | 21 | 2.534 | 2.447 | 1.787 | 1840 | 11 | 0.01 |
+| 2 | 1338 | 3750 | 2559 | 2842 | 13918 | 21 | 1.464 | 1.422 | 0.987 | 1840 | 8 | 0.01 |
+| 4 | 1340 | 2993 | 1796 | 1887 | 0 | 11 | 0.778 | 0.991 | 0.611 | 1840 | 7 | 0.01 |
+| 6 | 1373 | 2701 | 1500 | 1574 | 0 | 6 | 0.549 | 0.837 | 0.486 | 1841 | 8 | 0.00 |
+| 8 | 1384 | 2644 | 1414 | 1476 | 0 | 6 | 0.500 | 0.787 | 0.446 | 1846 | 9 | 0.00 |
+| 12 | 1376 | 2557 | 1344 | 1411 | 0 | 6 | 0.475 | 0.740 | 0.421 | 1848 | 8 | 0.01 |
 
-Las filas de 1 y 2 hilos y las de 4 a 12 salen de dos ejecuciones del mismo binario, el mismo
-día. El proceso, antes de cargar ningún modelo, ocupa 5 MiB residentes y 2 MiB privados.
+The rows for 1 and 2 threads and those for 4 to 12 come from two runs of the same binary, on the
+same day. The process, before loading any model, takes up 5 MiB resident and 2 MiB private.
 
-El servicio usa por defecto tantos hilos como núcleos físicos, con un máximo de 8. El perfil
-`low-power` usa la mitad, con un máximo de 4, y `performance` todos, hasta 16. En este equipo
-son 8, 4 y 12 hilos.
+By default the service uses as many threads as there are physical cores, with a maximum of 8. The
+`low-power` profile uses half, with a maximum of 4, and `performance` uses all of them, up to 16.
+On this machine that is 8, 4 and 12 threads.
 
-### Qué dicen las cifras
+### What the figures say
 
-- **Primer audio con el modelo cargado: 1,4 s** con 8 hilos, y casi lo mismo para una frase de
-  36 caracteres (1414 ms) que para un párrafo de 641 (1476 ms). El primer fragmento es siempre la
-  primera frase, así que la longitud del texto no retrasa el arranque.
-- **Primer audio en frío: 2,6 s** con 8 hilos, de los que 1,4 s son la carga del modelo. La carga
-  se midió con el fichero ya en la caché del sistema.
-- **A partir de 4 hilos la lectura no se interrumpe.** El párrafo se sintetiza en la mitad del
-  tiempo que dura (RTF 0,50 con 8 hilos).
-- **Más de 6 hilos aporta poco:** de 6 a 12 el primer audio baja de 1500 a 1344 ms.
-- **El arranque temprano cuesta un 12 %** de cálculo: RTF 0,500 en streaming frente a 0,446 de
-  una vez, con 8 hilos.
-- **Los textos cortos salen caros:** RTF 0,787 para 36 caracteres frente a 0,446 para 213. Cada
-  llamada al motor tiene un coste fijo, y Kokoro añade a cada una entre 0,8 y 1 s de silencio
-  que también hay que calcular.
-- **Memoria:** 1,8 GiB comprometidos con el modelo cargado y menos de 12 MiB tras descargarlo.
-- **Cancelación:** el cliente recibe el final de la petición en 0,01 ms. El motor termina el
-  fragmento que tenía en curso, porque audio.cpp no permite abortar una inferencia; ese tiempo
-  no está en la tabla.
+- **First audio with the model loaded: 1.4 s** with 8 threads, and almost the same for a sentence
+  of 36 characters (1414 ms) as for a paragraph of 641 (1476 ms). The first chunk is always the
+  first sentence, so the length of the text does not delay the start.
+- **Cold first audio: 2.6 s** with 8 threads, of which 1.4 s is the model load. The load was
+  measured with the file already in the system cache.
+- **From 4 threads up, reading is not interrupted.** The paragraph is synthesized in half the
+  time it lasts (RTF 0.50 with 8 threads).
+- **More than 6 threads adds little:** from 6 to 12 the first audio drops from 1500 to 1344 ms.
+- **The early start costs 12%** in computation: RTF 0.500 streaming versus 0.446 one-shot, with
+  8 threads.
+- **Short texts are expensive:** RTF 0.787 for 36 characters versus 0.446 for 213. Each call to
+  the engine has a fixed cost, and Kokoro adds to each one between 0.8 and 1 s of silence that
+  also has to be computed.
+- **Memory:** 1.8 GiB committed with the model loaded and less than 12 MiB after unloading it.
+- **Cancellation:** the client receives the end of the request in 0.01 ms. The engine finishes
+  the chunk it had in progress, because audio.cpp does not allow an inference to be aborted;
+  that time is not in the table.
 
-### Limitación encontrada: equipos cerca del tiempo real
+### Limitation found: machines close to real time
 
-Con 2 hilos el motor va justo a tiempo real si sintetiza fragmentos grandes (RTF 0,987), pero la
-lectura en streaming se queda en 1,464 y acumula 13,9 s de parones en el párrafo. El planificador
-mide que el equipo es lento y mantiene los fragmentos pequeños para no hacer esperar, y 21
-fragmentos pequeños pagan 21 veces el coste fijo de cada llamada. Con 1 hilo el motor no llega al
-tiempo real de ninguna forma.
+With 2 threads the engine runs just at real time if it synthesizes large chunks (RTF 0.987), but
+streaming reading stays at 1.464 and accumulates 13.9 s of stalls in the paragraph. The scheduler
+measures that the machine is slow and keeps the chunks small so as not to make the user wait, and
+21 small chunks pay the fixed cost of each call 21 times. With 1 thread the engine does not reach
+real time in any way.
 
-No está corregido. Un equipo así no puede leer un texto largo sin esperas, y la decisión es
-cómo repartirlas: muchos parones cortos, como ahora, o uno largo al principio y lectura seguida
-después. Es una elección que conviene hacer escuchando. Un equipo de 4 núcleos con el
-rendimiento por núcleo de este usaría 2 hilos en el perfil `low-power` y caería en este caso.
+It is not fixed. A machine like that cannot read a long text without waits, and the decision is
+how to distribute them: many short stalls, as now, or a long one at the start and uninterrupted
+reading afterwards. It is a choice that should be made by listening. A 4-core machine with the
+per-core performance of this one would use 2 threads in the `low-power` profile and would fall
+into this case.
 
-## Latencia a través de REST
+## Latency through REST
 
-Medido contra `utts-service` real con 8 hilos, pidiendo PCM en streaming y simulando la
-reproducción según llegan los bytes. El guion fue una herramienta de trabajo y no está en el
-repositorio; la columna de parones de `utts_bench` es su equivalente reproducible.
+Measured against the real `utts-service` with 8 threads, requesting streaming PCM and simulating
+playback as the bytes arrive. The script was a working tool and is not in the repository; the
+stalls column of `utts_bench` is its reproducible equivalent.
 
-| Petición | Primer audio ms | Parones |
+| Request | First audio ms | Stalls |
 |---|---:|---:|
-| Inglés, texto corto | 1231 | 0 |
-| Inglés, unos 920 caracteres (46,9 s de audio, sintetizados en 22,6 s) | 2179 | 0 |
-| Español, texto largo | 1669 | 0 |
-| Inglés, velocidad 1,5× | 1639 | 0 |
+| English, short text | 1231 | 0 |
+| English, about 920 characters (46.9 s of audio, synthesized in 22.6 s) | 2179 | 0 |
+| Spanish, long text | 1669 | 0 |
+| English, speed 1.5× | 1639 | 0 |
 
-El primer audio depende de lo larga que sea la primera frase del texto.
+First audio depends on how long the first sentence of the text is.
 
-## Memoria
+## Memory
 
-**Arenas de grafo.** Con las opciones por defecto de audio.cpp, cargar Kokoro compromete entre
-3979 y 4020 MiB. Con las cuatro opciones de sesión que lleva el catálogo son entre 1800 y 1849
-MiB, sin cambio medible de velocidad. Las pruebas que respaldan el cambio están en
+**Graph arenas.** With the default options of audio.cpp, loading Kokoro commits between 3979 and
+4020 MiB. With the four session options that the catalog carries it is between 1800 and 1849
+MiB, with no measurable change in speed. The tests that back the change are in
 [docs/proposals/audio-cpp-upstream.md](docs/proposals/audio-cpp-upstream.md).
 
-**Comprometida no es usada.** Los 1,8 GiB son memoria comprometida, la que Windows descuenta del
-archivo de paginación. La que el modelo llega a tocar es mucho menor: 540 MB residentes en Linux
-y 445 MiB de huella en macOS (tabla siguiente).
+**Committed is not used.** The 1.8 GiB is committed memory, the memory that Windows charges
+against the page file. What the model actually touches is much less: 540 MB resident on Linux
+and a footprint of 445 MiB on macOS (next table).
 
-## Otras máquinas
+## Other machines
 
-Estas cifras no son un benchmark: salen de una sola ejecución de las pruebas de integración, que
-sintetizan una frase con el modelo recién cargado. Sirven para saber que funciona y en qué orden
-de magnitud.
+These figures are not a benchmark: they come from a single run of the integration tests, which
+synthesize one sentence with the model freshly loaded. They are useful for knowing that it works
+and in what order of magnitude.
 
-Los tres primeros son los ejecutores de GitHub Actions (ejecución del commit `26ea67d`), máquinas
-virtuales compartidas y pequeñas: según la documentación de GitHub, 4 CPU virtuales en Windows y
-Linux y 3 en macOS.
+The first three are the GitHub Actions runners (run of commit `26ea67d`), small shared virtual
+machines: according to GitHub's documentation, 4 virtual CPUs on Windows and Linux and 3 on
+macOS.
 
-| Dónde | Motor compilado para | Carga ms | Primer audio en frío ms | RTF de una frase | MiB privados: antes / cargado / tras descargar |
+| Where | Engine built for | Load ms | Cold first audio ms | RTF of one sentence | Private MiB: before / loaded / after unloading |
 |---|---|---:|---:|---:|---|
-| `windows-2022`, x64, MSVC 19.44 | `avx2` | 906 | 5084 | 1,17 | 8 / 1769 / 8 |
-| `ubuntu-24.04`, x64, GCC 13.3 | `avx2` | 1019 | 4148 | 0,88 | 339 / 2022 / 321 |
-| `macos-15`, arm64, AppleClang 17 | `baseline`, sin Metal ni OpenMP | 1877 | 5699 | 1,07 | 7 / 445 / 5 |
-| Ubuntu 24.04 en WSL2, en el equipo de la primera tabla | CPU local | — | — | 0,51 | — / 2301 / 601 (residentes: 540 MB cargado, 34 MB tras descargar) |
+| `windows-2022`, x64, MSVC 19.44 | `avx2` | 906 | 5084 | 1.17 | 8 / 1769 / 8 |
+| `ubuntu-24.04`, x64, GCC 13.3 | `avx2` | 1019 | 4148 | 0.88 | 339 / 2022 / 321 |
+| `macos-15`, arm64, AppleClang 17 | `baseline`, without Metal or OpenMP | 1877 | 5699 | 1.07 | 7 / 445 / 5 |
+| Ubuntu 24.04 in WSL2, on the machine of the first table | local CPU | — | — | 0.51 | — / 2301 / 601 (resident: 540 MB loaded, 34 MB after unloading) |
 
-- «Privados» no significa lo mismo en los tres sistemas: en Windows es la memoria comprometida,
-  en Linux el tamaño del segmento de datos (cuenta memoria reservada aunque no se use) y en macOS
-  la huella física (solo las páginas tocadas). Por eso macOS da 445 MiB donde Windows da 1769.
-- En WSL2 la cifra de memoria es del servicio completo, medida por su API: 2301 MB con el modelo
-  cargado y 601 MB después de descargarlo. El RTF es el de `utts speak` con una frase de 4,0 s.
-- La tabla es una ejecución. En tres ejecuciones del ejecutor de macOS el RTF de la frase fue
-  0,93, 1,07 y 1,56, y la carga 1,7, 1,9 y 6,1 s; en dos del de Linux, 0,88 y 1,05. Estas
-  máquinas varían mucho de una vez a otra.
-- Con un RTF cercano a 1, en esas máquinas virtuales la lectura en streaming tendría parones.
+- "Private" does not mean the same thing on the three systems: on Windows it is committed
+  memory, on Linux the size of the data segment (it counts reserved memory even if it is not
+  used) and on macOS the physical footprint (only the pages touched). That is why macOS gives
+  445 MiB where Windows gives 1769.
+- In WSL2 the memory figure is for the whole service, measured through its API: 2301 MB with the
+  model loaded and 601 MB after unloading it. The RTF is that of `utts speak` with a sentence of
+  4.0 s.
+- The table is one run. In three runs of the macOS runner the RTF of the sentence was 0.93, 1.07
+  and 1.56, and the load 1.7, 1.9 and 6.1 s; in two of the Linux one, 0.88 and 1.05. These
+  machines vary a lot from one run to the next.
+- With an RTF close to 1, streaming reading would have stalls on those virtual machines.
 
-## Qué cambió al medir
+## What changed by measuring
 
-Cifras de antes y después en el equipo de la primera tabla, con 8 hilos.
+Before and after figures on the machine of the first table, with 8 threads.
 
-| Cambio | Antes | Después |
+| Change | Before | After |
 |---|---|---|
-| Primer audio de un texto de tres frases (78 caracteres), por REST | 2543 ms | entre 1245 y 1287 ms |
-| Pausa en la unión de dos fragmentos, entre frases | unos 850 ms | 335 ms |
-| Pausa en la unión dentro de una frase | unos 850 ms | 143 ms |
-| Silencio antes de la primera palabra | unos 290 ms | 15 ms |
-| Duración del audio de ese texto, en tres fragmentos | 6,70 s | 4,77 s |
-| Memoria comprometida con Kokoro cargado | 3979-4020 MiB | 1800-1849 MiB |
+| First audio of a text of three sentences (78 characters), over REST | 2543 ms | between 1245 and 1287 ms |
+| Pause at the join of two chunks, between sentences | about 850 ms | 335 ms |
+| Pause at the join within a sentence | about 850 ms | 143 ms |
+| Silence before the first word | about 290 ms | 15 ms |
+| Duration of the audio of that text, in three chunks | 6.70 s | 4.77 s |
+| Committed memory with Kokoro loaded | 3979-4020 MiB | 1800-1849 MiB |
 
-La velocidad de habla usa el parámetro nativo de Kokoro: el mismo texto dura 6,05 s a 0,75×,
-4,28 s a 1,0× y 2,78 s a 1,5×.
+Speech speed uses Kokoro's native parameter: the same text lasts 6.05 s at 0.75×, 4.28 s at 1.0×
+and 2.78 s at 1.5×.
 
-## Lo que no se ha medido
+## What has not been measured
 
-- **GPU:** ningún backend (CUDA, Vulkan, Metal). El motor solo se ha compilado para CPU.
-- **Otros modelos:** solo Kokoro-82M q8_0.
-- **Carga desde disco en frío:** todas las cargas encontraron el fichero en la caché del sistema.
-- **Latencia del dispositivo de audio:** el tiempo entre entregar las muestras y que suenen.
-- **Calidad:** nadie ha escuchado el resultado. El recorte de silencios se ajustó midiendo la
-  señal, no de oído.
-- **Uso de CPU y consumo.**
-- **Varios clientes a la vez:** las pruebas comprueban que comparten un modelo, no cuánto tarda
-  cada uno.
-- **Equipos lentos de verdad:** limitar los hilos en un Ryzen 9 no equivale a una CPU de gama
-  baja.
-- **El coste del transporte** (IPC o REST) por separado.
+- **GPU:** no backend (CUDA, Vulkan, Metal). The engine has only been built for CPU.
+- **Other models:** only Kokoro-82M q8_0.
+- **Cold load from disk:** every load found the file in the system cache.
+- **Audio device latency:** the time between delivering the samples and their being heard.
+- **Quality:** nobody has listened to the result. Silence trimming was tuned by measuring the
+  signal, not by ear.
+- **CPU usage and power consumption.**
+- **Several clients at once:** the tests check that they share one model, not how long each one
+  takes.
+- **Truly slow machines:** limiting the threads on a Ryzen 9 is not equivalent to a low-end CPU.
+- **The cost of the transport** (IPC or REST) on its own.
