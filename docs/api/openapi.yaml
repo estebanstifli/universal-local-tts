@@ -1,0 +1,659 @@
+openapi: 3.0.3
+info:
+  title: Universal Local TTS
+  version: 0.1.0
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+  description: |
+    Local text-to-speech service. It listens on 127.0.0.1 only, port 7701 by default.
+
+    Three families of routes:
+
+    * `/v1/audio/speech` and `/v1/models` follow the OpenAI API, so OpenAI client libraries work
+      by pointing their base URL at `http://127.0.0.1:7701/v1`.
+    * `/health`, `/v1/audio/voices`, `/v1/models/load` and `/v1/models/unload` have the shapes of
+      audio.cpp's own server.
+    * Everything under `/api/` is an extension of this project.
+
+    Access rules, applied to every request before its body is read:
+
+    1. The `Host` header must name a loopback address and this port.
+    2. A request with an `Origin` header is refused unless that origin is listed in
+       `rest_allowed_origins`.
+    3. A request marked by the browser as cross-site (`Sec-Fetch-Site`) is refused.
+    4. A request that carries a body must declare `Content-Type: application/json`.
+    5. Every call that is not a GET needs the API token, except `POST /v1/audio/speech`.
+       With `rest_require_token` every call needs it.
+
+    The token is created on first start in the per-user data directory (`api-token`, readable by
+    that user only). `utts status` and `GET /api/status` show where the file is.
+servers:
+  - url: http://127.0.0.1:7701
+tags:
+  - name: OpenAI-compatible
+  - name: audio.cpp-compatible
+  - name: Extensions
+paths:
+  /v1/audio/speech:
+    post:
+      tags: [OpenAI-compatible]
+      summary: Synthesize speech
+      description: |
+        Without `stream`, the reply is one complete WAV file. With `stream: true`, or with
+        `response_format: pcm`, audio is sent with chunked transfer encoding as each text segment
+        is synthesized. With `stream_format: sse` the audio travels as server-sent events.
+
+        Closing the connection cancels the synthesis.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpeechRequest'
+            examples:
+              minimal:
+                value: {model: kokoro, input: 'Hello from a local model.', voice: af_heart}
+              spanish:
+                value: {input: 'Hola, esto es una prueba.', voice: ef_dora, speed: 1.1}
+      responses:
+        '200':
+          description: Audio.
+          headers:
+            X-UTTS-Request-Id:
+              description: Id accepted by `POST /api/cancel`.
+              schema: {type: integer}
+            X-UTTS-Model:
+              description: Model that produced the audio.
+              schema: {type: string}
+            X-UTTS-Voice:
+              description: Voice that produced the audio, after aliases were resolved.
+              schema: {type: string}
+            X-UTTS-Sample-Rate:
+              schema: {type: integer}
+            X-UTTS-Format:
+              description: What the body really is, `wav` or `pcm`.
+              schema: {type: string}
+            X-UTTS-Format-Fallback:
+              description: Present when the requested format was not available and WAV was sent instead.
+              schema: {type: string}
+            X-UTTS-Audio-Ms:
+              description: Duration of the audio. Only on replies that are not streamed.
+              schema: {type: integer}
+            X-UTTS-Synth-Ms:
+              description: Time spent in inference. Only on replies that are not streamed.
+              schema: {type: integer}
+            X-UTTS-First-Audio-Ms:
+              description: Time until the first segment was ready. Only on replies that are not streamed.
+              schema: {type: integer}
+          content:
+            audio/wav:
+              schema: {type: string, format: binary}
+            audio/pcm:
+              schema:
+                type: string
+                format: binary
+                description: Signed 16-bit little-endian mono samples at the rate given in the Content-Type.
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  `data: {"type":"speech.audio.delta","audio":"<base64>"}` for each piece, then
+                  `data: {"type":"speech.audio.done","usage":{...}}` and `data: [DONE]`.
+                  A failure after audio was sent arrives as `data: {"type":"error","error":{...}}`.
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404':
+          description: Unknown model or voice, or the model is not installed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        '415': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '499':
+          description: The request was cancelled before it finished.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        '500': {$ref: '#/components/responses/Error'}
+        '503':
+          description: Not enough free memory to load the model.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /v1/models:
+    get:
+      tags: [OpenAI-compatible]
+      summary: List installed models
+      responses:
+        '200':
+          description: Installed models, in OpenAI's list shape.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: {type: string, enum: [list]}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        object: {type: string, enum: [model]}
+                        created: {type: integer}
+                        owned_by: {type: string}
+  /health:
+    get:
+      tags: [audio.cpp-compatible]
+      summary: Liveness check
+      responses:
+        '200':
+          description: The service is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, enum: [ok]}
+  /v1/audio/voices:
+    get:
+      tags: [audio.cpp-compatible]
+      summary: Voice ids of one model
+      parameters:
+        - name: model
+          in: query
+          description: Model id. The default model when omitted.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Voice ids.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  voices:
+                    type: array
+                    items: {type: string}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/models/load:
+    post:
+      tags: [audio.cpp-compatible]
+      summary: Load a model (same as /api/models/load)
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200': {$ref: '#/components/responses/Loaded'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/models/unload:
+    post:
+      tags: [audio.cpp-compatible]
+      summary: Unload a model (same as /api/models/unload)
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200': {$ref: '#/components/responses/Unloaded'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/status:
+    get:
+      tags: [Extensions]
+      summary: Service status
+      responses:
+        '200':
+          description: Version, engine, loaded models and where the service listens.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service: {type: string}
+                  version: {type: string}
+                  uptime_seconds: {type: number}
+                  engine:
+                    type: object
+                    properties:
+                      name: {type: string}
+                      version: {type: string}
+                  default_model: {type: string}
+                  loaded_models:
+                    type: array
+                    items: {type: string}
+                  active_jobs: {type: integer}
+                  backend: {type: string}
+                  threads: {type: integer}
+                  pid: {type: integer}
+                  endpoint: {type: string, description: IPC endpoint.}
+                  model_dirs:
+                    type: array
+                    items: {type: string}
+                  rest:
+                    type: object
+                    properties:
+                      enabled: {type: boolean}
+                      host: {type: string}
+                      port: {type: integer}
+                      token_file: {type: string}
+  /api/models:
+    get:
+      tags: [Extensions]
+      summary: Catalog of models, installed or not
+      responses:
+        '200':
+          description: Every model in the catalog.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items: {$ref: '#/components/schemas/Model'}
+  /api/voices:
+    get:
+      tags: [Extensions]
+      summary: Voices
+      parameters:
+        - name: model
+          in: query
+          schema: {type: string}
+        - name: language
+          in: query
+          description: BCP 47 tag or prefix. `es` matches `es-ES`.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Voices that match the filters.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  voices:
+                    type: array
+                    items: {$ref: '#/components/schemas/Voice'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/languages:
+    get:
+      tags: [Extensions]
+      summary: Languages covered by the catalog
+      responses:
+        '200':
+          description: One entry per language.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  languages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        language: {type: string}
+                        models:
+                          type: array
+                          items: {type: string}
+                        voices: {type: integer}
+                        installed: {type: boolean}
+  /api/devices:
+    get:
+      tags: [Extensions]
+      summary: Inference backends and hardware
+      description: |
+        audio.cpp cannot enumerate devices. This reports the backends the engine library was
+        built with, the GPUs the operating system sees, and what each loaded model runs on.
+      responses:
+        '200':
+          description: Engine build, configured backend, CPU cores, GPUs and devices in use.
+          content:
+            application/json:
+              schema: {type: object}
+  /api/memory:
+    get:
+      tags: [Extensions]
+      summary: Memory in use and limits
+      responses:
+        '200':
+          description: Process and system memory, loaded models and the limits in force.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  process:
+                    type: object
+                    properties:
+                      resident_mb: {type: number}
+                      peak_resident_mb: {type: number}
+                      private_mb: {type: number}
+                  system:
+                    type: object
+                    properties:
+                      total_mb: {type: number}
+                      available_mb: {type: number}
+                  loaded_models:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        family: {type: string}
+                        backend: {type: string}
+                        threads: {type: integer}
+                        load_ms: {type: number}
+                        idle_seconds: {type: number}
+                        requests: {type: integer}
+                        resident_delta_mb: {type: number}
+                  limits:
+                    type: object
+                    properties:
+                      max_loaded_models: {type: integer}
+                      idle_unload_seconds: {type: integer}
+                      min_free_memory_mb: {type: integer}
+  /api/metrics:
+    get:
+      tags: [Extensions]
+      summary: Counters since the service started
+      responses:
+        '200':
+          description: Request counts, audio produced, real-time factor and model loads.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uptime_seconds: {type: number}
+                  requests:
+                    type: object
+                    properties:
+                      total: {type: integer}
+                      completed: {type: integer}
+                      cancelled: {type: integer}
+                      failed: {type: integer}
+                      active: {type: integer}
+                  segments_total: {type: integer}
+                  audio_seconds_total: {type: number}
+                  synthesis_seconds_total: {type: number}
+                  average_rtf: {type: number}
+                  last:
+                    type: object
+                    properties:
+                      load_ms: {type: number}
+                      first_audio_ms: {type: number}
+                      rtf: {type: number}
+                  models:
+                    type: object
+                    properties:
+                      loads: {type: integer}
+                      unloads: {type: integer}
+                  memory:
+                    type: object
+                    properties:
+                      resident_mb: {type: number}
+                      private_mb: {type: number}
+                      system_available_mb: {type: number}
+  /api/models/load:
+    post:
+      tags: [Extensions]
+      summary: Load a model now instead of on first use
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200': {$ref: '#/components/responses/Loaded'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/models/unload:
+    post:
+      tags: [Extensions]
+      summary: Unload one model, or all of them, and return their memory
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200': {$ref: '#/components/responses/Unloaded'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/models/refresh:
+    post:
+      tags: [Extensions]
+      summary: Look again for installed models on disk
+      security: [{token: []}]
+      responses:
+        '200':
+          description: How many catalog models are installed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  installed: {type: integer}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/cancel:
+    post:
+      tags: [Extensions]
+      summary: Cancel synthesis
+      description: |
+        With `id`, cancels that request. With `client`, cancels every request of that client
+        (REST requests are client `rest`). With an empty body, cancels everything.
+        Cancellation takes effect at the next segment boundary; no further audio is delivered.
+      security: [{token: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: integer, description: Value of X-UTTS-Request-Id.}
+                client: {type: string}
+      responses:
+        '200':
+          description: Number of requests cancelled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cancelled: {type: integer}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/shutdown:
+    post:
+      tags: [Extensions]
+      summary: Stop the service
+      security: [{token: []}]
+      responses:
+        '200':
+          description: The service is shutting down.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/openapi.yaml:
+    get:
+      tags: [Extensions]
+      summary: This document
+      responses:
+        '200':
+          description: OpenAPI description of the service.
+          content:
+            application/yaml:
+              schema: {type: string}
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: Contents of the `api-token` file in the per-user data directory.
+  requestBodies:
+    ModelRef:
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              model:
+                type: string
+                description: Model id. Load uses the default model when omitted; unload unloads all.
+  responses:
+    Error:
+      description: Error, in OpenAI's envelope.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    Loaded:
+      description: The model is loaded.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              loaded: {type: string}
+              backend: {type: string}
+              threads: {type: integer}
+              load_ms: {type: number}
+    Unloaded:
+      description: Number of models unloaded.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              unloaded: {type: integer}
+  schemas:
+    SpeechRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: string
+          description: Text to speak. Long text is split into segments by the service.
+        model:
+          type: string
+          description: |
+            Model id or alias. Optional. `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` select the
+            default model, so unmodified OpenAI clients work.
+        voice:
+          description: |
+            Voice id, `model/voice`, or an OpenAI voice name (alloy, ash, ballad, coral, echo, fable,
+            nova, onyx, sage, shimmer, verse), which maps to a voice of the model. The model's
+            default voice when omitted. Also accepted as `{"id": "..."}`.
+          oneOf:
+            - type: string
+            - type: object
+              properties:
+                id: {type: string}
+        speed:
+          type: number
+          minimum: 0.25
+          maximum: 4.0
+          default: 1.0
+        response_format:
+          type: string
+          enum: [wav, pcm, mp3, opus, aac, flac]
+          default: wav
+          description: |
+            `wav` and `pcm` are produced natively. No lossy encoder ships with the service yet:
+            `mp3`, `opus`, `aac` and `flac` are answered with WAV and the header
+            `X-UTTS-Format-Fallback: wav`.
+        stream:
+          type: boolean
+          default: false
+          description: 'Extension: send audio as it is synthesized. Always on for pcm and sse.'
+        stream_format:
+          type: string
+          enum: [audio, sse]
+          default: audio
+        language:
+          type: string
+          description: 'Extension: BCP 47 tag. Picks a matching voice when no voice is given.'
+        volume:
+          type: number
+          minimum: 0
+          maximum: 2
+          default: 1.0
+          description: 'Extension.'
+        priority:
+          type: string
+          enum: [interactive, normal, batch]
+          default: normal
+          description: 'Extension: interactive requests are served before normal ones, batch last.'
+        input_format:
+          type: string
+          enum: [plain, markdown]
+          default: plain
+          description: 'Extension: markdown strips markup before speaking.'
+        seed:
+          type: integer
+          description: 'Extension: fixed random seed, for repeatable output.'
+        options:
+          type: object
+          additionalProperties: true
+          description: 'Extension: engine request options, passed to audio.cpp as given.'
+    Model:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        family: {type: string, description: audio.cpp model family.}
+        tier: {type: string}
+        precision: {type: string}
+        verified: {type: boolean, description: Synthesis with this model is covered by the project's tests.}
+        installed: {type: boolean}
+        loaded: {type: boolean}
+        default: {type: boolean}
+        license:
+          type: object
+          properties:
+            spdx: {type: string}
+            url: {type: string}
+            commercial_use: {type: string}
+            notes: {type: string}
+        sample_rate: {type: integer}
+        languages:
+          type: array
+          items: {type: string}
+        backends:
+          type: array
+          items: {type: string}
+        capabilities:
+          type: object
+          properties:
+            streaming: {type: boolean}
+            voice_cloning: {type: boolean}
+        download_bytes: {type: integer}
+        memory:
+          type: object
+          properties:
+            ram_mb: {type: integer, description: 0 when not measured.}
+            vram_mb: {type: integer, description: 0 when not measured.}
+        default_voice: {type: string}
+        voice_count: {type: integer}
+    Voice:
+      type: object
+      properties:
+        id: {type: string}
+        model: {type: string}
+        name: {type: string}
+        language: {type: string}
+        gender: {type: string}
+        default: {type: boolean}
+        installed: {type: boolean}
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: {type: string}
+            type:
+              type: string
+              enum: [invalid_request_error, authentication_error, not_found_error, rate_limit_error, server_error]
+            code: {type: string}
+            param: {type: string, nullable: true}
