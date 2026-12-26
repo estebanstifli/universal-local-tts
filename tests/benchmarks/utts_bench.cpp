@@ -43,7 +43,6 @@ struct Options {
 };
 
 const char * kShort = "The meeting starts at nine tomorrow.";
-const char * kMedium = "The meeting starts at nine tomorrow morning, so please bring the printed report with you.";
 const char * kLong =
     "The meeting starts at nine tomorrow morning, so please bring the printed report with you. We will go through "
     "the budget first, then the schedule for the next quarter, and finally the open questions from last week.";
@@ -65,23 +64,41 @@ struct Run {
     double audio_ms = 0;
     double synth_ms = 0;
     double load_ms = 0;
+    double stall_ms = 0;  // silence a listener would sit through after playback started
     uint32_t segments = 0;
     bool ok = false;
     std::string error;
 };
 
-Run speak(TtsService & service, const Options & options, const std::string & text) {
+// `streaming` is what a player asks for: audio as early as possible. Without it the service plans
+// the fewest, longest segments, which is what a file export wants.
+Run speak(TtsService & service, const Options & options, const std::string & text, bool streaming) {
     SynthesisRequest request;
     request.text = text;
     request.model = options.model;
     request.voice = options.voice;
+    request.streaming = streaming;
     request.seed = 1234;
     Run run;
     const auto start = Clock::now();
     auto job = service.submit(request);
     SynthesisJob::Item item;
+    int sample_rate = 0;
+    double playhead_ms = 0;  // when a player that started at the first audio runs out of it
     while (job->next(item)) {
-        if (item.kind == SynthesisJob::Kind::Audio && run.first_audio_ms == 0) run.first_audio_ms = ms_since(start);
+        if (item.kind == SynthesisJob::Kind::Start) sample_rate = item.format.sample_rate;
+        if (item.kind == SynthesisJob::Kind::Audio) {
+            const double now = ms_since(start);
+            if (run.first_audio_ms == 0) {
+                run.first_audio_ms = now;
+                playhead_ms = now;
+            }
+            if (now > playhead_ms) {
+                run.stall_ms += now - playhead_ms;
+                playhead_ms = now;
+            }
+            playhead_ms += audio::frames_to_ms(item.pcm.size(), sample_rate);
+        }
         if (item.kind == SynthesisJob::Kind::End) {
             run.total_ms = ms_since(start);
             run.audio_ms = item.stats.audio_ms;
@@ -196,9 +213,11 @@ int main(int argc, char ** argv) {
     std::printf("Process before any model is loaded: %.0f MiB resident, %.0f MiB private.\n\n", mib(idle.resident_bytes),
                 mib(idle.private_bytes));
 
-    std::printf("| Threads | Load ms | Cold first audio ms | Warm first audio ms (long text) | RTF short | RTF medium | "
-                "RTF long | Private MiB loaded | Private MiB after unload | Cancel ms |\n");
-    std::printf("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    const std::string paragraph = std::string(kLong) + " " + kLong + " " + kLong;
+    std::printf("| Threads | Load ms | Cold first audio ms | First audio ms, short | First audio ms, paragraph | "
+                "Stall ms, paragraph | Segments, paragraph | RTF streamed, paragraph | RTF whole, short | RTF whole, long | "
+                "Private MiB loaded | Private MiB after unload | Cancel ms |\n");
+    std::printf("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
 
     for (const int threads : options.threads) {
         ServiceConfig config;
@@ -208,26 +227,30 @@ int main(int argc, char ** argv) {
         TtsService service(make_audiocpp_engine(), catalog, config);
 
         // Cold: the request pays for loading the model.
-        const Run cold = speak(service, options, kShort);
+        const Run cold = speak(service, options, kShort, true);
         if (!cold.ok) {
             std::fprintf(stderr, "synthesis failed: %s\n", cold.error.c_str());
             return 1;
         }
         const platform::ProcessMemory loaded = platform::process_memory();
 
-        std::vector<double> rtf_short, rtf_medium, rtf_long, warm_first;
+        std::vector<double> first_short, first_paragraph, stall, segments, rtf_streamed, rtf_short, rtf_long;
         for (int run = 0; run < options.runs; ++run) {
-            const Run a = speak(service, options, kShort);
-            const Run b = speak(service, options, kMedium);
-            const Run c = speak(service, options, kLong);
-            if (!a.ok || !b.ok || !c.ok) {
+            const Run a = speak(service, options, kShort, true);
+            const Run b = speak(service, options, paragraph, true);
+            const Run c = speak(service, options, kShort, false);
+            const Run d = speak(service, options, kLong, false);
+            if (!a.ok || !b.ok || !c.ok || !d.ok) {
                 std::fprintf(stderr, "synthesis failed\n");
                 return 1;
             }
-            rtf_short.push_back(a.synth_ms / a.audio_ms);
-            rtf_medium.push_back(b.synth_ms / b.audio_ms);
-            rtf_long.push_back(c.synth_ms / c.audio_ms);
-            warm_first.push_back(c.first_audio_ms);
+            first_short.push_back(a.first_audio_ms);
+            first_paragraph.push_back(b.first_audio_ms);
+            stall.push_back(b.stall_ms);
+            segments.push_back(b.segments);
+            rtf_streamed.push_back(b.synth_ms / b.audio_ms);
+            rtf_short.push_back(c.synth_ms / c.audio_ms);
+            rtf_long.push_back(d.synth_ms / d.audio_ms);
         }
 
         // Cancellation: how long until the consumer is told, measured from the cancel call made
@@ -235,7 +258,7 @@ int main(int argc, char ** argv) {
         std::vector<double> cancel_ms;
         for (int run = 0; run < options.runs; ++run) {
             SynthesisRequest request;
-            request.text = std::string(kLong) + " " + kLong + " " + kLong;
+            request.text = paragraph;
             request.model = options.model;
             request.voice = options.voice;
             auto job = service.submit(request);
@@ -253,15 +276,18 @@ int main(int argc, char ** argv) {
         service.unload_all();
         const platform::ProcessMemory unloaded = platform::process_memory();
 
-        std::printf("| %d | %.0f | %.0f | %.0f | %.3f | %.3f | %.3f | %.0f | %.0f | %.2f |\n", threads, cold.load_ms,
-                    cold.first_audio_ms, median(warm_first), median(rtf_short), median(rtf_medium), median(rtf_long),
+        std::printf("| %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.3f | %.3f | %.3f | %.0f | %.0f | %.2f |\n", threads,
+                    cold.load_ms, cold.first_audio_ms, median(first_short), median(first_paragraph), median(stall),
+                    median(segments), median(rtf_streamed), median(rtf_short), median(rtf_long),
                     mib(std::max(loaded.private_bytes, peak.private_bytes)), mib(unloaded.private_bytes),
                     median(cancel_ms));
         std::fflush(stdout);
     }
-    std::printf("\nRTF = inference time / audio duration (lower is faster; below 1 is faster than real time).\n"
-                "Texts: short %zu, medium %zu, long %zu characters. \"Warm first audio\" is the time from submitting "
-                "the long text to receiving its first audio chunk with the model already loaded.\n",
-                std::string(kShort).size(), std::string(kMedium).size(), std::string(kLong).size());
+    std::printf("\nRTF = inference time / duration of the audio delivered (lower is faster; below 1 is faster than real "
+                "time).\nTexts: short %zu, long %zu, paragraph %zu characters. \"Streamed\" requests are planned for an "
+                "early first audio, \"whole\" ones for the fewest inference calls. \"Stall\" is the silence a listener "
+                "would sit through after playback of the paragraph started, because the next audio was not ready. "
+                "Medians of the runs.\n",
+                std::string(kShort).size(), std::string(kLong).size(), paragraph.size());
     return 0;
 }
