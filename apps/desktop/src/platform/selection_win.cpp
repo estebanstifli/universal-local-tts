@@ -31,25 +31,9 @@ constexpr qsizetype kMaxClipboardFormatBytes = 256ll * 1024 * 1024;
 
 // ---- Accessibility (UI Automation) ------------------------------------------------------------
 
-AccessibleText read_accessible_selection(HWND window) {
+// One look at the element with the focus (or at `window`) and the ones above it.
+AccessibleText look_for_selection(IUIAutomation * automation, HWND window) {
     AccessibleText result;
-    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    struct Uninitialize {
-        bool needed;
-        ~Uninitialize() {
-            if (needed) CoUninitialize();
-        }
-    } uninitialize{SUCCEEDED(initialized)};
-
-    // The newer of the two client objects first. It is the one that serves the classic Windows
-    // text box (Notepad's, and most of the dialogs') through a provider with text ranges; with
-    // the older one those boxes only give their whole content.
-    ComPtr<IUIAutomation> automation;
-    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) &&
-        FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation)))) {
-        result.note = QStringLiteral("UI Automation is not available");
-        return result;
-    }
     ComPtr<IUIAutomationElement> element;
     const HRESULT found = window ? automation->ElementFromHandle(window, &element) : automation->GetFocusedElement(&element);
     if (FAILED(found) || !element) {
@@ -98,6 +82,43 @@ AccessibleText read_accessible_selection(HWND window) {
     }
     result.note = result.exposed ? QStringLiteral("nothing is selected")
                                  : QStringLiteral("the application does not expose its text");
+    return result;
+}
+
+// Edge, Chrome and the applications built on them (Electron) share these window classes.
+bool is_chromium_window(HWND window) {
+    wchar_t name[64] = {};
+    if (!window || GetClassNameW(window, name, 64) == 0) return false;
+    return wcsncmp(name, L"Chrome_", 7) == 0;
+}
+
+AccessibleText read_accessible_selection(HWND window) {
+    AccessibleText result;
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Uninitialize {
+        bool needed;
+        ~Uninitialize() {
+            if (needed) CoUninitialize();
+        }
+    } uninitialize{SUCCEEDED(initialized)};
+
+    // The newer of the two client objects first. It is the one that serves the classic Windows
+    // text box (Notepad's, and most of the dialogs') through a provider with text ranges; with
+    // the older one those boxes only give their whole content.
+    ComPtr<IUIAutomation> automation;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) &&
+        FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation)))) {
+        result.note = QStringLiteral("UI Automation is not available");
+        return result;
+    }
+    result = look_for_selection(automation.Get(), window);
+    // A browser builds what it tells accessibility clients when the first of them asks, so the
+    // first answer has no text in it. It is asked again a few times, a moment apart.
+    const HWND target = window ? window : GetForegroundWindow();
+    for (int again = 0; again < 4 && !result.exposed && is_chromium_window(target); ++again) {
+        Sleep(150);
+        result = look_for_selection(automation.Get(), window);
+    }
     return result;
 }
 

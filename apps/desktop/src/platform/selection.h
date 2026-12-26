@@ -23,7 +23,7 @@ struct CaptureOptions {
     bool accessibility = true;
     // Send the copy keystroke when the application does not expose its text.
     bool copy_fallback = true;
-    int accessibility_timeout_ms = 800;
+    int accessibility_timeout_ms = 1500;
 };
 
 // The selection of the application in the foreground. Blocks for up to a second or two: call it
