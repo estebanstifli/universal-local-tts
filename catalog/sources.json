@@ -27,6 +27,13 @@
       "max_chunk_chars": 240,
       "max_chunk_chars_by_language": {"zh": 100},
       "memory": {"ram_mb": 0, "vram_mb": 0},
+      "session_options": {
+        "kokoro_tts.predictor_duration_graph_arena_mb": "96",
+        "kokoro_tts.predictor_text_graph_arena_mb": "64",
+        "kokoro_tts.predictor_tail_graph_arena_mb": "160",
+        "kokoro_tts.weight_context_mb": "256"
+      },
+      "session_options_reason": "audio.cpp's default graph arenas commit about 4 GiB for this model; these sizes commit about 1.8 GiB with the same output and speed. See docs/proposals/audio-cpp-upstream.md, proposal 4.",
       "default_voice": "af_heart",
       "voice_scheme": "kokoro",
       "exclude_voice_prefixes": ["j"],

@@ -427,7 +427,12 @@
         "verse": "am_michael"
       },
       "load_options": {},
-      "session_options": {},
+      "session_options": {
+        "kokoro_tts.predictor_duration_graph_arena_mb": "96",
+        "kokoro_tts.predictor_text_graph_arena_mb": "64",
+        "kokoro_tts.predictor_tail_graph_arena_mb": "160",
+        "kokoro_tts.weight_context_mb": "256"
+      },
       "request_options": {}
     }
   ]
