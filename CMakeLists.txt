@@ -27,7 +27,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
-option(UTTS_BUILD_SERVICE "Build the TTS core, service and CLI (needs the audio.cpp C library)" ON)
+option(UTTS_BUILD_SERVICE "Build utts-service and the engine adapter (needs the audio.cpp C library)" ON)
 option(UTTS_BUILD_TESTS "Build unit and integration tests" ON)
 option(UTTS_BUILD_DESKTOP "Build the Qt 6 desktop application" OFF)
 option(UTTS_BUILD_SAPI "Build the Windows SAPI 5 adapter" OFF)
@@ -102,7 +102,8 @@ if(UTTS_BUILD_SERVICE)
             "audio.cpp C library not found.\n"
             "Build it with scripts/build-audiocpp.ps1 (Windows) or scripts/build-audiocpp.sh, "
             "or pass -DUTTS_AUDIOCPP_ROOT=<prefix containing include/audiocpp.h>.\n"
-            "To build only the client SDK and adapters, pass -DUTTS_BUILD_SERVICE=OFF.")
+            "To build everything except the service executable, which needs no engine, pass "
+            "-DUTTS_BUILD_SERVICE=OFF.")
     endif()
 
     add_library(audiocpp SHARED IMPORTED GLOBAL)
@@ -146,26 +147,33 @@ endif()
 # ---------------------------------------------------------------------------
 # Components
 # ---------------------------------------------------------------------------
-# core/ always provides utts_common (errors, logging); utts_core needs the engine.
+# Only apps/service, the integration tests and the benchmark need the engine library. Everything
+# else, including the unit and transport tests, builds with -DUTTS_BUILD_SERVICE=OFF.
 add_subdirectory(core)
-if(UTTS_BUILD_SERVICE)
-    add_subdirectory(api/common)
-endif()
+add_subdirectory(api/common)
 add_subdirectory(api/ipc)
+add_subdirectory(api/rest)
 add_subdirectory(sdk)
 add_subdirectory(platform/audio-out)
 add_subdirectory(apps/cli)
 
+# The C++ REST example is built so that it cannot rot.
+add_executable(utts_example_rest docs/api/examples/rest_client.cpp)
+target_link_libraries(utts_example_rest PRIVATE utts_httplib utts_json utts_build_flags)
+
 if(UTTS_BUILD_SERVICE)
-    add_subdirectory(api/rest)
     add_subdirectory(apps/service)
 
-    # Ship the model catalog next to the binaries.
+    # Ship the model catalog and the API description next to the binaries; the service serves
+    # the latter at /api/openapi.yaml.
     add_custom_target(utts_catalog ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/catalog"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/docs"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/catalog/models.json"
                 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/catalog/models.json"
-        COMMENT "Staging model catalog")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/api/openapi.yaml"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/docs/openapi.yaml"
+        COMMENT "Staging model catalog and API description")
 endif()
 
 if(UTTS_BUILD_TESTS)

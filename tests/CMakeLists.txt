@@ -26,12 +26,17 @@ endif()
 add_test(NAME api COMMAND utts_api_tests)
 set_tests_properties(api PROPERTIES TIMEOUT 300)
 
+if(NOT UTTS_BUILD_SERVICE)
+    return()
+endif()
+
 # Integration tests: the real audio.cpp engine and real model weights. They are skipped, and say
 # so, when the models directory is missing.
 add_executable(utts_integration_tests
     integration/main.cpp
     integration/test_engine.cpp)
-target_link_libraries(utts_integration_tests PRIVATE utts_core utts_json utts_doctest utts_build_flags)
+target_link_libraries(utts_integration_tests PRIVATE
+    utts_engine_audiocpp utts_core utts_json utts_doctest utts_build_flags)
 target_compile_definitions(utts_integration_tests PRIVATE
     UTTS_DEFAULT_TEST_MODELS_DIR="${UTTS_TEST_MODELS_DIR}"
     UTTS_SOURCE_CATALOG="${CMAKE_SOURCE_DIR}/catalog/models.json")
@@ -41,5 +46,5 @@ set_tests_properties(integration PROPERTIES TIMEOUT 600)
 
 # Benchmark tool. Not a test: it only measures and prints.
 add_executable(utts_bench benchmarks/utts_bench.cpp)
-target_link_libraries(utts_bench PRIVATE utts_core utts_json utts_build_flags)
+target_link_libraries(utts_bench PRIVATE utts_engine_audiocpp utts_core utts_json utts_build_flags)
 add_dependencies(utts_bench utts_engine_runtime utts_catalog)

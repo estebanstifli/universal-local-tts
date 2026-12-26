@@ -16,9 +16,7 @@ target_link_libraries(utts_ipc
     PRIVATE utts_build_flags)
 
 # Server side: needs the TTS core.
-if(UTTS_BUILD_SERVICE)
-    add_library(utts_ipc_server STATIC src/server.cpp)
-    target_link_libraries(utts_ipc_server
-        PUBLIC utts_ipc utts_core utts_api
-        PRIVATE utts_build_flags)
-endif()
+add_library(utts_ipc_server STATIC src/server.cpp)
+target_link_libraries(utts_ipc_server
+    PUBLIC utts_ipc utts_core utts_api
+    PRIVATE utts_build_flags)
