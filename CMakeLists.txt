@@ -36,6 +36,12 @@ set(UTTS_AUDIOCPP_ROOT "" CACHE PATH
     "Prefix that contains include/audiocpp.h and bin/ or lib/ with the audio.cpp C library")
 set(UTTS_TEST_MODELS_DIR "" CACHE PATH
     "Models root used by integration tests (audio.cpp layout). Tests skip when empty or missing.")
+# Both end up in generated files and in a C string; backslashes from a Windows path must not.
+foreach(path_option UTTS_AUDIOCPP_ROOT UTTS_TEST_MODELS_DIR)
+    if(${path_option})
+        file(TO_CMAKE_PATH "${${path_option}}" ${path_option})
+    endif()
+endforeach()
 
 # ---------------------------------------------------------------------------
 # Common compile settings
@@ -90,7 +96,10 @@ target_include_directories(utts_doctest SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/th
 # ---------------------------------------------------------------------------
 if(UTTS_BUILD_SERVICE)
     if(NOT UTTS_AUDIOCPP_ROOT)
-        foreach(candidate "${CMAKE_SOURCE_DIR}/build/audiocpp-cpu" "$ENV{UTTS_AUDIOCPP_ROOT}")
+        # Where scripts/build-audiocpp.sh and .ps1 stage the library by default.
+        string(TOLOWER "${CMAKE_SYSTEM_NAME}" utts_system)
+        foreach(candidate "${CMAKE_SOURCE_DIR}/build/audiocpp-cpu-${utts_system}"
+                          "${CMAKE_SOURCE_DIR}/build/audiocpp-cpu" "$ENV{UTTS_AUDIOCPP_ROOT}")
             if(candidate AND EXISTS "${candidate}/include/audiocpp.h")
                 set(UTTS_AUDIOCPP_ROOT "${candidate}" CACHE PATH "" FORCE)
                 break()

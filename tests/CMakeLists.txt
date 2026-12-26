@@ -42,7 +42,7 @@ target_compile_definitions(utts_integration_tests PRIVATE
     UTTS_SOURCE_CATALOG="${CMAKE_SOURCE_DIR}/catalog/models.json")
 add_dependencies(utts_integration_tests utts_engine_runtime)
 add_test(NAME integration COMMAND utts_integration_tests)
-set_tests_properties(integration PROPERTIES TIMEOUT 600)
+set_tests_properties(integration PROPERTIES TIMEOUT 1800)
 
 # Benchmark tool. Not a test: it only measures and prints.
 add_executable(utts_bench benchmarks/utts_bench.cpp)

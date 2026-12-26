@@ -13,6 +13,9 @@ param(
     [string]$QtDir = '',
     [switch]$Desktop,
     [switch]$Sapi,
+    # Build everything that does not need the audio.cpp engine library: the core, the IPC and REST
+    # servers, the SDK, the CLI and the unit and transport tests.
+    [switch]$NoService,
     [switch]$Test,
     [switch]$Clean
 )
@@ -24,11 +27,18 @@ if (-not $BuildDir) { $BuildDir = Join-Path $repo "build\$($Config.ToLower())" }
 if ($Clean -and (Test-Path $BuildDir)) { Remove-Item -Recurse -Force $BuildDir }
 
 $cmakeArgs = @('-S', $repo, '-B', $BuildDir, '-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Config")
-if ($AudioCppRoot) { $cmakeArgs += "-DUTTS_AUDIOCPP_ROOT=$AudioCppRoot" }
-if ($ModelsDir) { $cmakeArgs += "-DUTTS_TEST_MODELS_DIR=$ModelsDir" }
+# Absolute, with forward slashes: CMake would otherwise read a relative path against its own
+# directories and a backslash as an escape.
+function Resolve-ForCMake([string]$path) {
+    $full = if (Test-Path $path) { (Resolve-Path $path).Path } else { [IO.Path]::GetFullPath((Join-Path (Get-Location) $path)) }
+    return $full.Replace('\', '/')
+}
+if ($AudioCppRoot) { $cmakeArgs += "-DUTTS_AUDIOCPP_ROOT=$(Resolve-ForCMake $AudioCppRoot)" }
+if ($ModelsDir) { $cmakeArgs += "-DUTTS_TEST_MODELS_DIR=$(Resolve-ForCMake $ModelsDir)" }
 if ($QtDir) { $cmakeArgs += "-DCMAKE_PREFIX_PATH=$QtDir" }
 if ($Desktop) { $cmakeArgs += '-DUTTS_BUILD_DESKTOP=ON' }
 if ($Sapi) { $cmakeArgs += '-DUTTS_BUILD_SAPI=ON' }
+$cmakeArgs += "-DUTTS_BUILD_SERVICE=$(if ($NoService) { 'OFF' } else { 'ON' })"
 
 & cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
