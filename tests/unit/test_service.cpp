@@ -531,3 +531,68 @@ TEST_CASE("metrics account for audio and inference time") {
     CHECK(metrics.process_memory.resident_bytes > 0);
     CHECK(metrics.system_memory.total_bytes > 0);
 }
+
+TEST_CASE("a segment the engine rejects as too long is retried in halves and delivered as one") {
+    Fixture f;
+    f.state->max_text_bytes = 12;
+    const std::string sentence = "One two three four five six seven.";  // 34 bytes, one segment
+    auto job = f.say(sentence);
+    const Drained out = drain(*job);
+
+    REQUIRE(out.finished);
+    CHECK(out.error == ErrorCode::Ok);
+    // The listener sees the segment that was planned, whatever it took to synthesize it.
+    REQUIRE(out.segments.size() == 1);
+    CHECK(out.segments[0].text == sentence);
+    CHECK(out.segments[0].count == 1);
+    CHECK(out.stats.segments == 1);
+
+    // Every word was spoken exactly once, in order, by the parts that were accepted.
+    std::string spoken;
+    size_t accepted_bytes = 0;
+    size_t rejected = 0;
+    for (const EngineRequest & call : f.state->snapshot_calls()) {
+        if (call.text.size() > 12) {
+            ++rejected;
+            continue;
+        }
+        if (!spoken.empty()) spoken += ' ';
+        spoken += call.text;
+        accepted_bytes += call.text.size();
+        CHECK(call.voice == "ann");  // the parts keep the request's voice and options
+        CHECK(call.options.at("quality") == "fast");
+    }
+    CHECK(spoken == sentence);
+    CHECK(rejected >= 2);
+    CHECK(out.pcm.size() == accepted_bytes * FakeEngineState::kFramesPerByte);
+    CHECK(out.segments[0].audio_frames == out.pcm.size());
+}
+
+TEST_CASE("text the engine rejects even in small pieces fails the request, and the service goes on") {
+    Fixture f;
+    f.state->max_text_bytes = 3;
+    const Drained out = drain(*f.say("One two three four five six seven."));
+    REQUIRE(out.finished);
+    CHECK(out.error == ErrorCode::EngineError);
+    CHECK(out.pcm.empty());
+    CHECK(f.state->call_count() < 64);  // bounded: no runaway retries
+
+    f.state->max_text_bytes = 0;
+    CHECK(drain(*f.say("Fine.")).error == ErrorCode::Ok);
+}
+
+TEST_CASE("cancelling while a rejected segment is being retried stops the retries") {
+    Fixture f;
+    f.state->max_text_bytes = 12;
+    f.state->close_gate();
+    auto job = f.say("One two three four five six seven.");
+    REQUIRE(f.state->wait_until_blocked());  // the first, too-long attempt is at the gate
+    job->cancel();
+    f.state->open_gate();
+    const Drained out = drain(*job);
+    REQUIRE(out.finished);
+    CHECK(out.stats.cancelled);
+    CHECK(eventually([&] { return f.service->metrics().active_jobs == 0; }));
+    // The rejected attempt, then at most the first accepted part before the cancel is noticed.
+    CHECK(f.state->call_count() <= 4);
+}

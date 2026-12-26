@@ -8,6 +8,7 @@
 
 #include "utts/core/audio/pcm.h"
 #include "utts/core/log.h"
+#include "utts/core/text/text.h"
 
 namespace utts {
 
@@ -53,6 +54,43 @@ const VoiceInfo * first_voice_for_language(const ModelInfo & model, const std::s
         if (language_matches(voice.language, language)) return &voice;
     }
     return nullptr;
+}
+
+// How many times a rejected segment may be halved (2^5 parts at most), and how quickly a failure
+// must come to count as "the engine refused this input" rather than "inference went wrong".
+constexpr int kMaxSegmentSplits = 5;
+constexpr auto kRejectionWindow = std::chrono::milliseconds(750);
+
+// Runs one engine request. Models with a fixed input size reject text that expands into too many
+// sounds, and how many that is cannot be known before the model's own phonemizer has run. When
+// that happens the text is halved and each half synthesized on its own, so one dense paragraph
+// (a table of figures, a list of prices) does not fail the whole reading. The listener still gets
+// the audio as one segment.
+EngineAudio synthesize_resilient(IEngineSession & session, const EngineRequest & request, const SynthesisJob & job,
+                                 int depth = 0) {
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        return session.synthesize(request);
+    } catch (const Error & e) {
+        std::string first, second;
+        if (e.code() != ErrorCode::EngineError || depth >= kMaxSegmentSplits ||
+            std::chrono::steady_clock::now() - started > kRejectionWindow ||
+            !text::split_in_two(request.text, first, second)) {
+            throw;
+        }
+        log::info("the engine rejected a segment of ", request.text.size(), " bytes (", e.what(), "); retrying it in two parts");
+        EngineRequest part = request;
+        part.text = std::move(first);
+        EngineAudio audio_out = synthesize_resilient(session, part, job, depth + 1);
+        if (job.cancelled()) return audio_out;
+        part.text = std::move(second);
+        const EngineAudio rest = synthesize_resilient(session, part, job, depth + 1);
+        if (rest.sample_rate != audio_out.sample_rate || rest.channels != audio_out.channels) {
+            throw Error(ErrorCode::EngineError, "the engine changed audio format between parts of a segment");
+        }
+        audio_out.samples.insert(audio_out.samples.end(), rest.samples.begin(), rest.samples.end());
+        return audio_out;
+    }
 }
 
 }  // namespace
@@ -767,7 +805,7 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
         for (const auto & [key, value] : request.options) engine_request.options[key] = value;
 
         const auto started = Clock::now();
-        EngineAudio audio_out = model.session->synthesize(engine_request);
+        EngineAudio audio_out = synthesize_resilient(*model.session, engine_request, *job);
         const auto finished = Clock::now();
         model.last_used = finished;
         if (index == 0) model.requests += 1;

@@ -33,6 +33,7 @@ struct FakeEngineState {
     std::chrono::milliseconds load_delay{0};
     std::string fail_on_text;       // synthesize throws when the text contains this
     std::string fail_load_family;   // load_model throws for this family
+    size_t max_text_bytes = 0;      // synthesize rejects longer text at once, like a fixed-size model; 0 = no limit
     bool gate_closed = false;       // synthesize blocks while true
 
     // Observations.
@@ -96,13 +97,16 @@ public:
         }
         if (delay.count() > 0) std::this_thread::sleep_for(delay);
         bool fail = false;
+        bool too_long = false;
         int channels = 1;
         {
             std::lock_guard lock(state_->mutex);
             state_->in_synthesis -= 1;
             fail = !state_->fail_on_text.empty() && request.text.find(state_->fail_on_text) != std::string::npos;
+            too_long = state_->max_text_bytes > 0 && request.text.size() > state_->max_text_bytes;
             channels = state_->channels;
         }
+        if (too_long) throw Error(ErrorCode::EngineError, "fake engine: input too long");
         if (fail) throw Error(ErrorCode::EngineError, "fake engine failure");
 
         EngineAudio audio;
