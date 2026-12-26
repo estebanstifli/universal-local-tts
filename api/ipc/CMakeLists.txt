@@ -15,6 +15,10 @@ target_link_libraries(utts_ipc
     PUBLIC utts_common utts_json Threads::Threads
     PRIVATE utts_build_flags)
 
+if(UTTS_SAPI_ONLY)
+    return()
+endif()
+
 # Server side: needs the TTS core.
 add_library(utts_ipc_server STATIC src/server.cpp)
 target_link_libraries(utts_ipc_server

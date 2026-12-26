@@ -5,6 +5,10 @@ add_library(utts_common STATIC
 target_include_directories(utts_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(utts_common PRIVATE utts_build_flags)
 
+if(UTTS_SAPI_ONLY)
+    return()
+endif()
+
 # The TTS core: text, audio, catalog and the scheduling service. It reaches the inference engine
 # only through the IEngine interface, so it builds and is tested without audio.cpp.
 add_library(utts_core STATIC

@@ -36,14 +36,26 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 option(UTTS_BUILD_SERVICE "Build utts-service and the engine adapter (needs the audio.cpp C library)" ON)
 option(UTTS_BUILD_TESTS "Build unit and integration tests" ON)
 option(UTTS_BUILD_DESKTOP "Build the Qt 6 desktop application" OFF)
-option(UTTS_BUILD_SAPI "Build the Windows SAPI 5 adapter" OFF)
+# The SAPI 5 engine is a DLL that other programs load, 64-bit and 32-bit ones alike, so it is
+# built in trees of its own: one per architecture, with the C runtime linked in. Such a tree
+# holds only the engine, the client code it needs and its tests. See scripts/build-sapi.ps1.
+option(UTTS_SAPI_ONLY "Build only the Windows SAPI 5 engine DLL and its tests" OFF)
+set(UTTS_SAPI_TEST_SERVICE "" CACHE FILEPATH
+    "utts-service.exe that the SAPI engine tests start; they skip the spoken tests when empty")
+if(UTTS_SAPI_ONLY)
+    if(NOT WIN32)
+        message(FATAL_ERROR "UTTS_SAPI_ONLY builds the Windows SAPI 5 engine; it needs Windows.")
+    endif()
+    set(UTTS_BUILD_SERVICE OFF CACHE BOOL "" FORCE)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 option(UTTS_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 set(UTTS_AUDIOCPP_ROOT "" CACHE PATH
     "Prefix that contains include/audiocpp.h and bin/ or lib/ with the audio.cpp C library")
 set(UTTS_TEST_MODELS_DIR "" CACHE PATH
     "Models root used by integration tests (audio.cpp layout). Tests skip when empty or missing.")
 # Both end up in generated files and in a C string; backslashes from a Windows path must not.
-foreach(path_option UTTS_AUDIOCPP_ROOT UTTS_TEST_MODELS_DIR)
+foreach(path_option UTTS_AUDIOCPP_ROOT UTTS_TEST_MODELS_DIR UTTS_SAPI_TEST_SERVICE)
     if(${path_option})
         file(TO_CMAKE_PATH "${${path_option}}" ${path_option})
     endif()
@@ -162,6 +174,18 @@ endif()
 # ---------------------------------------------------------------------------
 # Components
 # ---------------------------------------------------------------------------
+if(UTTS_SAPI_ONLY)
+    add_subdirectory(core)      # errors and logging only
+    add_subdirectory(api/ipc)   # the client only
+    add_subdirectory(sdk)       # the static library only
+    add_subdirectory(platform/windows/sapi)
+    if(UTTS_BUILD_TESTS)
+        enable_testing()
+        add_subdirectory(tests/sapi)
+    endif()
+    return()
+endif()
+
 # Only apps/service, the integration tests and the benchmark need the engine library. Everything
 # else, including the unit and transport tests, builds with -DUTTS_BUILD_SERVICE=OFF.
 add_subdirectory(core)
@@ -171,6 +195,12 @@ add_subdirectory(api/rest)
 add_subdirectory(sdk)
 add_subdirectory(platform/audio-out)
 add_subdirectory(apps/cli)
+if(WIN32)
+    # The registration tool for the SAPI 5 voices. The engine DLLs themselves come from their
+    # own trees (UTTS_SAPI_ONLY).
+    add_subdirectory(platform/windows/sapi)
+    add_subdirectory(apps/sapi-tool)
+endif()
 
 # The C++ REST example is built so that it cannot rot.
 add_executable(utts_example_rest docs/api/examples/rest_client.cpp)

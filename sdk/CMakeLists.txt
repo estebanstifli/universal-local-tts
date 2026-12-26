@@ -3,7 +3,18 @@
 
 set(UTTS_SDK_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/c/src/utts.cpp")
 
-# Shared library, for applications and for the operating-system adapters.
+# Static variant, for programs that prefer a single file and for the adapters that other
+# programs load, such as the SAPI 5 engine.
+add_library(utts_client_static STATIC ${UTTS_SDK_SOURCES})
+target_compile_definitions(utts_client_static PUBLIC UTTS_STATIC)
+target_include_directories(utts_client_static PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/c/include")
+target_link_libraries(utts_client_static PRIVATE utts_ipc utts_build_flags ${CMAKE_DL_LIBS})
+
+if(UTTS_SAPI_ONLY)
+    return()
+endif()
+
+# Shared library, for applications.
 add_library(utts_client SHARED ${UTTS_SDK_SOURCES})
 target_compile_definitions(utts_client PRIVATE UTTS_BUILDING_LIBRARY)
 target_include_directories(utts_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/c/include")
@@ -11,12 +22,6 @@ target_link_libraries(utts_client PRIVATE utts_ipc utts_build_flags ${CMAKE_DL_L
 set_target_properties(utts_client PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION 1)
-
-# Static variant, for programs that prefer a single file.
-add_library(utts_client_static STATIC ${UTTS_SDK_SOURCES})
-target_compile_definitions(utts_client_static PUBLIC UTTS_STATIC)
-target_include_directories(utts_client_static PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/c/include")
-target_link_libraries(utts_client_static PRIVATE utts_ipc utts_build_flags ${CMAKE_DL_LIBS})
 
 # C++ wrapper: one header. Link it together with one of the two libraries above.
 add_library(utts_sdk_cpp INTERFACE)
