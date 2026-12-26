@@ -1,0 +1,311 @@
+// utts-service: the per-user TTS service. Owns the models, serves local IPC and the REST API.
+
+#include <cctype>
+#include <condition_variable>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+#include "../common/args.h"
+#include "../common/interrupt.h"
+#include "utts/api/api.h"
+#include "utts/core/config.h"
+#include "utts/core/inference/engine.h"
+#include "utts/core/log.h"
+#include "utts/core/models/catalog.h"
+#include "utts/core/platform/platform.h"
+#include "utts/core/service/tts_service.h"
+#include "utts/ipc/server.h"
+#include "utts/rest/server.h"
+
+using namespace utts;
+
+namespace {
+
+constexpr int kExitOk = 0;
+constexpr int kExitFailure = 1;
+constexpr int kExitUsage = 2;
+constexpr int kExitAlreadyRunning = 3;
+
+struct Shutdown {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool requested = false;
+
+    void request() {
+        {
+            std::lock_guard lock(mutex);
+            requested = true;
+        }
+        changed.notify_all();
+    }
+    void wait() {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [this] { return requested; });
+    }
+};
+
+Shutdown g_shutdown;
+
+struct Options {
+    std::filesystem::path config_path;
+    std::vector<std::filesystem::path> model_dirs;
+    std::filesystem::path catalog_path;
+    std::filesystem::path log_file;
+    std::string endpoint;
+    std::string backend;
+    std::string profile;
+    std::string log_level;
+    int threads = -1;
+    int port = -1;
+    bool no_rest = false;
+    bool print_config = false;
+};
+
+void print_usage() {
+    std::puts(
+        "utts-service " UTTS_VERSION_STRING " - Universal Local TTS service\n"
+        "\n"
+        "Usage: utts-service [options]\n"
+        "\n"
+        "  --config <file>       Configuration file (default: the per-user config.json)\n"
+        "  --models-dir <dir>    Models directory in audio.cpp layout; repeatable\n"
+        "  --catalog <file>      Model catalog (default: catalog/models.json next to the executable)\n"
+        "  --endpoint <name>     IPC endpoint (default: the per-user endpoint)\n"
+        "  --backend <name>      Inference backend: cpu, cuda, vulkan, metal, best\n"
+        "  --threads <n>         Inference threads (default: physical cores, at most 8)\n"
+        "  --profile <name>      low-power or performance\n"
+        "  --port <n>            REST port (default 7701)\n"
+        "  --no-rest             Do not start the REST API\n"
+        "  --log-level <level>   debug, info, warn, error\n"
+        "  --log-file <file>     Also write the log to this file\n"
+        "  --print-config        Print the effective configuration and exit\n"
+        "  --version, --help");
+}
+
+log::Level parse_level(const std::string & name) {
+    if (name == "debug") return log::Level::Debug;
+    if (name == "warn" || name == "warning") return log::Level::Warn;
+    if (name == "error") return log::Level::Error;
+    if (name == "off") return log::Level::Off;
+    return log::Level::Info;
+}
+
+// Timestamped lines to stderr and, when given, to a file.
+void install_log_sink(const std::filesystem::path & file) {
+    auto stream = std::make_shared<std::ofstream>();
+    if (!file.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        // Keep one previous log; never let it grow without bound.
+        if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) > 2u * 1024u * 1024u) {
+            std::filesystem::rename(file, std::filesystem::path(file).concat(".1"), ec);
+        }
+        stream->open(file, std::ios::app);
+    }
+    log::set_sink([stream](log::Level level, const std::string & message) {
+        static const char * const labels[] = {"DEBUG", "INFO ", "WARN ", "ERROR", ""};
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        char stamp[32];
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+        std::fprintf(stderr, "%s %s %s\n", stamp, labels[static_cast<int>(level)], message.c_str());
+        std::fflush(stderr);
+        if (stream->is_open()) {
+            *stream << stamp << ' ' << labels[static_cast<int>(level)] << ' ' << message << '\n';
+            stream->flush();
+        }
+    });
+}
+
+// Reads the REST token, creating it on first run. Only the current user can read the file.
+std::string load_or_create_token(const std::filesystem::path & path) {
+    {
+        std::ifstream file(path, std::ios::binary);
+        std::string token;
+        if (file && std::getline(file, token)) {
+            while (!token.empty() && (token.back() == '\r' || token.back() == '\n' || token.back() == ' ')) token.pop_back();
+            if (token.size() >= 32) return token;
+        }
+    }
+    const std::string token = platform::random_hex(32);
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    platform::write_private_file(path, token + "\n");
+    return token;
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    Options options;
+    apps::ArgReader args(apps::utf8_args(argc, argv));
+    bool ok = true;
+    while (!args.done() && ok) {
+        const std::string arg = args.next();
+        if (arg == "--help" || arg == "-h") {
+            print_usage();
+            return kExitOk;
+        } else if (arg == "--version") {
+            std::puts(UTTS_VERSION_STRING);
+            return kExitOk;
+        } else if (arg == "--config") options.config_path = platform::path_from_utf8(args.value(ok));
+        else if (arg == "--models-dir") options.model_dirs.push_back(platform::path_from_utf8(args.value(ok)));
+        else if (arg == "--catalog") options.catalog_path = platform::path_from_utf8(args.value(ok));
+        else if (arg == "--endpoint") options.endpoint = args.value(ok);
+        else if (arg == "--backend") options.backend = args.value(ok);
+        else if (arg == "--profile") options.profile = args.value(ok);
+        else if (arg == "--threads") options.threads = std::atoi(args.value(ok).c_str());
+        else if (arg == "--port") options.port = std::atoi(args.value(ok).c_str());
+        else if (arg == "--no-rest") options.no_rest = true;
+        else if (arg == "--log-level") options.log_level = args.value(ok);
+        else if (arg == "--log-file") options.log_file = platform::path_from_utf8(args.value(ok));
+        else if (arg == "--print-config") options.print_config = true;
+        else {
+            std::fprintf(stderr, "unknown option: %s\n", arg.c_str());
+            ok = false;
+        }
+    }
+    if (!ok) {
+        print_usage();
+        return kExitUsage;
+    }
+
+    try {
+        ServiceConfig config = options.config_path.empty() ? load_config_or_default(default_config_path())
+                                                           : load_config(options.config_path);
+        if (!options.profile.empty()) apply_profile(config, options.profile);
+        if (!options.backend.empty()) config.backend = options.backend;
+        if (options.threads > 0) config.threads = options.threads;
+        if (options.port >= 0) config.rest_port = options.port;
+        if (options.no_rest) config.rest_enabled = false;
+        if (!options.log_level.empty()) config.log_level = options.log_level;
+        if (!options.model_dirs.empty()) config.model_dirs = options.model_dirs;
+        if (!options.catalog_path.empty()) config.catalog_path = options.catalog_path;
+        if (config.model_dirs.empty()) config.model_dirs.push_back(default_models_dir());
+        if (config.catalog_path.empty()) config.catalog_path = platform::executable_dir() / "catalog" / "models.json";
+
+        if (options.print_config) {
+            const auto path = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(4) + ".json");
+            save_config(path, config);
+            std::ifstream file(path);
+            std::fputs(std::string(std::istreambuf_iterator<char>(file), {}).c_str(), stdout);
+            file.close();
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+            return kExitOk;
+        }
+
+        const std::string endpoint = options.endpoint.empty() ? ipc::default_endpoint() : options.endpoint;
+        // One service per user and endpoint. A second copy would load the models a second time.
+        std::string lock_name = "utts-service";
+        if (!options.endpoint.empty()) {
+            for (const char c : options.endpoint) lock_name.push_back(std::isalnum(static_cast<unsigned char>(c)) ? c : '-');
+        }
+        const auto instance = platform::InstanceLock::try_acquire(lock_name);
+        if (!instance) {
+            std::fprintf(stderr, "utts-service is already running for this user.\n");
+            return kExitAlreadyRunning;
+        }
+
+        install_log_sink(options.log_file);
+        log::set_level(parse_level(config.log_level));
+        apps::on_interrupt([] { g_shutdown.request(); });
+
+        std::error_code ec;
+        std::filesystem::create_directories(config.model_dirs.front(), ec);
+        auto catalog = Catalog::from_file(config.catalog_path);
+        catalog->set_model_roots(config.model_dirs);
+        size_t installed = 0;
+        for (const auto & model : catalog->models()) installed += model->installed ? 1 : 0;
+
+        auto engine = make_audiocpp_engine();
+        log::info("utts-service ", UTTS_VERSION_STRING, " starting, engine ", engine->name(), " ", engine->version());
+        log::info("models: ", installed, " of ", catalog->models().size(), " installed in ",
+                  platform::utf8_from_path(config.model_dirs.front()));
+        if (installed == 0) log::warn("no model is installed yet; synthesis requests will fail until one is");
+
+        TtsService service(std::move(engine), catalog, config);
+        api::Api api(service);
+
+        ipc::ServerOptions ipc_options;
+        ipc_options.endpoint = endpoint;
+        ipc_options.on_shutdown_request = [] { g_shutdown.request(); };
+        ipc::Server ipc_server(api, ipc_options);
+        try {
+            ipc_server.start();
+        } catch (const Error & e) {
+            if (e.code() != ErrorCode::Busy) throw;
+            std::fprintf(stderr, "%s\n", e.what());
+            return kExitAlreadyRunning;
+        }
+        log::info("IPC listening on ", ipc_server.endpoint());
+
+        std::unique_ptr<rest::Server> rest_server;
+        std::string rest_error;
+        if (config.rest_enabled) {
+            rest::ServerOptions rest_options;
+            rest_options.host = config.rest_host;
+            rest_options.port = config.rest_port;
+            rest_options.allowed_origins = config.rest_allowed_origins;
+            rest_options.allowed_hosts = config.rest_allowed_hosts;
+            rest_options.require_token = config.rest_require_token;
+            rest_options.allow_remote = config.rest_allow_remote;
+            rest_options.openapi_path = platform::executable_dir() / "docs" / "openapi.yaml";
+            rest_options.on_shutdown_request = [] { g_shutdown.request(); };
+            try {
+                rest_options.token = load_or_create_token(default_token_path());
+                rest_server = std::make_unique<rest::Server>(api, rest_options);
+                rest_server->start();
+                log::info("REST listening on http://", rest_server->host(), ":", rest_server->port());
+            } catch (const Error & e) {
+                // The IPC endpoint is what the desktop integrations need; a busy port must not
+                // take the whole service down.
+                rest_error = e.what();
+                rest_server.reset();
+                log::error("REST API not started: ", rest_error);
+            }
+        }
+
+        api.set_status_extension([&] {
+            api::json extra = {{"pid", platform::process_id()}, {"endpoint", ipc_server.endpoint()}};
+            api::json dirs = api::json::array();
+            for (const auto & dir : config.model_dirs) dirs.push_back(platform::utf8_from_path(dir));
+            extra["model_dirs"] = dirs;
+            if (rest_server) {
+                extra["rest"] = {{"enabled", true},
+                                 {"host", rest_server->host()},
+                                 {"port", rest_server->port()},
+                                 {"token_file", platform::utf8_from_path(default_token_path())}};
+            } else {
+                extra["rest"] = {{"enabled", false}};
+                if (!rest_error.empty()) extra["rest"]["error"] = rest_error;
+            }
+            return extra;
+        });
+
+        g_shutdown.wait();
+        log::info("shutting down");
+        // Let the reply to a shutdown request reach its client before connections are closed.
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        if (rest_server) rest_server->stop();
+        ipc_server.stop();
+        api.set_status_extension(nullptr);
+        return kExitOk;
+    } catch (const Error & e) {
+        std::fprintf(stderr, "utts-service: %s\n", e.what());
+        log::error("fatal: ", e.what());
+        return kExitFailure;
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "utts-service: %s\n", e.what());
+        return kExitFailure;
+    }
+}

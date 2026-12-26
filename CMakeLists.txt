@@ -125,7 +125,8 @@ if(UTTS_BUILD_SERVICE)
     # executables: audio.cpp resolves espeak-ng-data.bin relative to the executable.
     file(GLOB UTTS_AUDIOCPP_RUNTIME_FILES
         "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.dll" "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.so*"
-        "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.dylib" "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.bin")
+        "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.dylib" "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.bin"
+        "${UTTS_AUDIOCPP_RUNTIME_DIR}/audiocpp-build.json")
     add_custom_target(utts_engine_runtime ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${UTTS_AUDIOCPP_RUNTIME_FILES}
@@ -141,8 +142,18 @@ endif()
 # ---------------------------------------------------------------------------
 # Components
 # ---------------------------------------------------------------------------
+# core/ always provides utts_common (errors, logging); utts_core needs the engine.
+add_subdirectory(core)
 if(UTTS_BUILD_SERVICE)
-    add_subdirectory(core)
+    add_subdirectory(api/common)
+endif()
+add_subdirectory(api/ipc)
+add_subdirectory(platform/audio-out)
+add_subdirectory(apps/cli)
+
+if(UTTS_BUILD_SERVICE)
+    add_subdirectory(api/rest)
+    add_subdirectory(apps/service)
 
     # Ship the model catalog next to the binaries.
     add_custom_target(utts_catalog ALL
