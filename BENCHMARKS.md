@@ -131,8 +131,9 @@ Linux y 3 en macOS.
   la huella física (solo las páginas tocadas). Por eso macOS da 445 MiB donde Windows da 1769.
 - En WSL2 la cifra de memoria es del servicio completo, medida por su API: 2301 MB con el modelo
   cargado y 601 MB después de descargarlo. El RTF es el de `utts speak` con una frase de 4,0 s.
-- Entre dos ejecuciones del mismo ejecutor de macOS el RTF de la frase fue 0,93 y 1,07: estas
-  máquinas varían un 15 % de una vez a otra.
+- La tabla es una ejecución. En tres ejecuciones del ejecutor de macOS el RTF de la frase fue
+  0,93, 1,07 y 1,56, y la carga 1,7, 1,9 y 6,1 s; en dos del de Linux, 0,88 y 1,05. Estas
+  máquinas varían mucho de una vez a otra.
 - Con un RTF cercano a 1, en esas máquinas virtuales la lectura en streaming tendría parones.
 
 ## Qué cambió al medir

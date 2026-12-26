@@ -104,16 +104,19 @@ La reproducción por altavoz en Linux no se ha probado; `--no-play -o` escribe u
 
 ## macOS
 
-Los mismos guiones de Linux compilan el motor y el proyecto en macOS, y las tres suites de
-pruebas, con síntesis real de Kokoro, pasan en el ejecutor `macos-15` (arm64) de GitHub Actions.
-**Nadie lo ha usado en un Mac:** no se ha arrancado `utts-service` allí ni se ha reproducido
-audio. El motor se compila sin Metal.
+Los mismos guiones de Linux compilan el motor y el proyecto en macOS. En el ejecutor `macos-15`
+(arm64) de GitHub Actions pasan las tres suites de pruebas, con síntesis real de Kokoro, y
+`scripts/smoke.sh` arranca el servicio y sintetiza por la línea de órdenes y por REST.
+**Nadie lo ha usado en un Mac de verdad:** no se ha reproducido audio ni se ha probado nada del
+escritorio. El motor se compila sin Metal.
 
 ## Integración continua
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) compila y prueba cada cambio en Windows,
 Linux y macOS: por un lado todo lo que no necesita el motor y por otro el servicio completo, que
-compila audio.cpp, descarga Kokoro y ejecuta las pruebas de audio real.
+compila audio.cpp, descarga Kokoro, ejecuta las pruebas de audio real y termina con una prueba
+de extremo a extremo del servicio (`scripts/smoke.ps1` y `scripts/smoke.sh`, que también sirven
+en local).
 
 ## Configuración
 

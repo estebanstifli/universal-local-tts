@@ -15,9 +15,9 @@ Leyenda: ✅ probado · 🟡 parcial, con la salvedad indicada · ⬜ sin probar
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Ubuntu 24.04 x64 **en WSL2** (g++ 13.3) | ✅ | ✅ 74 + 81 | ✅ 11 casos | ✅ CLI, REST, SDK | ⬜ |
 | Linux en hardware real, con escritorio | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Windows Server 2022 x64 **en CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 casos | ⬜ | — |
-| Ubuntu 24.04 x64 **en CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 casos | ⬜ | — |
-| macOS 15 arm64 **en CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 casos | ⬜ | ⬜ |
+| Windows Server 2022 x64 **en CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | — |
+| Ubuntu 24.04 x64 **en CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | — |
+| macOS 15 arm64 **en CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 casos | ✅ CLI y REST | ⬜ |
 | macOS en un Mac real | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | macOS x86_64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
@@ -26,16 +26,16 @@ Notas:
 - La máquina de pruebas es una sola: Ryzen 9 3900XT, 32 GB, Windows 10 Home. Linux se probó en
   WSL2 sobre esa misma máquina, que valida el compilador, la biblioteca estándar, los sockets Unix
   y el motor, pero **no** un escritorio Linux, PipeWire ni PulseAudio.
-- «En CI» son los ejecutores de GitHub Actions, que compilan el motor, descargan Kokoro y pasan
-  las tres suites en cada cambio. Las pruebas usan los servidores IPC y REST reales y sintetizan
-  audio, pero dentro del proceso de pruebas: allí no se arranca `utts-service` ni se usa `utts`.
-- **macOS solo se ha ejecutado en ese ejecutor.** Nadie ha arrancado el servicio en un Mac ni ha
-  oído audio en uno. La primera ejecución destapó que en macOS no se medía la memoria privada
-  del proceso; está corregido y comprobado en la siguiente.
-- «Servicio de extremo a extremo» significa: arrancar `utts-service`, sintetizar con `utts`, con
-  el ejemplo del SDK y por REST, comprobar el rechazo de un `Origin` ajeno y de una llamada de
-  gestión sin token, comprobar que una segunda instancia se niega a arrancar, descargar el modelo
-  y parar el servicio.
+- «En CI» son los ejecutores de GitHub Actions, que en cada cambio compilan el motor, descargan
+  Kokoro, pasan las tres suites y ejecutan la prueba de extremo a extremo (`scripts/smoke.ps1` y
+  `scripts/smoke.sh`).
+- **macOS solo se ha ejecutado en ese ejecutor.** Nadie ha usado el servicio en un Mac de verdad
+  ni ha oído audio en uno. La primera ejecución destapó que en macOS no se medía la memoria
+  privada del proceso; está corregido y comprobado en las siguientes.
+- «Servicio de extremo a extremo» significa: arrancar `utts-service`, sintetizar con `utts` y por
+  REST, comprobar el rechazo de un `Origin` ajeno y de una llamada de gestión sin token,
+  comprobar que una segunda instancia se niega a arrancar, descargar el modelo y parar el
+  servicio. En las dos máquinas locales se hizo además con el ejemplo del SDK.
 
 ## Backends de inferencia
 

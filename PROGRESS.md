@@ -26,8 +26,9 @@ y sus criterios están en [PLAN.md](PLAN.md).
 | `integration` | audio.cpp y Kokoro reales: 8 idiomas, velocidad, streaming, cancelación, descarga de memoria | 11 casos, 409 comprobaciones | igual |
 
 Las tres suites pasan además en GitHub Actions, en `windows-2022`, `ubuntu-24.04` y `macos-15`
-(arm64), con el motor compilado allí y el modelo descargado por `scripts/fetch_model.py`
-([flujo](.github/workflows/ci.yml), commit `26ea67d`).
+(arm64), con el motor compilado allí y el modelo descargado por `scripts/fetch_model.py`. Después
+se ejecuta una prueba de extremo a extremo con el servicio real: `scripts/smoke.ps1` y
+`scripts/smoke.sh` ([flujo](.github/workflows/ci.yml), commit `b30626e`).
 
 ## Fase 0 — Investigación
 
@@ -48,7 +49,7 @@ Las tres suites pasan además en GitHub Actions, en `windows-2022`, `ubuntu-24.0
 | audio.cpp como biblioteca C | Hecho | `scripts/build-audiocpp.ps1` y `.sh` producen la biblioteca con Kokoro y eSpeak-ng en Windows y en Linux |
 | Núcleo: texto, audio | Hecho | Suite `unit` |
 | Núcleo: planificador y gestor de modelos | Hecho | Suite `unit`: prioridad, turnos, cancelación, cola acotada, LRU, inactividad, guarda de memoria |
-| `utts-service` con instancia única | Hecho | Un segundo arranque sale con código 3 en Windows y en Linux |
+| `utts-service` con instancia única | Hecho | Un segundo arranque sale con código 3 en Windows, en Linux y en macOS (prueba de extremo a extremo) |
 | IPC local | Hecho | Suite `api`: streaming, cancelación, límites, acceso solo para el propio usuario |
 | API REST | Hecho | Suite `api` y cinco clientes reales, entre ellos la biblioteca `openai` de Python |
 | SDK C y C++ | Hecho | El ejemplo en C compila como C y sintetiza; la DLL exporta solo las 23 funciones `utts_*` |
@@ -124,7 +125,7 @@ Trabajo de la fase 1 que no estaba en el plan y salió de medir:
 
 | Tarea | Estado |
 |---|---|
-| Núcleo y servicio | Hecho en CI: compila con AppleClang 17 y pasa las tres suites en `macos-15` (arm64), con audio real. Sin probar en un Mac: nadie ha arrancado el servicio ni oído audio |
+| Núcleo y servicio | Hecho en CI: compila con AppleClang 17, pasa las tres suites en `macos-15` (arm64) con audio real, y el servicio arranca y sintetiza por CLI y por REST. Sin probar en un Mac de verdad: nadie ha oído audio |
 | Extensión `AVSpeechSynthesisProviderAudioUnit` | Sin empezar |
 | Firma y notarización | Sin empezar |
 
@@ -132,7 +133,7 @@ Trabajo de la fase 1 que no estaba en el plan y salió de medir:
 
 | Tarea | Estado |
 |---|---|
-| CI | Hecho: compilación y pruebas en las tres plataformas en cada cambio. Sin releases desde etiquetas |
+| CI | Hecho: compilación, pruebas y prueba de extremo a extremo en las tres plataformas en cada cambio. Sin releases desde etiquetas |
 | Documentación de la API | Hecho en la fase 1 |
 | Instalador de Windows, paquetes de Linux y macOS | Sin empezar |
 
