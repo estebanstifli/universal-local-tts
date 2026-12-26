@@ -109,6 +109,13 @@ jobs:
         if: runner.os != 'Windows'
         run: sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
 
+      # The SAPI 5 engine, built for 64-bit and for 32-bit applications. Its tests drive it
+      # through the system's own voice object, with the service built above doing the speaking.
+      - name: SAPI 5 engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-sapi.ps1 -Arch all -Test -ModelsDir (Join-Path $PWD models)
+
       # The real utts-service, run the way a user runs it: command line, REST, access rules,
       # single instance, clean stop.
       - name: End-to-end smoke test (Windows)
@@ -120,9 +127,17 @@ jobs:
         if: runner.os != 'Windows'
         run: sh scripts/smoke.sh --models-dir "$PWD/models"
 
+      # The voices in the system's voice list of this throwaway machine, where the job already
+      # runs as administrator: a 64-bit and a 32-bit application find them through SAPI and
+      # through System.Speech, and speak with one.
+      - name: SAPI 5 voices, end to end (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-sapi.ps1 -ModelsDir (Join-Path $PWD models) -System
+
       # The integration tests report what they measured (load time, first audio, speed, memory).
       # ctest only shows it when a test fails, and these runners are the only macOS machine.
       - name: Show the measurements
         if: always()
         shell: bash
-        run: grep -h "MESSAGE" build/release/Testing/Temporary/LastTest.log || true
+        run: grep -h "MESSAGE" build/*/Testing/Temporary/LastTest.log || true
