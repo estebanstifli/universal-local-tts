@@ -41,6 +41,8 @@ void trim_process_memory();
 
 unsigned physical_core_count();
 
+uint32_t process_id();
+
 struct GpuInfo {
     std::string name;
     std::string vendor;                // "nvidia", "amd", "intel", "apple", or ""

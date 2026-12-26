@@ -41,6 +41,10 @@ struct ServiceConfig {
     int rest_port = 7701;
     std::vector<std::string> rest_allowed_origins;  // browser origins allowed to call the API
     bool rest_require_token = false;                // require the token for every endpoint
+    // Listening on anything but loopback needs this explicit opt-in, and then every endpoint
+    // requires the token regardless of rest_require_token.
+    bool rest_allow_remote = false;
+    std::vector<std::string> rest_allowed_hosts;    // extra Host header values accepted (remote use)
 
     // ---- Misc --------------------------------------------------------------
     std::string log_level = "info";

@@ -101,6 +101,8 @@ ServiceConfig load_config(const std::filesystem::path & path) {
     read(root, "rest_port", config.rest_port);
     read(root, "rest_allowed_origins", config.rest_allowed_origins);
     read(root, "rest_require_token", config.rest_require_token);
+    read(root, "rest_allow_remote", config.rest_allow_remote);
+    read(root, "rest_allowed_hosts", config.rest_allowed_hosts);
     read(root, "log_level", config.log_level);
     return config;
 }
@@ -135,6 +137,8 @@ void save_config(const std::filesystem::path & path, const ServiceConfig & confi
     root["rest_port"] = config.rest_port;
     root["rest_allowed_origins"] = config.rest_allowed_origins;
     root["rest_require_token"] = config.rest_require_token;
+    root["rest_allow_remote"] = config.rest_allow_remote;
+    root["rest_allowed_hosts"] = config.rest_allowed_hosts;
     root["log_level"] = config.log_level;
     if (!config.profile.empty()) root["profile"] = config.profile;
 

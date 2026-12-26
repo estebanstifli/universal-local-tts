@@ -113,6 +113,8 @@ void trim_process_memory() {
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }
 
+uint32_t process_id() { return GetCurrentProcessId(); }
+
 unsigned physical_core_count() {
     DWORD size = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);

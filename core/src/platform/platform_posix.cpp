@@ -134,6 +134,8 @@ void trim_process_memory() {
 #endif
 }
 
+uint32_t process_id() { return static_cast<uint32_t>(getpid()); }
+
 unsigned physical_core_count() {
 #if defined(__APPLE__)
     int cores = 0;
