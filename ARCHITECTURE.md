@@ -109,12 +109,14 @@ Independiente de la interfaz gráfica y del sistema operativo.
 |---|---|
 | `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine` es la implementación real sobre la API C. |
 | `text/` | Normalización (espacios, caracteres de control, Markdown) y segmentación en frases y fragmentos con presupuesto de longitud. |
-| `audio/` | Conversión float→PCM16, ganancia, WAV, remuestreo. |
-| `models/` | Catálogo de modelos y voces, detección de modelos instalados, descargas con verificación SHA-256. |
-| `memory/` | `ModelManager`: carga bajo demanda, LRU, límite de modelos residentes, descarga por inactividad, guarda de memoria libre. |
-| `scheduler/` | Cola de trabajos con prioridades, cancelación, colas de salida acotadas y métricas. |
-| `service/` | `TtsService`: fachada única que usan IPC y REST. |
-| `platform/` | Rutas por usuario, memoria del sistema, instancia única. |
+| `audio/` | Conversión float→PCM16, ganancia, mezcla a mono, WAV y cambio de velocidad sin alterar el tono (WSOLA) para los modelos que no lo hacen de forma nativa. |
+| `models/` | Catálogo de modelos y voces, alias, detección de modelos instalados. Las descargas con verificación SHA-256 llegan en la fase 4. |
+| `service/` | `TtsService`: planificador y gestor de residencia en una sola pieza. Cola con prioridades, cancelación, colas de salida acotadas, carga bajo demanda, LRU, descarga por inactividad, guarda de memoria y métricas. Es la fachada única que usan IPC y REST. |
+| `platform/` | Rutas por usuario, memoria del sistema y del proceso, GPU visibles, instancia única. |
+
+En los diagramas que siguen, «Scheduler» y «ModelManager» son los dos papeles de `TtsService`, no
+clases separadas: qué fragmento se sintetiza y qué modelo está residente se deciden bajo el mismo
+cerrojo.
 
 ### Flujo de una síntesis
 
@@ -152,7 +154,15 @@ sintetizar:
 2. A igual prioridad, turno rotatorio.
 3. Un trabajo cuyo consumidor no ha leído más de `output_high_water_ms` de audio queda aparcado
    hasta que baje de `output_low_water_ms`. Así la memoria por petición está acotada y un cliente
-   lento no bloquea a los demás.
+   lento no bloquea a los demás. Un trabajo aparcado que nadie lee se cancela pasado un tiempo.
+4. Cambiar de modelo cuesta una carga, así que a igual prioridad se prefiere seguir con el modelo
+   residente; un trabajo que espera a otro modelo no aguarda más de 10 s.
+
+**Cancelación.** audio.cpp no permite interrumpir una inferencia en curso, de modo que la
+cancelación actúa en dos niveles: el consumidor queda libre al instante (medido: menos de 0,01 ms)
+y el audio pendiente se descarta; el fragmento que el motor ya está calculando termina y se tira, y
+no se empieza ninguno más. Por eso los fragmentos son cortos. Una retrollamada de aborto en el
+motor es una de las [propuestas](docs/proposals/) para audio.cpp.
 
 El primer fragmento es deliberadamente corto (la misma idea que usa Parrot: 80 caracteres) para
 reducir el tiempo hasta el primer audio; los siguientes crecen hasta el límite del modelo.
@@ -162,7 +172,7 @@ trabajo, y los consumidores bloquean en la cola de su trabajo.
 
 ### Residencia de modelos y memoria
 
-`ModelManager` mantiene los modelos cargados:
+El servicio mantiene los modelos cargados:
 
 - **Carga perezosa**: un modelo se carga en la primera petición que lo usa, o por adelantado con
   `load`.
@@ -180,8 +190,24 @@ técnica en [docs/proposals/](docs/proposals/) y no se asume en el diseño.
 ### `api/ipc/` — protocolo local
 
 Transporte: tubería con nombre `\\.\pipe\utts-<SID del usuario>` en Windows; socket Unix en
-`$XDG_RUNTIME_DIR/utts/utts.sock` en Linux y en el contenedor del grupo de aplicaciones en macOS.
-El acceso se limita al usuario propietario mediante la DACL de la tubería o los permisos del socket.
+`$XDG_RUNTIME_DIR/universal-tts/service.sock` en Linux y en `$TMPDIR/universal-tts-<uid>/service.sock`
+en macOS (pasará al contenedor del grupo de aplicaciones cuando exista la extensión, fase 6). La
+variable `UTTS_ENDPOINT` lo sustituye, que es como las pruebas levantan instancias aisladas.
+
+El acceso se limita al usuario propietario:
+
+- **Windows.** La tubería se crea con un descriptor de seguridad cuyo dueño y única entrada de
+  acceso es el SID del usuario, con `PIPE_REJECT_REMOTE_CLIENTS` y `FILE_FLAG_FIRST_PIPE_INSTANCE`
+  (un segundo proceso no puede servir el mismo nombre). El cliente abre con
+  `SECURITY_IDENTIFICATION` (el servidor no puede suplantarlo) y comprueba que el dueño de la
+  tubería es su propio usuario antes de hablar.
+- **Linux y macOS.** El socket vive en un directorio `0700` del usuario, se crea con permisos
+  `0600` y ambos extremos comprueban el uid del otro (`SO_PEERCRED` / `getpeereid`).
+
+Cerrar una conexión se ve de inmediato en el otro extremo: así el servicio detecta que un cliente
+se ha ido y deja de sintetizar para él. Los límites (64 conexiones, 8 síntesis simultáneas por
+conexión, 16 MiB por mensaje de control, 5 s para completar el saludo) evitan que un cliente
+defectuoso agote el servicio.
 
 Trama (little-endian):
 
@@ -199,26 +225,54 @@ por `request_id`, y `CANCEL` puede enviarse mientras llega audio. El protocolo t
 
 ### `api/rest/` — API HTTP
 
-Servidor [cpp-httplib](https://github.com/yhirose/cpp-httplib) enlazado solo a `127.0.0.1`.
-`POST /v1/audio/speech` es compatible con OpenAI; el resto son extensiones bajo `/v1/` documentadas
-en [docs/api/openapi.yaml](docs/api/openapi.yaml).
+Servidor [cpp-httplib](https://github.com/yhirose/cpp-httplib) enlazado solo a `127.0.0.1`
+(puerto 7701 por defecto). `POST /v1/audio/speech` y `GET /v1/models` son compatibles con OpenAI;
+`/health`, `/v1/audio/voices` y `/v1/models/load|unload` siguen al servidor de audio.cpp; el resto
+son extensiones bajo `/api/`. Todo está descrito en [docs/api/openapi.yaml](docs/api/openapi.yaml)
+y resumido en [docs/api/README.md](docs/api/README.md).
 
-Controles de seguridad:
+Las rutas REST y los métodos IPC son dos transportes sobre una misma clase (`api/common`,
+`utts::api::Api`), de modo que no pueden divergir.
 
-- Enlace exclusivo a loopback salvo `--listen` explícito.
-- Validación de la cabecera `Host` (bloquea DNS rebinding).
-- Rechazo de peticiones con cabecera `Origin` que no esté en la lista de permitidos (bloquea
-  páginas web que intentan usar el servicio). Sin CORS por defecto.
-- `Content-Type: application/json` obligatorio en `POST`.
-- Los endpoints que cambian estado (descargar, borrar, cargar, descargar de memoria, apagar)
-  exigen un token guardado en un fichero legible solo por el usuario.
-- Límite de tamaño de cuerpo y de longitud de texto.
+Controles de seguridad, aplicados en este orden antes de leer el cuerpo de la petición
+([api/rest/src/security.cpp](api/rest/src/security.cpp), con pruebas exhaustivas en
+[tests/api/test_security.cpp](tests/api/test_security.cpp)):
+
+1. **Enlace solo a loopback.** El servicio se niega a escuchar en otra interfaz salvo que la
+   configuración diga `rest_allow_remote: true`, y en ese caso exige el token en todas las llamadas.
+   El puerto se abre en exclusiva (`SO_EXCLUSIVEADDRUSE` en Windows): otro proceso no puede
+   enlazarse al mismo puerto para quedarse con las conexiones.
+2. **Cabecera `Host`.** Debe nombrar la interfaz de loopback y el puerto del servicio. Bloquea el
+   DNS rebinding: la página atacante resuelve su dominio a `127.0.0.1`, pero el navegador sigue
+   enviando su nombre.
+3. **Cabecera `Origin`.** Una petición con `Origin` solo pasa si ese origen está en
+   `rest_allowed_origins`. Sin CORS por defecto: ninguna página web puede usar el servicio.
+4. **`Sec-Fetch-Site`.** Cubre lo que `Origin` no: los `GET` entre sitios de `<img>`, `<audio>` o
+   enlaces.
+5. **`Content-Type: application/json`** obligatorio cuando hay cuerpo: un formulario o un
+   `fetch` sin preflight no pueden enviarlo.
+6. **Token.** Las llamadas que cambian estado (cargar, liberar, cancelar, refrescar, apagar)
+   exigen `Authorization: Bearer <token>`. El token (256 bits aleatorios) se guarda en un fichero
+   legible solo por el usuario. Leer el estado y sintetizar no lo exigen por defecto, para que las
+   bibliotecas cliente de OpenAI funcionen sin configuración; `rest_require_token` lo extiende a
+   todo.
+
+Además: límite de tamaño de cuerpo (8 MiB) y de longitud de texto, y cancelación de la síntesis
+cuando el cliente HTTP cierra la conexión.
 
 ### `sdk/` — SDK nativo
 
-`sdk/c/utts.h` es una ABI C estable con manejadores opacos: conectar, enumerar modelos y voces,
-sintetizar con callbacks, cancelar, consultar errores y liberar. `sdk/cpp/utts.hpp` es un envoltorio
-C++ solo de cabeceras con RAII. El SDK habla IPC con el servicio y lo arranca si no está en marcha.
+[sdk/c/include/utts.h](sdk/c/include/utts.h) es una ABI C estable con manejadores opacos: conectar,
+enumerar modelos y voces, sintetizar con callbacks, cancelar, consultar errores y liberar. Ningún
+tipo de C++, excepción ni memoria ajena cruza la frontera, y las estructuras llevan `struct_size`
+para que un programa compilado con una cabecera más antigua o más nueva siga funcionando.
+[sdk/cpp/include/utts.hpp](sdk/cpp/include/utts.hpp) es un envoltorio C++17 solo de cabeceras con
+RAII y excepciones.
+
+La biblioteca (`utts_client`, dinámica o estática) solo contiene el cliente IPC: no enlaza el motor
+ni carga modelos. Arranca el servicio si no está en marcha, buscándolo junto a la propia
+biblioteca; no consulta variables de entorno ni el registro para decidir qué ejecutar, porque se
+carga dentro de programas ajenos (clientes SAPI, lectores de pantalla).
 
 ### Adaptadores de plataforma
 
@@ -265,13 +319,13 @@ gráfica separada del servicio: quien solo use SAPI o REST no la necesita abiert
 ## Estructura del repositorio
 
 ```
-apps/        service/ (utts-service), cli/ (utts), desktop/ (utts-desktop)
-core/        biblioteca utts_core: inference, text, audio, models, memory, scheduler, service, platform
-api/         ipc/ (protocolo y transporte), rest/ (rutas HTTP y OpenAPI)
-sdk/         c/ (utts.h, biblioteca cliente), cpp/ (envoltorio C++)
-adapters/    windows-sapi/, linux-speechd/, macos-avspeech/
-tests/       unit/, integration/, compatibility/, benchmarks/
-packaging/   windows/, linux/, macos/
+apps/        service/ (utts-service), cli/ (utts), common/ (argumentos, señales), desktop/ (fase 2)
+core/        utts_common (errores, registro) y utts_core: inference, text, audio, models, service, platform
+api/         common/ (API de gestión compartida), ipc/ (protocolo, transporte, cliente, servidor), rest/
+sdk/         c/ (utts.h, biblioteca utts_client), cpp/ (utts.hpp), examples/
+platform/    audio-out/ (reproducción con miniaudio, para la CLI y la aplicación de escritorio)
+adapters/    windows-sapi/, linux-speechd/, macos-avspeech/ (fases 3, 5 y 6)
+tests/       unit/, api/, integration/, benchmarks/
 catalog/     catálogo de modelos y voces
 scripts/     compilación del motor y utilidades
 docs/        investigación, API, propuestas
@@ -282,7 +336,16 @@ Cambios respecto a la estructura propuesta inicialmente:
 
 - `core/voices` se funde en `core/models`: en audio.cpp una voz es un atributo de un paquete de
   modelo, no una entidad independiente.
-- `platform/` vive dentro de `core/` como `core/src/platform/`, porque solo el núcleo lo usa.
+- El código de plataforma del núcleo (memoria, GPU, rutas, bloqueo de instancia) vive en
+  `core/src/platform/`, porque solo el núcleo lo usa. `platform/` queda para lo que comparten los
+  clientes: hoy, la salida de audio.
+- `core/scheduler` y `core/memory` son una sola pieza, `core/service`: decidir qué se sintetiza y
+  qué modelo está residente es la misma decisión, tomada bajo el mismo cerrojo.
+- Los errores y el registro forman una biblioteca aparte (`utts_common`) para que la CLI, el SDK y
+  los adaptadores no arrastren el motor.
+- `api/common` contiene la API de gestión que comparten IPC y REST.
+- Las pruebas de los transportes y del SDK están en `tests/api/`. `tests/compatibility/` y
+  `packaging/` se crearán con las fases que los llenan (3 y 7).
 - Se añade `catalog/` para que los datos del catálogo sean editables sin tocar código.
 - audio.cpp no se copia en `third_party/`: se compila aparte con `scripts/build-audiocpp.*` o se
   usa un paquete precompilado, y se localiza con `UTTS_AUDIOCPP_ROOT`.
