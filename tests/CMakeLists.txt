@@ -9,6 +9,21 @@ add_executable(utts_unit_tests
 target_link_libraries(utts_unit_tests PRIVATE utts_core utts_json utts_doctest utts_build_flags)
 add_test(NAME unit COMMAND utts_unit_tests)
 
+# Transport tests: the real IPC and REST servers, and the REST access rules, in front of a service
+# that runs the test-only engine. No model weights needed.
+add_executable(utts_api_tests
+    api/main.cpp
+    api/test_security.cpp
+    api/test_ipc.cpp
+    api/test_rest.cpp)
+target_link_libraries(utts_api_tests PRIVATE
+    utts_ipc_server utts_ipc utts_rest utts_api utts_core utts_json utts_httplib utts_doctest utts_build_flags)
+if(MSVC)
+    target_compile_options(utts_api_tests PRIVATE /bigobj)
+endif()
+add_test(NAME api COMMAND utts_api_tests)
+set_tests_properties(api PROPERTIES TIMEOUT 300)
+
 # Integration tests: the real audio.cpp engine and real model weights. They are skipped, and say
 # so, when the models directory is missing.
 add_executable(utts_integration_tests

@@ -1,0 +1,80 @@
+#pragma once
+
+// Fixtures for the transport tests: the real IPC and REST servers in front of a service that runs
+// the test-only engine, so the whole request path is exercised without model weights.
+
+#include <atomic>
+#include <memory>
+#include <string>
+
+#include "../unit/service_fixture.h"
+#include "utts/api/api.h"
+#include "utts/ipc/client.h"
+#include "utts/ipc/server.h"
+#include "utts/rest/server.h"
+
+namespace utts::test {
+
+// An endpoint no other test or service instance uses.
+inline std::string unique_endpoint() {
+#ifdef _WIN32
+    return "utts-test-" + platform::random_hex(8);
+#else
+    return (std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(8)) / "service.sock").string();
+#endif
+}
+
+struct IpcFixture {
+    Fixture f;
+    api::Api api;
+    std::string endpoint = unique_endpoint();
+    std::atomic<int> shutdown_requests{0};
+    std::unique_ptr<ipc::Server> server;  // declared last: it stops before the service goes away
+
+    explicit IpcFixture(ipc::ServerOptions options = {}, ServiceConfig config = {}) : f(config), api(*f.service) {
+        options.endpoint = endpoint;
+        options.on_shutdown_request = [this] { shutdown_requests.fetch_add(1); };
+        server = std::make_unique<ipc::Server>(api, std::move(options));
+        server->start();
+    }
+    ~IpcFixture() {
+        f.state->open_gate();
+        server.reset();
+#ifndef _WIN32
+        std::error_code ec;
+        std::filesystem::remove_all(std::filesystem::path(endpoint).parent_path(), ec);
+#endif
+    }
+
+    std::unique_ptr<ipc::Client> connect(const std::string & name = "test") const {
+        ipc::ConnectOptions options;
+        options.endpoint = endpoint;
+        options.client_name = name;
+        return ipc::Client::connect(options);
+    }
+};
+
+struct RestFixture {
+    static constexpr const char * kToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    Fixture f;
+    api::Api api;
+    std::atomic<int> shutdown_requests{0};
+    std::unique_ptr<rest::Server> server;
+
+    explicit RestFixture(rest::ServerOptions options = {}, ServiceConfig config = {}) : f(config), api(*f.service) {
+        options.port = 0;
+        if (options.token.empty()) options.token = kToken;
+        options.on_shutdown_request = [this] { shutdown_requests.fetch_add(1); };
+        server = std::make_unique<rest::Server>(api, std::move(options));
+        server->start();
+    }
+    ~RestFixture() {
+        f.state->open_gate();
+        server.reset();
+    }
+
+    int port() const { return server->port(); }
+};
+
+}  // namespace utts::test

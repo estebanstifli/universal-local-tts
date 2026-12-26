@@ -1,119 +1,12 @@
 #include <doctest/doctest.h>
 
-#include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <future>
-#include <thread>
 
-#include "fake_engine.h"
-#include "utts/core/service/tts_service.h"
+#include "service_fixture.h"
 
 using namespace utts;
+using namespace utts::test;
 using namespace std::chrono_literals;
-using Kind = SynthesisJob::Kind;
-
-namespace {
-
-// A catalog with two installed models ("alpha", "beta") and one that is not ("ghost").
-struct Fixture {
-    std::filesystem::path root;
-    std::shared_ptr<Catalog> catalog;
-    std::shared_ptr<test::FakeEngineState> state = std::make_shared<test::FakeEngineState>();
-    std::unique_ptr<TtsService> service;
-
-    explicit Fixture(ServiceConfig config = {}) {
-        root = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
-        std::filesystem::create_directories(root);
-        for (const char * name : {"alpha.bin", "beta.bin"}) std::ofstream(root / name) << "weights";
-        catalog = Catalog::from_text(R"({
-          "default_model": "alpha",
-          "model_aliases": {"tts-1": ""},
-          "models": [
-            {"id": "alpha", "family": "fake_alpha", "entry": "alpha.bin", "sample_rate": 16000,
-             "max_chunk_chars": 40, "default_voice": "ann",
-             "voices": [
-               {"id": "ann", "language": "en-US", "engine_language": "en-us", "gender": "female"},
-               {"id": "eva", "language": "es-ES", "engine_language": "es", "gender": "female"}],
-             "voice_aliases": {"alloy": "ann"},
-             "request_options": {"quality": "fast"}},
-            {"id": "beta", "family": "fake_beta", "entry": "beta.bin", "sample_rate": 16000,
-             "max_chunk_chars": 40, "default_voice": "bob",
-             "voices": [{"id": "bob", "language": "en-GB", "engine_language": "en-gb", "gender": "male"}]},
-            {"id": "ghost", "family": "fake_ghost", "entry": "ghost.bin", "default_voice": "boo",
-             "voices": [{"id": "boo", "language": "en-US", "engine_language": "en-us"}]}
-          ]})");
-        catalog->set_model_roots({root});
-        config.first_chunk_chars = 40;
-        config.min_free_memory_mb = 0;  // the fake models need no memory
-        service = std::make_unique<TtsService>(std::make_unique<test::FakeEngine>(state), catalog, config);
-    }
-    ~Fixture() {
-        state->open_gate();
-        service.reset();
-        std::error_code ec;
-        std::filesystem::remove_all(root, ec);
-    }
-
-    std::shared_ptr<SynthesisJob> say(const std::string & text, const std::string & model = "",
-                                      Priority priority = Priority::Normal) {
-        SynthesisRequest request;
-        request.text = text;
-        request.model = model;
-        request.priority = priority;
-        return service->submit(std::move(request));
-    }
-};
-
-struct Drained {
-    std::vector<Kind> kinds;
-    std::vector<SegmentInfo> segments;
-    std::vector<int16_t> pcm;
-    AudioFormat format;
-    SynthesisStats stats;
-    ErrorCode error = ErrorCode::Ok;
-    std::string message;
-    bool finished = false;
-};
-
-Drained drain(SynthesisJob & job, std::chrono::milliseconds per_item = 5s) {
-    Drained result;
-    SynthesisJob::Item item;
-    while (job.next(item, per_item)) {
-        result.kinds.push_back(item.kind);
-        switch (item.kind) {
-            case Kind::Start: result.format = item.format; break;
-            case Kind::Segment: result.segments.push_back(item.segment); break;
-            case Kind::Audio: result.pcm.insert(result.pcm.end(), item.pcm.begin(), item.pcm.end()); break;
-            case Kind::End:
-                result.stats = item.stats;
-                result.finished = true;
-                break;
-            case Kind::Error:
-                result.error = item.code;
-                result.message = item.message;
-                result.finished = true;
-                break;
-        }
-        if (result.finished) break;
-    }
-    return result;
-}
-
-// Three sentences that each exceed half of the 40-character budget, so they become three segments.
-const std::string kThreeSentences = "The first sentence is here. The second sentence is here. The third sentence is here.";
-
-template <typename Predicate>
-bool eventually(Predicate && predicate, std::chrono::milliseconds timeout = 5s) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (predicate()) return true;
-        std::this_thread::sleep_for(5ms);
-    }
-    return predicate();
-}
-
-}  // namespace
 
 TEST_CASE("a job streams Start, segments with audio, then End") {
     Fixture f;
