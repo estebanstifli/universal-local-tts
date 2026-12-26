@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "generated_by": "scripts/gen_catalog.py",
+  "audiocpp_commit": "def3c5f0a9eafcb1d9d73524cc1c04b3b1cd2220",
+  "default_model": "kokoro-82m",
+  "model_aliases": {
+    "kokoro": "kokoro-82m",
+    "tts-1": "",
+    "tts-1-hd": "",
+    "gpt-4o-mini-tts": ""
+  },
+  "models": [
+    {
+      "id": "kokoro-82m",
+      "name": "Kokoro 82M (Q8)",
+      "description": "Small multilingual model with 54 preset voices. Fast on CPU.",
+      "family": "kokoro_tts",
+      "package_id": "kokoro_82m_q8_0",
+      "tier": "light",
+      "precision": "q8_0",
+      "verified": true,
+      "license": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/hexgrad/Kokoro-82M",
+        "commercial_use": "yes",
+        "notes": "Model weights are Apache-2.0. Phonemization of every language except Chinese uses eSpeak-ng (GPL-3.0-or-later), which ships with the engine library."
+      },
+      "sample_rate": 24000,
+      "languages": [
+        "en-GB",
+        "en-US",
+        "es-ES",
+        "fr-FR",
+        "hi-IN",
+        "it-IT",
+        "pt-BR",
+        "zh-CN"
+      ],
+      "backends": [
+        "cpu",
+        "cuda",
+        "vulkan",
+        "metal"
+      ],
+      "capabilities": {
+        "streaming": true,
+        "voice_cloning": false
+      },
+      "max_chunk_chars": 240,
+      "max_chunk_chars_by_language": {
+        "zh": 100
+      },
+      "download": {
+        "repo": "audio-cpp/audio.cpp-gguf",
+        "revision": "b0cc520b36ebcf0434a97184224a670677379895",
+        "files": [
+          {
+            "repo_path": "Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf",
+            "path": "Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf",
+            "size": 189550976,
+            "sha256": "9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47"
+          }
+        ]
+      },
+      "entry": "Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf",
+      "memory": {
+        "ram_mb": 0,
+        "vram_mb": 0
+      },
+      "default_voice": "af_heart",
+      "voices": [
+        {
+          "id": "af_alloy",
+          "name": "Alloy",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_aoede",
+          "name": "Aoede",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_bella",
+          "name": "Bella",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_heart",
+          "name": "Heart",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_jessica",
+          "name": "Jessica",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_kore",
+          "name": "Kore",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_nicole",
+          "name": "Nicole",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_nova",
+          "name": "Nova",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_river",
+          "name": "River",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_sarah",
+          "name": "Sarah",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "af_sky",
+          "name": "Sky",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "female"
+        },
+        {
+          "id": "am_adam",
+          "name": "Adam",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_echo",
+          "name": "Echo",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_eric",
+          "name": "Eric",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_fenrir",
+          "name": "Fenrir",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_liam",
+          "name": "Liam",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_michael",
+          "name": "Michael",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_onyx",
+          "name": "Onyx",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_puck",
+          "name": "Puck",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "am_santa",
+          "name": "Santa",
+          "language": "en-US",
+          "engine_language": "en-us",
+          "gender": "male"
+        },
+        {
+          "id": "bf_alice",
+          "name": "Alice",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "female"
+        },
+        {
+          "id": "bf_emma",
+          "name": "Emma",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "female"
+        },
+        {
+          "id": "bf_isabella",
+          "name": "Isabella",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "female"
+        },
+        {
+          "id": "bf_lily",
+          "name": "Lily",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "female"
+        },
+        {
+          "id": "bm_daniel",
+          "name": "Daniel",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "male"
+        },
+        {
+          "id": "bm_fable",
+          "name": "Fable",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "male"
+        },
+        {
+          "id": "bm_george",
+          "name": "George",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "male"
+        },
+        {
+          "id": "bm_lewis",
+          "name": "Lewis",
+          "language": "en-GB",
+          "engine_language": "en-gb",
+          "gender": "male"
+        },
+        {
+          "id": "ef_dora",
+          "name": "Dora",
+          "language": "es-ES",
+          "engine_language": "es",
+          "gender": "female"
+        },
+        {
+          "id": "em_alex",
+          "name": "Alex",
+          "language": "es-ES",
+          "engine_language": "es",
+          "gender": "male"
+        },
+        {
+          "id": "em_santa",
+          "name": "Santa",
+          "language": "es-ES",
+          "engine_language": "es",
+          "gender": "male"
+        },
+        {
+          "id": "ff_siwis",
+          "name": "Siwis",
+          "language": "fr-FR",
+          "engine_language": "fr-fr",
+          "gender": "female"
+        },
+        {
+          "id": "hf_alpha",
+          "name": "Alpha",
+          "language": "hi-IN",
+          "engine_language": "hi",
+          "gender": "female"
+        },
+        {
+          "id": "hf_beta",
+          "name": "Beta",
+          "language": "hi-IN",
+          "engine_language": "hi",
+          "gender": "female"
+        },
+        {
+          "id": "hm_omega",
+          "name": "Omega",
+          "language": "hi-IN",
+          "engine_language": "hi",
+          "gender": "male"
+        },
+        {
+          "id": "hm_psi",
+          "name": "Psi",
+          "language": "hi-IN",
+          "engine_language": "hi",
+          "gender": "male"
+        },
+        {
+          "id": "if_sara",
+          "name": "Sara",
+          "language": "it-IT",
+          "engine_language": "it",
+          "gender": "female"
+        },
+        {
+          "id": "im_nicola",
+          "name": "Nicola",
+          "language": "it-IT",
+          "engine_language": "it",
+          "gender": "male"
+        },
+        {
+          "id": "pf_dora",
+          "name": "Dora",
+          "language": "pt-BR",
+          "engine_language": "pt-br",
+          "gender": "female"
+        },
+        {
+          "id": "pm_alex",
+          "name": "Alex",
+          "language": "pt-BR",
+          "engine_language": "pt-br",
+          "gender": "male"
+        },
+        {
+          "id": "pm_santa",
+          "name": "Santa",
+          "language": "pt-BR",
+          "engine_language": "pt-br",
+          "gender": "male"
+        },
+        {
+          "id": "zf_xiaobei",
+          "name": "Xiaobei",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "female"
+        },
+        {
+          "id": "zf_xiaoni",
+          "name": "Xiaoni",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "female"
+        },
+        {
+          "id": "zf_xiaoxiao",
+          "name": "Xiaoxiao",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "female"
+        },
+        {
+          "id": "zf_xiaoyi",
+          "name": "Xiaoyi",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "female"
+        },
+        {
+          "id": "zm_yunjian",
+          "name": "Yunjian",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "male"
+        },
+        {
+          "id": "zm_yunxi",
+          "name": "Yunxi",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "male"
+        },
+        {
+          "id": "zm_yunxia",
+          "name": "Yunxia",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "male"
+        },
+        {
+          "id": "zm_yunyang",
+          "name": "Yunyang",
+          "language": "zh-CN",
+          "engine_language": "zh",
+          "gender": "male"
+        }
+      ],
+      "voice_aliases": {
+        "alloy": "af_alloy",
+        "ash": "am_adam",
+        "ballad": "bm_george",
+        "coral": "af_bella",
+        "echo": "am_echo",
+        "fable": "bm_fable",
+        "nova": "af_nova",
+        "onyx": "am_onyx",
+        "sage": "af_river",
+        "shimmer": "af_sarah",
+        "verse": "am_michael"
+      },
+      "load_options": {},
+      "session_options": {},
+      "request_options": {}
+    }
+  ]
+}

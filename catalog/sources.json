@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "default_model": "kokoro-82m",
+  "model_aliases": {
+    "kokoro": "kokoro-82m",
+    "tts-1": "",
+    "tts-1-hd": "",
+    "gpt-4o-mini-tts": ""
+  },
+  "models": [
+    {
+      "id": "kokoro-82m",
+      "spec": "kokoro_tts",
+      "package": "kokoro_82m_q8_0",
+      "name": "Kokoro 82M (Q8)",
+      "description": "Small multilingual model with 54 preset voices. Fast on CPU.",
+      "tier": "light",
+      "verified": true,
+      "sample_rate": 24000,
+      "license": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/hexgrad/Kokoro-82M",
+        "commercial_use": "yes",
+        "notes": "Model weights are Apache-2.0. Phonemization of every language except Chinese uses eSpeak-ng (GPL-3.0-or-later), which ships with the engine library."
+      },
+      "backends": ["cpu", "cuda", "vulkan", "metal"],
+      "max_chunk_chars": 240,
+      "max_chunk_chars_by_language": {"zh": 100},
+      "memory": {"ram_mb": 0, "vram_mb": 0},
+      "default_voice": "af_heart",
+      "voice_scheme": "kokoro",
+      "exclude_voice_prefixes": ["j"],
+      "exclude_reason": "Japanese needs a MeCab/UniDic dictionary that this package does not contain.",
+      "voice_aliases": {
+        "alloy": "af_alloy",
+        "ash": "am_adam",
+        "ballad": "bm_george",
+        "coral": "af_bella",
+        "echo": "am_echo",
+        "fable": "bm_fable",
+        "nova": "af_nova",
+        "onyx": "am_onyx",
+        "sage": "af_river",
+        "shimmer": "af_sarah",
+        "verse": "am_michael"
+      }
+    }
+  ]
+}

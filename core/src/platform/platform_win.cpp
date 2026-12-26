@@ -1,0 +1,233 @@
+#ifdef _WIN32
+
+#include "utts/core/platform/platform.h"
+
+#include <windows.h>
+
+#include <aclapi.h>
+#include <bcrypt.h>
+#include <dxgi.h>
+#include <psapi.h>
+#include <sddl.h>
+#include <shlobj.h>
+
+#include <fstream>
+
+#include "utts/core/error.h"
+
+namespace utts::platform {
+
+namespace {
+
+std::wstring widen(const std::string & utf8) {
+    if (utf8.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    std::wstring wide(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), size);
+    return wide;
+}
+
+std::string narrow(const std::wstring & wide) {
+    if (wide.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    std::string utf8(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), size, nullptr, nullptr);
+    return utf8;
+}
+
+std::wstring current_user_sid() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return {};
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    std::wstring result;
+    if (GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+        LPWSTR text = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &text)) {
+            result = text;
+            LocalFree(text);
+        }
+    }
+    CloseHandle(token);
+    return result;
+}
+
+}  // namespace
+
+std::filesystem::path user_data_dir() {
+    PWSTR raw = nullptr;
+    std::filesystem::path base;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &raw))) {
+        base = raw;
+    }
+    CoTaskMemFree(raw);
+    if (base.empty()) base = std::filesystem::temp_directory_path();
+    return base / L"UniversalTTS";
+}
+
+std::filesystem::path user_config_dir() { return user_data_dir(); }
+
+std::filesystem::path executable_dir() {
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0) return std::filesystem::current_path();
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            break;
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+    return std::filesystem::path(buffer).parent_path();
+}
+
+std::string utf8_from_path(const std::filesystem::path & path) { return narrow(path.wstring()); }
+std::filesystem::path path_from_utf8(const std::string & utf8) { return std::filesystem::path(widen(utf8)); }
+
+MemoryInfo system_memory() {
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    MemoryInfo info;
+    if (GlobalMemoryStatusEx(&status)) {
+        info.total_bytes = status.ullTotalPhys;
+        info.available_bytes = status.ullAvailPhys;
+    }
+    return info;
+}
+
+ProcessMemory process_memory() {
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    ProcessMemory memory;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof(counters))) {
+        memory.resident_bytes = counters.WorkingSetSize;
+        memory.peak_resident_bytes = counters.PeakWorkingSetSize;
+        memory.private_bytes = counters.PrivateUsage;
+    }
+    return memory;
+}
+
+void trim_process_memory() {
+    HeapCompact(GetProcessHeap(), 0);
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
+
+unsigned physical_core_count() {
+    DWORD size = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);
+    std::vector<BYTE> buffer(size);
+    unsigned cores = 0;
+    if (size && GetLogicalProcessorInformationEx(RelationProcessorCore,
+            reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()), &size)) {
+        for (DWORD offset = 0; offset < size;) {
+            const auto * info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data() + offset);
+            if (info->Relationship == RelationProcessorCore) ++cores;
+            offset += info->Size;
+        }
+    }
+    if (cores == 0) {
+        SYSTEM_INFO system{};
+        GetSystemInfo(&system);
+        cores = system.dwNumberOfProcessors;
+    }
+    return cores ? cores : 1;
+}
+
+std::vector<GpuInfo> enumerate_gpus() {
+    std::vector<GpuInfo> gpus;
+    IDXGIFactory1 * factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) return gpus;
+    IDXGIAdapter1 * adapter = nullptr;
+    for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+            GpuInfo gpu;
+            gpu.name = narrow(desc.Description);
+            gpu.dedicated_memory_bytes = desc.DedicatedVideoMemory;
+            gpu.shared_memory_bytes = desc.SharedSystemMemory;
+            gpu.software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+            switch (desc.VendorId) {
+                case 0x10DE: gpu.vendor = "nvidia"; break;
+                case 0x1002: case 0x1022: gpu.vendor = "amd"; break;
+                case 0x8086: gpu.vendor = "intel"; break;
+                default: break;
+            }
+            gpus.push_back(std::move(gpu));
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return gpus;
+}
+
+struct InstanceLock::Impl {
+    HANDLE mutex = nullptr;
+};
+
+std::unique_ptr<InstanceLock> InstanceLock::try_acquire(const std::string & name) {
+    // "Local\" scopes the mutex to the logon session; the SID keeps users apart on shared sessions.
+    const std::wstring full = L"Local\\" + widen(name) + L"-" + current_user_sid();
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, full.c_str());
+    if (!mutex) return nullptr;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return nullptr;
+    }
+    std::unique_ptr<InstanceLock> lock(new InstanceLock());
+    lock->impl_ = std::make_unique<Impl>();
+    lock->impl_->mutex = mutex;
+    return lock;
+}
+
+InstanceLock::~InstanceLock() {
+    if (impl_ && impl_->mutex) {
+        ReleaseMutex(impl_->mutex);
+        CloseHandle(impl_->mutex);
+    }
+}
+
+std::string random_hex(size_t bytes) {
+    std::vector<unsigned char> buffer(bytes);
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, buffer.data(), static_cast<ULONG>(buffer.size()),
+                                        BCRYPT_USE_SYSTEM_PREFERRED_RNG))) {
+        throw Error(ErrorCode::Internal, "system random number generator failed");
+    }
+    static const char digits[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(bytes * 2);
+    for (unsigned char byte : buffer) {
+        hex.push_back(digits[byte >> 4]);
+        hex.push_back(digits[byte & 0x0F]);
+    }
+    return hex;
+}
+
+void write_private_file(const std::filesystem::path & path, const std::string & contents) {
+    std::filesystem::create_directories(path.parent_path());
+    // Protected DACL granting access only to the current user: no inherited entries apply.
+    const std::wstring sddl = L"D:P(A;;FA;;;" + current_user_sid() + L")";
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+        attributes.lpSecurityDescriptor = descriptor;
+    }
+    DeleteFileW(path.c_str());  // CREATE_ALWAYS would keep the ACL of an existing file
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, descriptor ? &attributes : nullptr,
+                              CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (descriptor) LocalFree(descriptor);
+    if (file == INVALID_HANDLE_VALUE) {
+        throw Error(ErrorCode::IoError, "cannot create " + utf8_from_path(path));
+    }
+    DWORD written = 0;
+    const BOOL ok = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr);
+    CloseHandle(file);
+    if (!ok || written != contents.size()) {
+        throw Error(ErrorCode::IoError, "cannot write " + utf8_from_path(path));
+    }
+}
+
+}  // namespace utts::platform
+
+#endif  // _WIN32

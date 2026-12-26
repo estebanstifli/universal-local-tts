@@ -1,0 +1,233 @@
+#ifndef _WIN32
+
+#include "utts/core/platform/platform.h"
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <thread>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#else
+#include <malloc.h>
+#endif
+
+#include "utts/core/error.h"
+
+namespace utts::platform {
+
+namespace {
+
+std::filesystem::path home_dir() {
+    if (const char * home = std::getenv("HOME"); home && *home) return home;
+    return std::filesystem::temp_directory_path();
+}
+
+std::filesystem::path env_dir(const char * name, const std::filesystem::path & fallback) {
+    if (const char * value = std::getenv(name); value && *value == '/') return value;
+    return fallback;
+}
+
+}  // namespace
+
+std::filesystem::path user_data_dir() {
+#if defined(__APPLE__)
+    return home_dir() / "Library" / "Application Support" / "UniversalTTS";
+#else
+    return env_dir("XDG_DATA_HOME", home_dir() / ".local" / "share") / "universal-tts";
+#endif
+}
+
+std::filesystem::path user_config_dir() {
+#if defined(__APPLE__)
+    return user_data_dir();
+#else
+    return env_dir("XDG_CONFIG_HOME", home_dir() / ".config") / "universal-tts";
+#endif
+}
+
+std::filesystem::path executable_dir() {
+#if defined(__APPLE__)
+    char buffer[4096];
+    uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) == 0) {
+        std::error_code ec;
+        const auto resolved = std::filesystem::canonical(buffer, ec);
+        if (!ec) return resolved.parent_path();
+    }
+    return std::filesystem::current_path();
+#else
+    std::error_code ec;
+    const auto resolved = std::filesystem::read_symlink("/proc/self/exe", ec);
+    return ec ? std::filesystem::current_path() : resolved.parent_path();
+#endif
+}
+
+std::string utf8_from_path(const std::filesystem::path & path) { return path.string(); }
+std::filesystem::path path_from_utf8(const std::string & utf8) { return std::filesystem::path(utf8); }
+
+MemoryInfo system_memory() {
+    MemoryInfo info;
+#if defined(__APPLE__)
+    uint64_t total = 0;
+    size_t length = sizeof(total);
+    sysctlbyname("hw.memsize", &total, &length, nullptr, 0);
+    info.total_bytes = total;
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS) {
+        const uint64_t page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
+        info.available_bytes = (static_cast<uint64_t>(stats.free_count) + stats.inactive_count) * page;
+    }
+#else
+    std::ifstream meminfo("/proc/meminfo");
+    std::string key;
+    uint64_t value = 0;
+    std::string unit;
+    while (meminfo >> key >> value >> unit) {
+        if (key == "MemTotal:") info.total_bytes = value * 1024;
+        else if (key == "MemAvailable:") info.available_bytes = value * 1024;
+    }
+#endif
+    return info;
+}
+
+ProcessMemory process_memory() {
+    ProcessMemory memory;
+#if defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+        memory.resident_bytes = info.resident_size;
+        memory.peak_resident_bytes = info.resident_size_max;
+    }
+#else
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        std::istringstream fields(line);
+        std::string key;
+        uint64_t value = 0;
+        fields >> key >> value;
+        if (key == "VmRSS:") memory.resident_bytes = value * 1024;
+        else if (key == "VmHWM:") memory.peak_resident_bytes = value * 1024;
+        else if (key == "VmData:") memory.private_bytes = value * 1024;
+    }
+#endif
+    return memory;
+}
+
+void trim_process_memory() {
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
+
+unsigned physical_core_count() {
+#if defined(__APPLE__)
+    int cores = 0;
+    size_t length = sizeof(cores);
+    if (sysctlbyname("hw.physicalcpu", &cores, &length, nullptr, 0) == 0 && cores > 0) {
+        return static_cast<unsigned>(cores);
+    }
+#else
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    std::string line;
+    std::set<std::pair<int, int>> cores;
+    int physical = 0, core = -1;
+    while (std::getline(cpuinfo, line)) {
+        if (line.rfind("physical id", 0) == 0) physical = std::atoi(line.substr(line.find(':') + 1).c_str());
+        else if (line.rfind("core id", 0) == 0) core = std::atoi(line.substr(line.find(':') + 1).c_str());
+        else if (line.empty() && core >= 0) {
+            cores.insert({physical, core});
+            core = -1;
+        }
+    }
+    if (!cores.empty()) return static_cast<unsigned>(cores.size());
+#endif
+    const unsigned logical = std::thread::hardware_concurrency();
+    return logical ? logical : 1;
+}
+
+std::vector<GpuInfo> enumerate_gpus() {
+    // Hardware enumeration is not implemented on POSIX yet; the engine still selects its backend.
+    return {};
+}
+
+struct InstanceLock::Impl {
+    int fd = -1;
+    std::filesystem::path path;
+};
+
+std::unique_ptr<InstanceLock> InstanceLock::try_acquire(const std::string & name) {
+    std::filesystem::path dir;
+    if (const char * runtime = std::getenv("XDG_RUNTIME_DIR"); runtime && *runtime == '/') {
+        dir = std::filesystem::path(runtime) / "universal-tts";
+    } else {
+        dir = user_data_dir();
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    ::chmod(dir.c_str(), 0700);
+    const std::filesystem::path path = dir / (name + ".lock");
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return nullptr;
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        ::close(fd);
+        return nullptr;
+    }
+    std::unique_ptr<InstanceLock> lock(new InstanceLock());
+    lock->impl_ = std::make_unique<Impl>();
+    lock->impl_->fd = fd;
+    lock->impl_->path = path;
+    return lock;
+}
+
+InstanceLock::~InstanceLock() {
+    if (impl_ && impl_->fd >= 0) {
+        ::flock(impl_->fd, LOCK_UN);
+        ::close(impl_->fd);
+    }
+}
+
+std::string random_hex(size_t bytes) {
+    std::ifstream urandom("/dev/urandom", std::ios::binary);
+    std::string buffer(bytes, '\0');
+    urandom.read(buffer.data(), static_cast<std::streamsize>(bytes));
+    if (!urandom) throw Error(ErrorCode::Internal, "cannot read /dev/urandom");
+    static const char digits[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(bytes * 2);
+    for (unsigned char byte : buffer) {
+        hex.push_back(digits[byte >> 4]);
+        hex.push_back(digits[byte & 0x0F]);
+    }
+    return hex;
+}
+
+void write_private_file(const std::filesystem::path & path, const std::string & contents) {
+    std::filesystem::create_directories(path.parent_path());
+    ::unlink(path.c_str());
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) throw Error(ErrorCode::IoError, "cannot create " + path.string());
+    const ssize_t written = ::write(fd, contents.data(), contents.size());
+    ::close(fd);
+    if (written != static_cast<ssize_t>(contents.size())) {
+        throw Error(ErrorCode::IoError, "cannot write " + path.string());
+    }
+}
+
+}  // namespace utts::platform
+
+#endif  // !_WIN32

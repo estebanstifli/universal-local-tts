@@ -1,0 +1,158 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(universal_local_tts
+    VERSION 0.1.0
+    DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+option(UTTS_BUILD_SERVICE "Build the TTS core, service and CLI (needs the audio.cpp C library)" ON)
+option(UTTS_BUILD_TESTS "Build unit and integration tests" ON)
+option(UTTS_BUILD_DESKTOP "Build the Qt 6 desktop application" OFF)
+option(UTTS_BUILD_SAPI "Build the Windows SAPI 5 adapter" OFF)
+option(UTTS_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+set(UTTS_AUDIOCPP_ROOT "" CACHE PATH
+    "Prefix that contains include/audiocpp.h and bin/ or lib/ with the audio.cpp C library")
+set(UTTS_TEST_MODELS_DIR "" CACHE PATH
+    "Models root used by integration tests (audio.cpp layout). Tests skip when empty or missing.")
+
+# ---------------------------------------------------------------------------
+# Common compile settings
+# ---------------------------------------------------------------------------
+add_library(utts_build_flags INTERFACE)
+if(MSVC)
+    target_compile_options(utts_build_flags INTERFACE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus)
+    target_compile_definitions(utts_build_flags INTERFACE
+        NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00
+        _CRT_SECURE_NO_WARNINGS)
+    if(UTTS_WARNINGS_AS_ERRORS)
+        target_compile_options(utts_build_flags INTERFACE /WX)
+    endif()
+else()
+    target_compile_options(utts_build_flags INTERFACE -Wall -Wextra -Wpedantic)
+    if(UTTS_WARNINGS_AS_ERRORS)
+        target_compile_options(utts_build_flags INTERFACE -Werror)
+    endif()
+endif()
+target_compile_definitions(utts_build_flags INTERFACE
+    UTTS_VERSION_STRING="${PROJECT_VERSION}")
+
+find_package(Threads REQUIRED)
+
+# ---------------------------------------------------------------------------
+# Vendored single-header dependencies
+# ---------------------------------------------------------------------------
+add_library(utts_json INTERFACE)
+target_include_directories(utts_json SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/third_party/nlohmann-json")
+
+add_library(utts_httplib INTERFACE)
+target_include_directories(utts_httplib SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/third_party/cpp-httplib")
+target_link_libraries(utts_httplib INTERFACE Threads::Threads)
+if(WIN32)
+    target_link_libraries(utts_httplib INTERFACE ws2_32)
+endif()
+
+add_library(utts_miniaudio INTERFACE)
+target_include_directories(utts_miniaudio SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/third_party/miniaudio")
+if(UNIX AND NOT APPLE)
+    target_link_libraries(utts_miniaudio INTERFACE ${CMAKE_DL_LIBS} m Threads::Threads)
+elseif(APPLE)
+    target_link_libraries(utts_miniaudio INTERFACE
+        "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
+endif()
+
+add_library(utts_doctest INTERFACE)
+target_include_directories(utts_doctest SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/third_party/doctest")
+
+# ---------------------------------------------------------------------------
+# audio.cpp C library (imported)
+# ---------------------------------------------------------------------------
+if(UTTS_BUILD_SERVICE)
+    if(NOT UTTS_AUDIOCPP_ROOT)
+        foreach(candidate "${CMAKE_SOURCE_DIR}/build/audiocpp-cpu" "$ENV{UTTS_AUDIOCPP_ROOT}")
+            if(candidate AND EXISTS "${candidate}/include/audiocpp.h")
+                set(UTTS_AUDIOCPP_ROOT "${candidate}" CACHE PATH "" FORCE)
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(NOT UTTS_AUDIOCPP_ROOT OR NOT EXISTS "${UTTS_AUDIOCPP_ROOT}/include/audiocpp.h")
+        message(FATAL_ERROR
+            "audio.cpp C library not found.\n"
+            "Build it with scripts/build-audiocpp.ps1 (Windows) or scripts/build-audiocpp.sh, "
+            "or pass -DUTTS_AUDIOCPP_ROOT=<prefix containing include/audiocpp.h>.\n"
+            "To build only the client SDK and adapters, pass -DUTTS_BUILD_SERVICE=OFF.")
+    endif()
+
+    add_library(audiocpp SHARED IMPORTED GLOBAL)
+    target_include_directories(audiocpp INTERFACE "${UTTS_AUDIOCPP_ROOT}/include")
+    if(WIN32)
+        find_file(UTTS_AUDIOCPP_DLL audiocpp.dll PATHS "${UTTS_AUDIOCPP_ROOT}/bin" "${UTTS_AUDIOCPP_ROOT}/libs"
+            NO_DEFAULT_PATH REQUIRED)
+        find_file(UTTS_AUDIOCPP_IMPLIB audiocpp.lib PATHS "${UTTS_AUDIOCPP_ROOT}/bin" "${UTTS_AUDIOCPP_ROOT}/libs"
+            "${UTTS_AUDIOCPP_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+        set_target_properties(audiocpp PROPERTIES
+            IMPORTED_LOCATION "${UTTS_AUDIOCPP_DLL}"
+            IMPORTED_IMPLIB "${UTTS_AUDIOCPP_IMPLIB}")
+        target_compile_definitions(audiocpp INTERFACE AUDIOCPP_USE_DLL)
+        get_filename_component(UTTS_AUDIOCPP_RUNTIME_DIR "${UTTS_AUDIOCPP_DLL}" DIRECTORY)
+    else()
+        find_library(UTTS_AUDIOCPP_LIB NAMES audiocpp PATHS "${UTTS_AUDIOCPP_ROOT}/bin"
+            "${UTTS_AUDIOCPP_ROOT}/libs" "${UTTS_AUDIOCPP_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+        set_target_properties(audiocpp PROPERTIES IMPORTED_LOCATION "${UTTS_AUDIOCPP_LIB}")
+        get_filename_component(UTTS_AUDIOCPP_RUNTIME_DIR "${UTTS_AUDIOCPP_LIB}" DIRECTORY)
+    endif()
+    message(STATUS "audio.cpp C library: ${UTTS_AUDIOCPP_ROOT}")
+
+    # The engine library, its backend plugins and the eSpeak-ng data package must sit next to the
+    # executables: audio.cpp resolves espeak-ng-data.bin relative to the executable.
+    file(GLOB UTTS_AUDIOCPP_RUNTIME_FILES
+        "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.dll" "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.so*"
+        "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.dylib" "${UTTS_AUDIOCPP_RUNTIME_DIR}/*.bin")
+    add_custom_target(utts_engine_runtime ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${UTTS_AUDIOCPP_RUNTIME_FILES}
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        COMMENT "Staging audio.cpp runtime files")
+    if(EXISTS "${UTTS_AUDIOCPP_RUNTIME_DIR}/licenses")
+        add_custom_command(TARGET utts_engine_runtime POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${UTTS_AUDIOCPP_RUNTIME_DIR}/licenses"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses")
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# Components
+# ---------------------------------------------------------------------------
+if(UTTS_BUILD_SERVICE)
+    add_subdirectory(core)
+
+    # Ship the model catalog next to the binaries.
+    add_custom_target(utts_catalog ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/catalog"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/catalog/models.json"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/catalog/models.json"
+        COMMENT "Staging model catalog")
+endif()
+
+if(UTTS_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

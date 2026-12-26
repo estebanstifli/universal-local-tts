@@ -1,0 +1,77 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace utts::platform {
+
+// ---- Per-user locations ----------------------------------------------------
+
+// Windows: %LOCALAPPDATA%\UniversalTTS   Linux: $XDG_DATA_HOME/universal-tts
+// macOS:   ~/Library/Application Support/UniversalTTS
+std::filesystem::path user_data_dir();
+// Windows: same as data dir   Linux: $XDG_CONFIG_HOME/universal-tts   macOS: same as data dir
+std::filesystem::path user_config_dir();
+// Directory of the running executable.
+std::filesystem::path executable_dir();
+
+std::string utf8_from_path(const std::filesystem::path & path);
+std::filesystem::path path_from_utf8(const std::string & utf8);
+
+// ---- System information ----------------------------------------------------
+
+struct MemoryInfo {
+    uint64_t total_bytes = 0;
+    uint64_t available_bytes = 0;
+};
+MemoryInfo system_memory();
+
+struct ProcessMemory {
+    uint64_t resident_bytes = 0;       // working set / RSS
+    uint64_t peak_resident_bytes = 0;
+    uint64_t private_bytes = 0;        // committed private memory (0 where unavailable)
+};
+ProcessMemory process_memory();
+
+// Returns freed memory to the OS where the platform supports asking for it.
+void trim_process_memory();
+
+unsigned physical_core_count();
+
+struct GpuInfo {
+    std::string name;
+    std::string vendor;                // "nvidia", "amd", "intel", "apple", or ""
+    uint64_t dedicated_memory_bytes = 0;
+    uint64_t shared_memory_bytes = 0;
+    bool software = false;
+};
+// GPUs visible to the OS. This reports hardware, not which audio.cpp backends were built.
+std::vector<GpuInfo> enumerate_gpus();
+
+// ---- Single instance -------------------------------------------------------
+
+// Holds a per-user named lock for as long as the object lives.
+class InstanceLock {
+public:
+    // Returns nullptr when another process already holds the lock.
+    static std::unique_ptr<InstanceLock> try_acquire(const std::string & name);
+    ~InstanceLock();
+    InstanceLock(const InstanceLock &) = delete;
+    InstanceLock & operator=(const InstanceLock &) = delete;
+
+private:
+    InstanceLock() = default;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// Cryptographically secure random bytes rendered as lowercase hex.
+std::string random_hex(size_t bytes);
+
+// Creates or replaces a file readable and writable only by the current user.
+void write_private_file(const std::filesystem::path & path, const std::string & contents);
+
+}  // namespace utts::platform
