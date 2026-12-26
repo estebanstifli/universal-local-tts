@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 
+# Name each static library once on a link line where the linker allows it: Apple's linker warns
+# about the repeats that CMake otherwise writes for libraries reached through two paths.
+if(POLICY CMP0156)
+    cmake_policy(SET CMP0156 NEW)
+endif()
+
 project(universal_local_tts
     VERSION 0.1.0
     DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"
