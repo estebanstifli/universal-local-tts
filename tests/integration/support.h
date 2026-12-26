@@ -15,9 +15,14 @@
 
 namespace utts::test {
 
+// UTTS_TEST_MODELS_DIR in the environment, then the directory given to CMake, then the user's own
+// models directory, which is where scripts/fetch_model.py puts them.
 inline std::filesystem::path models_dir() {
     if (const char * env = std::getenv("UTTS_TEST_MODELS_DIR"); env && *env) return platform::path_from_utf8(env);
-    return platform::path_from_utf8(UTTS_DEFAULT_TEST_MODELS_DIR);
+    if (const std::string configured = UTTS_DEFAULT_TEST_MODELS_DIR; !configured.empty()) {
+        return platform::path_from_utf8(configured);
+    }
+    return default_models_dir();
 }
 
 inline std::shared_ptr<Catalog> load_catalog() {
