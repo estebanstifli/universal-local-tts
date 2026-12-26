@@ -3,8 +3,8 @@
 //
 // The engine is registered for the current user only while the tests run, with tokens outside the
 // system's voice list, so nothing here needs administrator rights or shows up in other programs.
-// The exception is a run with administrator rights, as on a CI machine: COM hides per-user
-// classes from such a process, so the class is registered for the machine instead, and whatever
+// The exception is a run with administrator rights, as on a CI machine: where COM hides per-user
+// classes from such a process, the class is registered for the machine instead, and whatever
 // was there before is put back afterwards. The service is a private instance on its own endpoint.
 //
 //   UTTS_SAPI_TEST_SERVICE   path of utts-service.exe
@@ -85,7 +85,31 @@ bool pick_voice(utts_client * client, const char * language, VoiceSpec & spec) {
     return chosen != nullptr;
 }
 
+// Whether COM can create the engine in this process, which is what SAPI will do.
+HRESULT create_engine() {
+    CLSID clsid{};
+    if (FAILED(CLSIDFromString(kEngineClsid, &clsid))) return E_INVALIDARG;
+    ComPtr<IUnknown> engine;
+    return CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&engine));
+}
+
+// Puts the engine class back the way the tests found it.
+void restore_class() {
+    if (!g_registered) return;
+    g_registered = false;
+    try {
+        if (g_previous_class.empty()) {
+            unregister_engine_class(g_class_scope, kNativeView);
+        } else {
+            register_engine_class(g_class_scope, kNativeView, g_previous_class);
+        }
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "cleaning the test registration up failed: %s\n", e.what());
+    }
+}
+
 void set_up() {
+    SetEnvironmentVariableW(L"UTTS_SAPI_DEBUG", L"1");  // the engine reports its failures on stderr
     const std::wstring service = env(L"UTTS_SAPI_TEST_SERVICE");
     const std::wstring models = env(L"UTTS_TEST_MODELS_DIR");
     if (service.empty() || models.empty()) {
@@ -144,17 +168,40 @@ void set_up() {
     spanish.token = kSpanishToken;
     english.sample_rate = spanish.sample_rate = g_environment.sample_rate;
 
+    // The class goes where COM will look for it in this process: with the user's classes, or,
+    // when COM ignores those because the process has administrator rights, with the machine's.
+    std::string problems;
+    for (const Scope scope : {Scope::User, Scope::Machine}) {
+        const char * const where = scope == Scope::User ? "for the user" : "for the machine";
+        try {
+            g_class_scope = scope;
+            g_previous_class = registered_engine_path(scope, kNativeView);
+            g_registered = true;
+            register_engine_class(scope, kNativeView, dll.wstring());
+            const HRESULT created = create_engine();
+            if (SUCCEEDED(created)) break;
+            char text[96];
+            std::snprintf(text, sizeof(text), "registered %s, creating the engine gives 0x%08lX; ", where,
+                          static_cast<unsigned long>(created));
+            problems += text;
+        } catch (const std::exception & e) {
+            problems += std::string("registering ") + where + ": " + e.what() + "; ";
+        }
+        restore_class();
+    }
+    if (!g_registered) {
+        g_environment.reason = problems;
+        return;
+    }
     try {
-        g_class_scope = process_is_elevated() ? Scope::Machine : Scope::User;
-        g_previous_class = registered_engine_path(g_class_scope, kNativeView);
-        g_registered = true;
-        register_engine_class(g_class_scope, kNativeView, dll.wstring());
         write_voice_token(Scope::User, View::Bits64, english);
         write_voice_token(Scope::User, View::Bits64, spanish);
     } catch (const std::exception & e) {
         g_environment.reason = e.what();
         return;
     }
+    std::printf("engine class registered %s%s\n", g_class_scope == Scope::User ? "for the user" : "for the machine",
+                process_is_elevated() ? " (this process has administrator rights)" : "");
     g_environment.english_token = token_id(Scope::User, kEnglishToken);
     g_environment.spanish_token = token_id(Scope::User, kSpanishToken);
     g_environment.available = true;
@@ -165,14 +212,10 @@ void tear_down() {
         try {
             remove_voice_token(Scope::User, View::Bits64, kEnglishToken);
             remove_voice_token(Scope::User, View::Bits64, kSpanishToken);
-            if (g_previous_class.empty()) {
-                unregister_engine_class(g_class_scope, kNativeView);
-            } else {
-                register_engine_class(g_class_scope, kNativeView, g_previous_class);
-            }
         } catch (const std::exception & e) {
             std::fprintf(stderr, "cleaning the test registration up failed: %s\n", e.what());
         }
+        restore_class();
     }
     if (!g_service) return;
     // Ask the service to stop; it is our own child, so it is ended the hard way if it will not.
@@ -223,20 +266,25 @@ Spoken speak(const std::wstring & token_id, const std::wstring & text, const Spe
     spoken.sample_rate = options.output_sample_rate > 0 ? options.output_sample_rate : g_environment.sample_rate;
 
     ComPtr<ISpObjectToken> token;
+    spoken.stage = "creating SpObjectToken";
     spoken.result = CoCreateInstance(__uuidof(SpObjectToken), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&token));
     if (FAILED(spoken.result)) return spoken;
+    spoken.stage = "ISpObjectToken::SetId";
     spoken.result = token->SetId(nullptr, token_id.c_str(), FALSE);
     if (FAILED(spoken.result)) return spoken;
 
     ComPtr<ISpVoice> voice;
+    spoken.stage = "creating SpVoice";
     spoken.result = CoCreateInstance(__uuidof(SpVoice), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&voice));
     if (FAILED(spoken.result)) return spoken;
+    spoken.stage = "ISpVoice::SetVoice";
     spoken.result = voice->SetVoice(token.Get());
     if (FAILED(spoken.result)) return spoken;
 
     ComPtr<IStream> memory;
     CreateStreamOnHGlobal(nullptr, TRUE, &memory);
     ComPtr<ISpStream> stream;
+    spoken.stage = "creating SpStream";
     spoken.result = CoCreateInstance(__uuidof(SpStream), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
     if (FAILED(spoken.result)) return spoken;
     WAVEFORMATEX format{};
@@ -246,10 +294,13 @@ Spoken speak(const std::wstring & token_id, const std::wstring & text, const Spe
     format.wBitsPerSample = 16;
     format.nBlockAlign = 2;
     format.nAvgBytesPerSec = format.nSamplesPerSec * 2;
+    spoken.stage = "ISpStream::SetBaseStream";
     spoken.result = stream->SetBaseStream(memory.Get(), SPDFID_WaveFormatEx, &format);
     if (FAILED(spoken.result)) return spoken;
+    spoken.stage = "ISpVoice::SetOutput";
     spoken.result = voice->SetOutput(stream.Get(), FALSE);
     if (FAILED(spoken.result)) return spoken;
+    spoken.stage = "ISpVoice::Speak";
 
     const ULONGLONG interest = SPFEI(SPEI_START_INPUT_STREAM) | SPFEI(SPEI_END_INPUT_STREAM) | SPFEI(SPEI_WORD_BOUNDARY) |
                                SPFEI(SPEI_SENTENCE_BOUNDARY) | SPFEI(SPEI_TTS_BOOKMARK);

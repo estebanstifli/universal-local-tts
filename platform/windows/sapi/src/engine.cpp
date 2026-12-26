@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <deque>
@@ -26,8 +27,16 @@ constexpr int kWritePieceMs = 50;
 // ahead of a listener who may stop at any moment.
 constexpr double kQueueSeconds = 4.0;
 
+// The engine runs inside other programs and has no window or log of its own: what goes wrong is
+// sent to the debugger channel (DebugView shows it), and also to the program's standard error
+// when the UTTS_SAPI_DEBUG environment variable is set.
 void debug_log(const std::string & message) {
     OutputDebugStringW((L"utts-sapi: " + wide_from_utf8(message) + L"\n").c_str());
+    static const bool to_stderr = GetEnvironmentVariableW(L"UTTS_SAPI_DEBUG", nullptr, 0) != 0;
+    if (to_stderr) {
+        std::fprintf(stderr, "utts-sapi: %s\n", message.c_str());
+        std::fflush(stderr);
+    }
 }
 
 std::string token_string(ISpObjectToken * token, const wchar_t * name) {
@@ -295,7 +304,8 @@ STDMETHODIMP Engine::Speak(DWORD, REFGUID format_id, const WAVEFORMATEX * format
     if (format_id != SPDFID_WaveFormatEx || !format || format->wFormatTag != WAVE_FORMAT_PCM ||
         format->nChannels != 1 || format->wBitsPerSample != 16 ||
         format->nSamplesPerSec != static_cast<DWORD>(sample_rate_)) {
-        return E_INVALIDARG;  // only what GetOutputFormat announced
+        debug_log("Speak was called with a format other than the one GetOutputFormat announced");
+        return E_INVALIDARG;
     }
     try {
         std::lock_guard<std::mutex> lock(mutex_);

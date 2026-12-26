@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@ struct Event {
 
 struct Spoken {
     HRESULT result = E_FAIL;
+    const char * stage = "nothing";  // what `result` is the result of
     std::vector<int16_t> samples;
     std::vector<Event> events;
     int sample_rate = 0;
@@ -44,6 +46,12 @@ struct Spoken {
     // The longest run of consecutive zero samples, in seconds.
     double longest_silence() const;
     std::vector<Event> of(SPEVENTENUM id) const;
+    // For failure messages: the stage and its HRESULT.
+    std::string outcome() const {
+        char text[96];
+        std::snprintf(text, sizeof(text), "%s -> 0x%08lX", stage, static_cast<unsigned long>(result));
+        return text;
+    }
 };
 
 struct SpeakOptions {

@@ -20,6 +20,7 @@ namespace {
 const wchar_t * const kSentence = L"The weather is fine today, so we are going for a walk.";
 
 void check_is_speech(const Spoken & spoken, double min_seconds, double max_seconds) {
+    INFO(spoken.outcome());
     CHECK(SUCCEEDED(spoken.result));
     CHECK(spoken.seconds() > min_seconds);
     CHECK(spoken.seconds() < max_seconds);
