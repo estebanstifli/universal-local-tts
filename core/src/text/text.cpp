@@ -568,11 +568,41 @@ std::vector<Sentence> split_sentences(const std::vector<Cp> & cps) {
     return sentences;
 }
 
+// How much speech one code point stands for, in units of "one ordinary letter". A chunk budget
+// counted in plain characters lets "1999 1999 1999 ..." through as if it were short, when it is
+// spoken as several times as many sounds: models with a fixed input size reject such a chunk, and
+// even when they accept it the listener waits far longer for it. The weights are deliberately
+// rough and on the generous side; they only decide where chunks end.
+uint32_t speech_cost(char32_t cp) noexcept {
+    if (is_digit(cp)) return 6;  // "7" -> "seven"; long numbers also add "hundred", "thousand", ...
+    switch (cp) {
+        // Read out as a word.
+        case U'$': case U'%': case U'&': case U'@': case U'+': case U'=': case U'#':
+        case 0x20AC: case 0x00A3: case 0x00A5: case 0x00B0: case 0x00A7: case 0x00A9: case 0x00AE:
+        case 0x00B1: case 0x00D7: case 0x00F7: case 0x2030: case 0x2122:
+            return 8;
+        // Read out when they appear inside paths, addresses and code.
+        case U'/': case U'\\': case U'_': case U'*': case U'^': case U'~': case U'|': case U'<': case U'>':
+            return 5;
+        default: break;
+    }
+    // Emoji and pictographs are spoken by name ("smiling face with ...") where the voice knows them.
+    if ((cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2600 && cp <= 0x27BF)) return 10;
+    return 1;
+}
+
 // Picks where to cut a sentence that does not fit: the last strong clause mark inside the budget,
-// then the last weak one, then the last whitespace, then the budget itself.
-size_t find_cut(const std::vector<Cp> & cps, size_t begin, size_t end, size_t budget) {
-    const size_t limit = std::min(end, begin + budget);
-    const size_t floor = begin + std::max<size_t>(1, budget / 3);
+// then the last weak one, then the last whitespace, then the budget itself. `cost` holds the
+// running speech cost: cost[i] is the cost of everything before code point i.
+size_t find_cut(const std::vector<Cp> & cps, const std::vector<uint32_t> & cost, size_t begin, size_t end, size_t budget) {
+    // The furthest cut that still fits. Always at least one code point, so the caller advances.
+    const auto over = std::upper_bound(cost.begin() + static_cast<std::ptrdiff_t>(begin) + 1,
+                                       cost.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                                       cost[begin] + static_cast<uint32_t>(std::min<size_t>(budget, UINT32_MAX / 2)));
+    const size_t limit = std::clamp<size_t>(static_cast<size_t>(over - cost.begin()) - 1, begin + 1, end);
+    // Do not cut in the first third: a tiny leading chunk helps nobody.
+    size_t floor = begin + 1;
+    while (floor < limit && cost[floor] - cost[begin] < budget / 3) ++floor;
     size_t strong = 0, weak = 0, space = 0;
     for (size_t i = floor; i < limit; ++i) {
         const char32_t cp = cps[i].code;
@@ -600,6 +630,9 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
         pos += length;
     }
     const auto byte_at = [&](size_t index) { return index < cps.size() ? size_t{cps[index].byte_offset} : text.size(); };
+    std::vector<uint32_t> cost(cps.size() + 1, 0);
+    for (size_t i = 0; i < cps.size(); ++i) cost[i + 1] = cost[i] + speech_cost(cps[i].code);
+    const auto cost_of = [&](size_t begin, size_t end) { return size_t{cost[end]} - cost[begin]; };
 
     const size_t max_budget = std::max<size_t>(options.max_chunk_chars, 8);
     const size_t first_budget = std::clamp<size_t>(options.first_chunk_chars, 8, max_budget);
@@ -632,8 +665,8 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
     };
 
     for (const Sentence & sentence : split_sentences(cps)) {
-        const size_t length = sentence.end - sentence.begin;
-        const size_t pending = chunk_end > chunk_begin ? sentence.end - chunk_begin : length;
+        const size_t length = cost_of(sentence.begin, sentence.end);
+        const size_t pending = chunk_end > chunk_begin ? cost_of(chunk_begin, sentence.end) : length;
         if (!chunk_text.empty() && pending <= budget) {
             append(sentence.begin, sentence.end, sentence.needs_period);
             continue;
@@ -644,8 +677,8 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
             continue;
         }
         size_t begin = sentence.begin;
-        while (sentence.end - begin > budget) {
-            const size_t cut = find_cut(cps, begin, sentence.end, budget);
+        while (cost_of(begin, sentence.end) > budget) {
+            const size_t cut = find_cut(cps, cost, begin, sentence.end, budget);
             append(begin, cut, false);
             flush();
             begin = cut;
@@ -655,6 +688,35 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
     }
     flush();
     return segments;
+}
+
+bool split_in_two(std::string_view text, std::string & first, std::string & second) {
+    std::vector<Cp> cps;
+    cps.reserve(text.size());
+    for (size_t pos = 0; pos < text.size();) {
+        char32_t cp = 0;
+        const size_t length = decode_utf8(text, pos, cp);
+        cps.push_back({cp, static_cast<uint32_t>(pos)});
+        pos += length;
+    }
+    if (cps.size() < 8) return false;
+
+    // The whitespace nearest the middle, looking no further than a quarter of the text either way.
+    const size_t middle = cps.size() / 2;
+    size_t cut = middle;
+    for (size_t distance = 0; distance <= cps.size() / 4; ++distance) {
+        if (is_space(cps[middle + distance].code)) {
+            cut = middle + distance;
+            break;
+        }
+        if (is_space(cps[middle - distance].code)) {
+            cut = middle - distance;
+            break;
+        }
+    }
+    first = normalize_for_speech(text.substr(0, cps[cut].byte_offset));
+    second = normalize_for_speech(text.substr(cps[cut].byte_offset));
+    return !first.empty() && !second.empty();
 }
 
 }  // namespace utts::text

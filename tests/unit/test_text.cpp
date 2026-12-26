@@ -227,3 +227,83 @@ TEST_CASE("segment text is normalized") {
     REQUIRE(segments.size() == 1);
     CHECK(segments[0].text == "Tabs and \"quotes\" here.");
 }
+
+TEST_CASE("digits and spoken symbols use up the budget faster than letters") {
+    // 47 four-digit numbers are 235 characters, but several times as much speech.
+    std::string numbers;
+    for (int i = 0; i < 47; ++i) numbers += "1999 ";
+    SegmenterOptions options;
+    options.first_chunk_chars = 80;
+    options.max_chunk_chars = 240;
+    const auto segments = segment_text(numbers, options);
+    REQUIRE(segments.size() >= 5);
+    size_t total = 0;
+    for (size_t i = 0; i < segments.size(); ++i) {
+        size_t count = 0;
+        for (size_t pos = 0; (pos = segments[i].text.find("1999", pos)) != std::string::npos; pos += 4) ++count;
+        CAPTURE(i);
+        CHECK(count >= 1);
+        CHECK(count <= (i == 0 ? 3u : 10u));  // "1999 " costs 25: three fit in 80, nine or ten in 240
+        total += count;
+    }
+    CHECK(total == 47);  // nothing lost
+
+    // The same length in letters still fits in two segments.
+    std::string words;
+    for (int i = 0; i < 47; ++i) words += "word ";
+    CHECK(segment_text(words, options).size() == 2);
+
+    // Symbols that are read out as words count extra too.
+    const std::string prices = "$1 & $2 & $3 & $4 & $5 & $6 & $7 & $8 & $9 & $1 & $2 & $3 & $4 & $5 & $6";
+    CHECK(segment_text(prices, options).size() >= 3);
+    CHECK(word_characters(numbers) == [&] {
+        std::string joined;
+        for (const Segment & segment : segments) joined += word_characters(segment.text);
+        return joined;
+    }());
+}
+
+TEST_CASE("a single run of digits with no spaces is still cut to the budget") {
+    const std::string digits(300, '7');
+    SegmenterOptions options;
+    options.first_chunk_chars = 60;
+    options.max_chunk_chars = 120;
+    const auto segments = segment_text(digits, options);
+    size_t total = 0;
+    for (size_t i = 0; i < segments.size(); ++i) {
+        CAPTURE(i);
+        CHECK(segments[i].text.size() <= (i == 0 ? 10u : 20u));  // 6 per digit
+        CHECK_FALSE(segments[i].text.empty());
+        total += segments[i].text.size();
+    }
+    CHECK(total == 300);
+}
+
+TEST_CASE("split_in_two cuts at the whitespace nearest the middle") {
+    std::string first, second;
+    REQUIRE(split_in_two("one two three four five six", first, second));
+    CHECK(first == "one two three");
+    CHECK(second == "four five six");
+
+    // No whitespace in the middle half: cut between two characters.
+    REQUIRE(split_in_two("abcdefghijklmnop", first, second));
+    CHECK(first == "abcdefgh");
+    CHECK(second == "ijklmnop");
+    REQUIRE(split_in_two("a bcdefghijklmnopqrstuvwxy z", first, second));
+    CHECK(first + second == "a bcdefghijklmnopqrstuvwxy z");
+    CHECK(first.size() == 14);
+
+    // Multi-byte characters are never cut in half.
+    REQUIRE(split_in_two("ñandúñandúñandúñandú", first, second));
+    CHECK(first == "ñandúñandú");
+    CHECK(second == "ñandúñandú");
+    REQUIRE(split_in_two("这个极其复杂的基础设施仍然正常运转", first, second));
+    CHECK(first + second == "这个极其复杂的基础设施仍然正常运转");
+    CHECK(count_code_points(first) == 8);
+
+    // Too short to be worth splitting.
+    CHECK_FALSE(split_in_two("", first, second));
+    CHECK_FALSE(split_in_two("boom.", first, second));
+    CHECK_FALSE(split_in_two("1234567", first, second));
+    CHECK(split_in_two("12345678", first, second));
+}

@@ -333,7 +333,7 @@ TEST_CASE("ipc: several clients are served at once and share one loaded model") 
 TEST_CASE("ipc: a long text streams completely") {
     IpcFixture t;
     std::string text;
-    for (int i = 0; i < 300; ++i) text += "Sentence " + std::to_string(i) + " keeps the stream going. ";
+    for (int i = 0; i < 300; ++i) text += "This sentence keeps the stream going. ";  // one segment each
     const auto client = t.connect();
     Received received;
     const json stats = client->synthesize({{"text", text}}, received.handlers());

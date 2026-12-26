@@ -37,10 +37,12 @@ struct Segment {
     std::string text;   // normalized text to synthesize
 };
 
+// Budgets are in characters of ordinary text. Digits and symbols that are read out as words
+// ("7", "%", "@") count several times over, because they stand for that much more speech.
 struct SegmenterOptions {
-    // Code-point budget of the first segment. Kept short so audio starts quickly.
+    // Budget of the first segment. Kept short so audio starts quickly.
     size_t first_chunk_chars = 80;
-    // Code-point budget once warmed up; the budget doubles from first_chunk_chars up to this.
+    // Budget once warmed up; it doubles from first_chunk_chars up to this.
     size_t max_chunk_chars = 240;
 };
 
@@ -48,5 +50,10 @@ struct SegmenterOptions {
 // budget are cut at clause punctuation, then at whitespace, then hard. Segments are contiguous
 // and cover every non-blank part of the input in order.
 std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions & options = {});
+
+// Splits `text` into two non-empty parts near its middle, at whitespace when there is any in the
+// middle half and between two characters otherwise. Returns false when the text is too short to
+// be worth splitting. Used to retry a segment the engine rejected as too long.
+bool split_in_two(std::string_view text, std::string & first, std::string & second);
 
 }  // namespace utts::text
