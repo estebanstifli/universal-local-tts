@@ -221,6 +221,10 @@ if(UTTS_BUILD_SERVICE)
         COMMENT "Staging model catalog and API description")
 endif()
 
+if(UTTS_BUILD_DESKTOP)
+    add_subdirectory(apps/desktop)
+endif()
+
 if(UTTS_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

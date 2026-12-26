@@ -1,0 +1,203 @@
+#include "main_window.h"
+
+#include <QAction>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMenuBar>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSlider>
+#include <QScrollBar>
+#include <QStatusBar>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextEdit>
+#include <QTextLayout>
+#include <QVBoxLayout>
+
+#include <cmath>
+
+#include "../settings.h"
+#include "../voices.h"
+#include "icons.h"
+
+namespace utts::reader {
+
+namespace {
+
+int slider_from_speed(double speed) { return static_cast<int>(std::lround(speed * 100)); }
+
+}  // namespace
+
+MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalog & voices, QWidget * parent)
+    : QMainWindow(parent), actions_(actions), settings_(settings), voices_(voices) {
+    setWindowTitle(tr("Universal TTS Reader"));
+    setWindowIcon(appIcon());
+    resize(720, 520);
+
+    auto * const central = new QWidget(this);
+    auto * const layout = new QVBoxLayout(central);
+
+    editor_ = new QPlainTextEdit(central);
+    editor_->setAccessibleName(tr("Text to read"));
+    editor_->setPlaceholderText(tr("Type or paste the text to read here, or open a text file."));
+    editor_->setTabChangesFocus(true);
+
+    auto * const voice_label = new QLabel(tr("&Voice:"), central);
+    voice_ = new QComboBox(central);
+    voice_->setAccessibleName(tr("Voice"));
+    voice_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    voice_->setMinimumContentsLength(18);
+    voice_label->setBuddy(voice_);
+
+    auto * const speed_label = new QLabel(tr("&Speed:"), central);
+    speed_ = new QSlider(Qt::Horizontal, central);
+    speed_->setAccessibleName(tr("Reading speed"));
+    speed_->setRange(slider_from_speed(Settings::kMinSpeed), slider_from_speed(Settings::kMaxSpeed));
+    speed_->setSingleStep(10);
+    speed_->setPageStep(25);
+    speed_->setFixedWidth(160);
+    speed_label->setBuddy(speed_);
+    speed_label_ = new QLabel(central);
+    speed_label_->setMinimumWidth(speed_label_->fontMetrics().horizontalAdvance(QStringLiteral("0.00x")) + 4);
+
+    read_ = new QPushButton(tr("&Read"), central);
+    read_->setToolTip(tr("Read the selected part of the text, or all of it"));
+    read_->setDefault(true);
+    pause_ = new QPushButton(tr("&Pause"), central);
+    stop_ = new QPushButton(tr("S&top"), central);
+
+    auto * const controls = new QHBoxLayout;
+    controls->addWidget(voice_label);
+    controls->addWidget(voice_, 1);
+    controls->addSpacing(12);
+    controls->addWidget(speed_label);
+    controls->addWidget(speed_);
+    controls->addWidget(speed_label_);
+    controls->addStretch(1);
+    controls->addWidget(read_);
+    controls->addWidget(pause_);
+    controls->addWidget(stop_);
+
+    layout->addWidget(editor_, 1);
+    layout->addLayout(controls);
+    setCentralWidget(central);
+
+    state_ = new QLabel(this);
+    statusBar()->addPermanentWidget(state_);
+
+    QMenu * const file = menuBar()->addMenu(tr("&File"));
+    file->addAction(actions.open_file);
+    file->addAction(actions.export_wav);
+    file->addSeparator();
+    file->addAction(actions.quit);
+    QMenu * const reading = menuBar()->addMenu(tr("&Reading"));
+    reading->addAction(actions.read_text);
+    reading->addAction(actions.read_clipboard);
+    reading->addAction(actions.read_selection);
+    reading->addSeparator();
+    reading->addAction(actions.pause);
+    reading->addAction(actions.stop);
+    reading->addAction(actions.previous);
+    reading->addAction(actions.next);
+    QMenu * const tools = menuBar()->addMenu(tr("&Tools"));
+    tools->addAction(actions.history);
+    tools->addAction(actions.settings);
+    QMenu * const help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(actions.about);
+    help->addAction(actions.about_qt);
+
+    connect(read_, &QPushButton::clicked, actions.read_text, &QAction::trigger);
+    connect(pause_, &QPushButton::clicked, actions.pause, &QAction::trigger);
+    connect(stop_, &QPushButton::clicked, actions.stop, &QAction::trigger);
+    connect(voice_, &QComboBox::activated, this, [this](int index) { emit voiceChosen(voice_->itemData(index).toString()); });
+    connect(speed_, &QSlider::valueChanged, this, [this](int value) {
+        speed_label_->setText(QStringLiteral("%1x").arg(value / 100.0, 0, 'f', 2));
+    });
+    // The speed is applied when the slider is let go, not for every step on the way.
+    connect(speed_, &QSlider::sliderReleased, this, [this] { emit speedChosen(speed_->value() / 100.0); });
+    connect(speed_, &QSlider::actionTriggered, this, [this](int action) {
+        if (action == QAbstractSlider::SliderMove) return;  // dragging: wait for the release
+        emit speedChosen(speed_->sliderPosition() / 100.0);
+    });
+    connect(&voices_, &VoiceCatalog::changed, this, &MainWindow::syncControls);
+
+    syncControls();
+    setState(Reader::State::Idle);
+    editor_->setFocus();
+}
+
+QString MainWindow::text() const { return editor_->toPlainText(); }
+
+QString MainWindow::textToRead(qsizetype * start) const {
+    const QTextCursor cursor = editor_->textCursor();
+    if (start) *start = cursor.hasSelection() ? cursor.selectionStart() : 0;
+    if (!cursor.hasSelection()) return editor_->toPlainText();
+    QString selected = cursor.selectedText();
+    selected.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    return selected;
+}
+
+void MainWindow::setText(const QString & text) {
+    clearHighlight();
+    editor_->setPlainText(text);
+}
+
+void MainWindow::setState(Reader::State state) {
+    const bool active = state != Reader::State::Idle;
+    const bool paused = state == Reader::State::Paused;
+    pause_->setEnabled(active);
+    pause_->setText(paused ? tr("&Resume") : tr("&Pause"));
+    stop_->setEnabled(active);
+    switch (state) {
+    case Reader::State::Idle: state_->setText(tr("Ready")); break;
+    case Reader::State::Starting: state_->setText(tr("Preparing...")); break;
+    case Reader::State::Speaking: state_->setText(tr("Reading")); break;
+    case Reader::State::Paused: state_->setText(tr("Paused")); break;
+    }
+    if (!active) clearHighlight();
+}
+
+void MainWindow::highlight(qsizetype offset, qsizetype length) {
+    QTextCursor cursor(editor_->document());
+    cursor.setPosition(static_cast<int>(qMin<qsizetype>(offset, editor_->document()->characterCount() - 1)));
+    cursor.setPosition(static_cast<int>(qMin<qsizetype>(offset + length, editor_->document()->characterCount() - 1)),
+                       QTextCursor::KeepAnchor);
+    QTextEdit::ExtraSelection selection;
+    selection.cursor = cursor;
+    selection.format.setBackground(palette().color(QPalette::Highlight));
+    selection.format.setForeground(palette().color(QPalette::HighlightedText));
+    editor_->setExtraSelections({selection});
+    // Keeps the sentence in view without moving the user's own cursor: the view is scrolled by
+    // hand. The scroll bar of this widget counts lines of text.
+    if (!editor_->viewport()->rect().contains(editor_->cursorRect(cursor))) {
+        QTextCursor first(editor_->document());
+        first.setPosition(cursor.selectionStart());
+        const QTextBlock block = first.block();
+        int line = block.firstLineNumber();
+        if (block.layout()) line += block.layout()->lineForTextPosition(first.positionInBlock()).lineNumber();
+        editor_->verticalScrollBar()->setValue(qMax(0, line - 1));
+    }
+}
+
+void MainWindow::clearHighlight() { editor_->setExtraSelections({}); }
+
+void MainWindow::showStatus(const QString & message, int milliseconds) { statusBar()->showMessage(message, milliseconds); }
+
+void MainWindow::syncControls() {
+    voices_.fill(voice_, settings_.voice());
+    const QSignalBlocker blocker(speed_);
+    speed_->setValue(slider_from_speed(settings_.speed()));
+    speed_label_->setText(QStringLiteral("%1x").arg(settings_.speed(), 0, 'f', 2));
+}
+
+// Closing the window does not end the application: it stays in the notification area, where
+// "Quit" does.
+void MainWindow::closeEvent(QCloseEvent * event) {
+    hide();
+    event->ignore();
+}
+
+}  // namespace utts::reader

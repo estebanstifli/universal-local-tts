@@ -1,0 +1,82 @@
+// The application's ordinary window: a text box to type or paste into, the reading controls and
+// the menus. Everything the floating player offers is here too, reachable from the keyboard.
+#pragma once
+
+#include <QMainWindow>
+
+#include "../reader.h"
+
+class QAction;
+class QComboBox;
+class QLabel;
+class QPlainTextEdit;
+class QPushButton;
+class QSlider;
+
+namespace utts::reader {
+
+class Settings;
+class VoiceCatalog;
+
+// The actions shared by this window's menus and the notification area menu. Owned by the App.
+struct Actions {
+    QAction * read_selection = nullptr;
+    QAction * read_clipboard = nullptr;
+    QAction * open_file = nullptr;
+    QAction * read_text = nullptr;  // what is typed in this window
+    QAction * pause = nullptr;
+    QAction * stop = nullptr;
+    QAction * previous = nullptr;
+    QAction * next = nullptr;
+    QAction * export_wav = nullptr;
+    QAction * show_window = nullptr;
+    QAction * history = nullptr;
+    QAction * settings = nullptr;
+    QAction * about = nullptr;
+    QAction * about_qt = nullptr;
+    QAction * quit = nullptr;
+};
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    MainWindow(const Actions & actions, Settings & settings, VoiceCatalog & voices, QWidget * parent = nullptr);
+
+    // The selected part of the text, or all of it when nothing is selected. `start` receives
+    // where that part begins in the whole text.
+    QString textToRead(qsizetype * start = nullptr) const;
+    QString text() const;
+    void setText(const QString & text);
+
+    void setState(Reader::State state);
+    // Marks the sentence being read; positions as QString counts them. Only meaningful while the
+    // text in the box is the text being read.
+    void highlight(qsizetype offset, qsizetype length);
+    void clearHighlight();
+    void showStatus(const QString & message, int milliseconds = 6000);
+    // Voice and speed as the settings have them.
+    void syncControls();
+
+signals:
+    void voiceChosen(const QString & voice);
+    void speedChosen(double speed);
+
+protected:
+    void closeEvent(QCloseEvent * event) override;
+
+private:
+    const Actions & actions_;
+    Settings & settings_;
+    VoiceCatalog & voices_;
+    QPlainTextEdit * editor_ = nullptr;
+    QComboBox * voice_ = nullptr;
+    QSlider * speed_ = nullptr;
+    QLabel * speed_label_ = nullptr;
+    QPushButton * read_ = nullptr;
+    QPushButton * pause_ = nullptr;
+    QPushButton * stop_ = nullptr;
+    QLabel * state_ = nullptr;
+};
+
+}  // namespace utts::reader
