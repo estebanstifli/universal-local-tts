@@ -10,6 +10,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# Shared libraries export only what is marked for export (the SDK's C API).
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -148,6 +152,7 @@ if(UTTS_BUILD_SERVICE)
     add_subdirectory(api/common)
 endif()
 add_subdirectory(api/ipc)
+add_subdirectory(sdk)
 add_subdirectory(platform/audio-out)
 add_subdirectory(apps/cli)
 
