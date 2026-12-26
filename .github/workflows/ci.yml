@@ -109,6 +109,17 @@ jobs:
         if: runner.os != 'Windows'
         run: sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
 
+      # The real utts-service, run the way a user runs it: command line, REST, access rules,
+      # single instance, clean stop.
+      - name: End-to-end smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke.ps1 -ModelsDir (Join-Path $PWD models)
+
+      - name: End-to-end smoke test (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh scripts/smoke.sh --models-dir "$PWD/models"
+
       # The integration tests report what they measured (load time, first audio, speed, memory).
       # ctest only shows it when a test fails, and these runners are the only macOS machine.
       - name: Show the measurements
