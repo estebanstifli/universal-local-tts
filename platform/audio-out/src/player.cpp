@@ -2,9 +2,11 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "utts/core/error.h"
@@ -27,8 +29,10 @@
 namespace utts::audio_out {
 
 struct Player::Impl {
+    ma_context context{};
+    bool has_context = false;  // only when a backend was asked for by name
     ma_device device{};
-    bool opened = false;
+    std::atomic<bool> opened{false};  // read by any thread; opened and closed by one
     int sample_rate = 0;
     int channels = 1;
     size_t max_buffer_samples = 0;
@@ -89,6 +93,23 @@ void Player::open(int sample_rate, int channels, int max_buffer_ms) {
     impl.paused.store(false);
     impl.played_frames.store(0);
 
+    // UTTS_AUDIO_BACKEND=null plays into miniaudio's null device: everything runs at the pace of
+    // a real device and nothing is heard. For tests, and for machines without a sound card.
+    ma_context * context = nullptr;
+    const char * const backend = std::getenv("UTTS_AUDIO_BACKEND");
+    if (backend && std::string(backend) == "null") {
+        const ma_backend backends[] = {ma_backend_null};
+        if (ma_context_init(backends, 1, nullptr, &impl.context) != MA_SUCCESS) {
+            throw Error(ErrorCode::IoError, "cannot open the null audio backend");
+        }
+        impl.has_context = true;
+        context = &impl.context;
+    }
+    const auto drop_context = [&impl] {
+        if (impl.has_context) ma_context_uninit(&impl.context);
+        impl.has_context = false;
+    };
+
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_s16;
     config.playback.channels = static_cast<ma_uint32>(impl.channels);
@@ -96,11 +117,13 @@ void Player::open(int sample_rate, int channels, int max_buffer_ms) {
     config.dataCallback = &Impl::callback;
     config.pUserData = &impl;
     config.performanceProfile = ma_performance_profile_conservative;  // speech does not need low latency
-    if (ma_device_init(nullptr, &config, &impl.device) != MA_SUCCESS) {
+    if (ma_device_init(context, &config, &impl.device) != MA_SUCCESS) {
+        drop_context();
         throw Error(ErrorCode::IoError, "cannot open the default audio output device");
     }
     if (ma_device_start(&impl.device) != MA_SUCCESS) {
         ma_device_uninit(&impl.device);
+        drop_context();
         throw Error(ErrorCode::IoError, "cannot start the audio output device");
     }
     impl.opened = true;
@@ -171,6 +194,8 @@ void Player::close() {
     if (!impl.opened) return;
     stop();
     ma_device_uninit(&impl.device);
+    if (impl.has_context) ma_context_uninit(&impl.context);
+    impl.has_context = false;
     impl.opened = false;
 }
 
