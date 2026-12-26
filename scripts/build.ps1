@@ -10,6 +10,8 @@ param(
     [ValidateSet('Release', 'RelWithDebInfo', 'Debug')][string]$Config = 'Release',
     [string]$AudioCppRoot = '',
     [string]$ModelsDir = '',
+    # Build the Qt 6 desktop application (utts-reader). -QtDir is the Qt to build it with, for
+    # example C:\Qt\6.8.3\msvc2022_64; without it, the one install-qt.ps1 downloads is used.
     [string]$QtDir = '',
     [switch]$Desktop,
     # Also build the SAPI 5 engine DLLs (64-bit and 32-bit) and put them next to the binaries.
@@ -36,6 +38,15 @@ function Resolve-ForCMake([string]$path) {
 }
 if ($AudioCppRoot) { $cmakeArgs += "-DUTTS_AUDIOCPP_ROOT=$(Resolve-ForCMake $AudioCppRoot)" }
 if ($ModelsDir) { $cmakeArgs += "-DUTTS_TEST_MODELS_DIR=$(Resolve-ForCMake $ModelsDir)" }
+# Without -QtDir, the desktop application is built with the Qt that install-qt.ps1 downloaded.
+if ($Desktop -and -not $QtDir) {
+    $QtDir = Get-ChildItem (Join-Path $repo 'build\tools\qt') -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName 'msvc2022_64' } |
+        Where-Object { Test-Path (Join-Path $_ 'bin\Qt6Widgets.dll') } |
+        Select-Object -First 1
+    if (-not $QtDir) { Write-Host 'No Qt in build\tools\qt (scripts\install-qt.ps1 downloads it): leaving it to CMake to find one.' }
+}
 if ($QtDir) { $cmakeArgs += "-DCMAKE_PREFIX_PATH=$QtDir" }
 if ($Desktop) { $cmakeArgs += '-DUTTS_BUILD_DESKTOP=ON' }
 $cmakeArgs += "-DUTTS_BUILD_SERVICE=$(if ($NoService) { 'OFF' } else { 'ON' })"

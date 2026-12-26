@@ -100,10 +100,27 @@ jobs:
         if: steps.model.outputs.cache-hit != 'true'
         run: python3 scripts/fetch_model.py --models-dir models
 
+      # Qt for the desktop application, which so far exists for Windows only.
+      - name: Restore Qt (Windows)
+        if: runner.os == 'Windows'
+        id: qt
+        uses: actions/cache@v6
+        with:
+          path: build/tools/qt
+          key: qt-${{ runner.os }}-${{ hashFiles('scripts/install-qt.ps1') }}
+
+      - name: Download Qt (Windows)
+        if: runner.os == 'Windows' && steps.qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/install-qt.ps1
+
+      # Includes utts-reader and its tests: the reader against the service built here, with the
+      # audio going to a silent device, and the shortcuts, the clipboard and the capture of the
+      # selected text on the runner's own desktop.
       - name: Build and test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/build.ps1 -Test -AudioCppRoot build/engine -ModelsDir models
+        run: ./scripts/build.ps1 -Test -Desktop -AudioCppRoot build/engine -ModelsDir models
 
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
@@ -140,4 +157,4 @@ jobs:
       - name: Show the measurements
         if: always()
         shell: bash
-        run: grep -h "MESSAGE" build/*/Testing/Temporary/LastTest.log || true
+        run: grep -hE "MESSAGE|registered for the tests|not usable here" build/*/Testing/Temporary/LastTest.log || true
