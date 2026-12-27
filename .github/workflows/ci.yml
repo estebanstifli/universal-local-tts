@@ -167,7 +167,9 @@ jobs:
       # or a part of Windows. It is then installed, used and removed on this throwaway machine:
       # unattended, with the models moved to another drive and an installation for all users
       # (the job already runs as administrator), and through its wizard, page by page, on a
-      # desktop of its own. The installer and the pictures of the wizard are kept with the run.
+      # desktop of its own: to the end, with the download skipped with its button, and with a
+      # download that cannot work. The installer and the pictures of the wizard are kept with
+      # the run.
       - name: Restore Inno Setup (Windows)
         if: runner.os == 'Windows'
         id: innosetup
@@ -205,6 +207,10 @@ jobs:
         run: |
           $installer = (Get-Item build/package/UniversalLocalTTS-*-setup.exe).FullName
           ./tests/packaging/drive-installer.ps1 -Installer $installer -WorkDir (Join-Path $env:RUNNER_TEMP 'utts-wizard') -Pictures build/package/wizard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/packaging/drive-installer.ps1 -Installer $installer -WorkDir (Join-Path $env:RUNNER_TEMP 'utts-wizard-skip') -Pictures build/package/wizard-skip -SkipDownload
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/packaging/drive-installer.ps1 -Installer $installer -WorkDir (Join-Path $env:RUNNER_TEMP 'utts-wizard-fail') -Pictures build/package/wizard-fail -FailDownload
 
       - name: Keep the installer and the pictures of its wizard (Windows)
         if: runner.os == 'Windows' && always()
@@ -214,6 +220,8 @@ jobs:
           path: |
             build/package/UniversalLocalTTS-*-setup.exe
             build/package/wizard
+            build/package/wizard-skip
+            build/package/wizard-fail
           if-no-files-found: warn
           retention-days: 14
 
