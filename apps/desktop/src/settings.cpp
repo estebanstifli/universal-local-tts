@@ -2,7 +2,15 @@
 
 #include <algorithm>
 
+#include <QDir>
+#include <QStandardPaths>
+
 namespace utts::reader {
+
+QString defaultDataDir() {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .filePath(QStringLiteral("UniversalTTS/Reader"));
+}
 
 namespace {
 

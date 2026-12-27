@@ -10,10 +10,10 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMessageBox>
-#include <QStandardPaths>
 
 #include "app.h"
 #include "platform/native_events.h"
+#include "settings.h"
 #include "ui/icons.h"
 
 int main(int argc, char ** argv) {
@@ -28,7 +28,7 @@ int main(int argc, char ** argv) {
     QApplication::setQuitOnLastWindowClosed(false);
 
     QStringList arguments = QCoreApplication::arguments().mid(1);
-    QString data_dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QString data_dir = utts::reader::defaultDataDir();
     const qsizetype option = arguments.indexOf(QStringLiteral("--data-dir"));
     if (option >= 0 && option + 1 < arguments.size()) {
         data_dir = arguments.at(option + 1);

@@ -9,6 +9,11 @@
 
 namespace utts::reader {
 
+// Where the settings and the history are kept unless --data-dir says otherwise. On Windows it is
+// %LOCALAPPDATA%\UniversalTTS\Reader: next to the service's folder, and outside the roaming
+// profile, so the texts that were read do not travel to other machines.
+QString defaultDataDir();
+
 // The actions that have a system-wide keyboard shortcut. The values are the ids the shortcuts
 // are registered with.
 enum class Shortcut { ReadSelection = 1, PauseResume = 2, Stop = 3 };

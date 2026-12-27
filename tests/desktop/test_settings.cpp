@@ -17,6 +17,13 @@ QString settings_file() { return QDir(desktoptest::temp_dir()).filePath(QStringL
 
 }  // namespace
 
+TEST_CASE("settings: the data folder is in the local profile, next to the service's") {
+    const QString local = QDir::cleanPath(QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")));
+    REQUIRE(!local.isEmpty());
+    const QString expected = local + QStringLiteral("/UniversalTTS/Reader");
+    CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
+}
+
 TEST_CASE("settings: a new file gives the documented defaults") {
     const Settings settings(settings_file());
     CHECK(settings.voice().isEmpty());
