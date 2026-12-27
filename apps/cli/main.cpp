@@ -153,7 +153,7 @@ void print_voices(const json & result) {
 
 void print_models(const json & result) {
     std::printf("%s%s%s%s%s%s\n", pad("MODEL", 16).c_str(), pad("STATE", 14).c_str(), pad("SIZE", 9).c_str(),
-                pad("VOICES", 7).c_str(), pad("LICENSE", 14).c_str(), "NAME");
+                pad("VOICES", 7).c_str(), pad("LICENSE", 23).c_str(), "NAME");
     for (const auto & model : result["models"]) {
         const std::string state = model.value("loaded", false)      ? "loaded"
                                   : model.value("installed", false) ? "installed"
@@ -161,7 +161,7 @@ void print_models(const json & result) {
         std::printf("%s%s%s%s%s%s%s\n", pad(model.value("id", ""), 16).c_str(), pad(state, 14).c_str(),
                     pad(megabytes(model.value("download_bytes", 0.0) / 1e6), 9).c_str(),
                     pad(std::to_string(model.value("voice_count", 0)), 7).c_str(),
-                    pad(model["license"].value("spdx", ""), 14).c_str(), model.value("name", "").c_str(),
+                    pad(model["license"].value("spdx", ""), 23).c_str(), model.value("name", "").c_str(),
                     model.value("default", false) ? "  (default)" : "");
     }
 }
@@ -390,7 +390,14 @@ int pull(const Options & options) {
         for (const json & entry : listed.value("models", json::array())) {
             if (entry.value("id", "") != id) continue;
             source = entry.value("source", "");
-            license = entry.value("license", json::object()).value("spdx", "");
+            const json terms = entry.value("license", json::object());
+            license = terms.value("spdx", "");
+            // A license that is not simply permissive says so here, with where to read it.
+            const std::string commercial = terms.value("commercial_use", "");
+            if (!license.empty() && commercial != "yes") {
+                license += commercial == "no" ? ", no commercial use" : commercial == "conditional" ? ", commercial use with conditions" : "";
+                if (!terms.value("url", "").empty()) license += ": " + terms.value("url", "");
+            }
         }
         std::printf("downloading %s (%s)%s%s\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str(),
                     source.empty() ? "" : " from ", source.c_str());

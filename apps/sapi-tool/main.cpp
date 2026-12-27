@@ -168,7 +168,12 @@ std::vector<VoiceSpec> voices_from_service(const Selection & selection) {
         spec.description = spec.name + L" - " + language_display_name(language);
         const std::string gender = lower(voice->gender);
         spec.gender = gender == "female" ? L"Female" : gender == "male" ? L"Male" : L"";
-        const LCID lcid = LocaleNameToLCID(language.c_str(), 0);
+        // SAPI voices carry the locale of a place. A tag that names only a language, as a voice
+        // that is not of any one country has, becomes that language's usual locale: es, es-ES.
+        wchar_t specific[LOCALE_NAME_MAX_LENGTH] = L"";
+        const bool neutral = language.find_first_of(L"-_") == std::wstring::npos;
+        const bool resolved = neutral && ResolveLocaleName(language.c_str(), specific, LOCALE_NAME_MAX_LENGTH) > 0 && specific[0];
+        const LCID lcid = LocaleNameToLCID(resolved ? specific : language.c_str(), 0);
         spec.language = lcid != 0 && lcid != LOCALE_CUSTOM_UNSPECIFIED ? lcid : 0x409;
         spec.sample_rate = model.sample_rate;
         spec.version = wide_from_utf8(UTTS_VERSION_STRING);
@@ -176,6 +181,20 @@ std::vector<VoiceSpec> voices_from_service(const Selection & selection) {
     }
     utts_voice_list_free(voice_list);
     utts_disconnect(client);
+
+    // Programs choose a voice by its name. A voice the service lists once for each language it
+    // speaks has the same name every time, so those get their language added.
+    std::map<std::wstring, int> uses;
+    for (const VoiceSpec & voice : voices) ++uses[voice.name];
+    for (VoiceSpec & voice : voices) {
+        if (uses[voice.name] < 2) continue;
+        wchar_t language[128] = L"";
+        if (GetLocaleInfoW(voice.language, LOCALE_SENGLISHLANGUAGENAME, language, 128) > 0) {
+            voice.name += std::wstring(L" ") + language;
+        } else {
+            voice.name += L" " + voice.voice;
+        }
+    }
     return voices;
 }
 
