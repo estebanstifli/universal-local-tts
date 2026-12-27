@@ -80,7 +80,8 @@
         "notes": "Supertone publishes the model under the BigScience OpenRAIL-M license: it may be used, also commercially, except for the uses its Attachment A lists as restricted, and those restrictions pass on with the model and with what is made from it. Read the license before using it."
       },
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "max_chunk_chars": 240,
       "max_chunk_chars_by_language": {
@@ -126,7 +127,8 @@
         "notes": "Model weights are Apache-2.0. Phonemization uses eSpeak-ng (GPL-3.0-or-later), which ships with the engine library."
       },
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "max_chunk_chars": 240,
       "memory": {
@@ -209,7 +211,8 @@
         "notes": "Model weights and the default voice are Apache-2.0."
       },
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "max_chunk_chars": 240,
       "memory": {

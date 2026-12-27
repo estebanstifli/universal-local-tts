@@ -485,7 +485,8 @@
         "vi"
       ],
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "capabilities": {
         "streaming": true,
@@ -3032,7 +3033,8 @@
         "en-US"
       ],
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "capabilities": {
         "streaming": false,
@@ -3141,7 +3143,8 @@
         "en-US"
       ],
       "backends": [
-        "cpu"
+        "cpu",
+        "cuda"
       ],
       "capabilities": {
         "streaming": true,
