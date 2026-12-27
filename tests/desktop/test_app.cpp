@@ -714,6 +714,7 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
     CHECK(computer->text().contains(QLatin1String("processor core")));
     CHECK(computer->text().contains(QLatin1String("of memory")));
     CHECK(computer->text().contains(QLatin1String("The speech service holds")));
+    CHECK(computer->text().contains(QLatin1String("No model is in memory.")));
     if (store.settings().engine_backends == QStringList{QStringLiteral("cpu")}) {
         // An engine without GPU support offers nothing it cannot do, and says why.
         CHECK(backend->count() == 1);
@@ -817,6 +818,82 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
         utts::sdk::Client client;
         CHECK(QJsonDocument::fromJson(QByteArray::fromStdString(client.call("config"))).object().value(QLatin1String("threads")).toInt() == 5);
     }
+}
+
+TEST_CASE("app: the settings say which model is in memory and what it runs on, and move it to the graphics card") {
+    NEEDS_SERVICE();
+    TestApp app;
+    ModelStore & store = app->models();
+    SettingsDialog dialog(app->settings(), app->voices(), store);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    auto * const backend = dialog.findChild<QComboBox *>(QStringLiteral("engine_backend"));
+    auto * const backend_note = dialog.findChild<QLabel *>(QStringLiteral("engine_backend_note"));
+    auto * const device = dialog.findChild<QSpinBox *>(QStringLiteral("engine_device"));
+    auto * const computer = dialog.findChild<QLabel *>(QStringLiteral("engine_computer"));
+    auto * const buttons = dialog.findChild<QDialogButtonBox *>();
+    REQUIRE(backend != nullptr);
+    REQUIRE(backend_note != nullptr);
+    REQUIRE(device != nullptr);
+    REQUIRE(computer != nullptr);
+    REQUIRE(buttons != nullptr);
+    QPushButton * const apply = buttons->button(QDialogButtonBox::Apply);
+
+    utts::sdk::Client client;
+    client.unload_model();
+    // Asks the service again and waits for its answer.
+    const auto refresh = [&] {
+        desktoptest::Spy<> news(&store, &ModelStore::changed);
+        store.refresh();
+        return wait_until([&] { return news.count() > 0; }, kPatience);
+    };
+    REQUIRE(refresh());
+    REQUIRE(store.hasSettings());
+    REQUIRE(store.defaultModel() != nullptr);
+    const QString name = store.defaultModel()->name;
+    CHECK(store.settings().backend == QLatin1String("cpu"));
+    CHECK(computer->text().contains(QLatin1String("No model is in memory.")));
+
+    client.load_model(store.defaultModel()->id.toStdString());
+    REQUIRE(refresh());
+    CHECK(computer->text().contains(QStringLiteral("In memory: %1 on the processor.").arg(name)));
+
+    const QStringList engine_backends = store.settings().engine_backends;
+    if (!engine_backends.contains(QLatin1String("cuda"))) {
+        MESSAGE("this engine library has no CUDA backend: the model was only seen on the processor");
+        return;
+    }
+    // An engine built for the graphics card offers it, and the best it finds, and needs no note.
+    CHECK(backend->count() == engine_backends.size() + 1);
+    CHECK(backend->findData(QStringLiteral("best")) >= 0);
+    CHECK(backend_note->isHidden());
+    CHECK_FALSE(device->isEnabled());
+    backend->setCurrentIndex(backend->findData(QStringLiteral("cuda")));
+    CHECK(backend->currentText() == QLatin1String("NVIDIA graphics card (CUDA)"));
+    CHECK(device->isEnabled());
+    apply->click();
+    REQUIRE(wait_until([&] { return store.settings().backend == QLatin1String("cuda"); }, kPatience));
+    // The model that was on the processor left the memory; the next time it is on the card.
+    CHECK(computer->text().contains(QLatin1String("No model is in memory.")));
+    client.load_model(store.defaultModel()->id.toStdString());
+    REQUIRE(refresh());
+    CHECK(computer->text().contains(QStringLiteral("In memory: %1 on the NVIDIA graphics card.").arg(name)));
+    MESSAGE(computer->text().toStdString());
+
+    // A card that is not there: the service says so in its log and uses the processor, and the
+    // page shows what happened and not what was asked for.
+    device->setValue(63);
+    apply->click();
+    REQUIRE(wait_until([&] { return store.settings().device == 63; }, kPatience));
+    client.load_model(store.defaultModel()->id.toStdString());
+    REQUIRE(refresh());
+    CHECK(computer->text().contains(QStringLiteral("In memory: %1 on the processor.").arg(name)));
+
+    // Left as it was found, for the tests that follow.
+    backend->setCurrentIndex(backend->findData(QStringLiteral("cpu")));
+    device->setValue(0);
+    apply->click();
+    REQUIRE(wait_until([&] { return store.settings().backend == QLatin1String("cpu") && store.settings().device == 0; }, kPatience));
+    client.unload_model();
 }
 
 TEST_CASE("app: a model is downloaded from the window, stopped, continued, and deleted again") {

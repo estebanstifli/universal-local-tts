@@ -15,6 +15,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace utts::sdk {
 class Client;
@@ -73,6 +74,9 @@ struct EngineSettings {
     quint64 memory_mb = 0;        // of the computer
     quint64 memory_free_mb = 0;
     quint64 service_memory_mb = 0;  // what the service holds now
+    // The models in memory now, and the backend each one really runs on: (model id, backend).
+    // Not always the backend that was asked for; the service falls back to the processor.
+    QList<std::pair<QString, QString>> in_use;
 
     // The settings themselves, without what was only measured.
     bool sameSettings(const EngineSettings & other) const {

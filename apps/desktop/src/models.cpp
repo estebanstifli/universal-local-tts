@@ -57,6 +57,10 @@ EngineSettings settings_of(const QJsonObject & config, const QJsonObject & devic
         const QString name = gpu.value(QLatin1String("name")).toString();
         settings.gpus.append(dedicated_mb > 0 ? QStringLiteral("%1 (%2)").arg(name, dataSize(dedicated_mb * 1024 * 1024)) : name);
     }
+    for (const QJsonValue & value : devices.value(QLatin1String("in_use")).toArray()) {
+        const QJsonObject model = value.toObject();
+        settings.in_use.append({model.value(QLatin1String("model")).toString(), model.value(QLatin1String("backend")).toString()});
+    }
     const QJsonObject system = memory.value(QLatin1String("system")).toObject();
     settings.memory_mb = bytes_of(system.value(QLatin1String("total_mb")));
     settings.memory_free_mb = bytes_of(system.value(QLatin1String("available_mb")));

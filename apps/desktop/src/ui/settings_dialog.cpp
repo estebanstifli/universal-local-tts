@@ -56,6 +56,16 @@ QString backend_name(const QString & id) {
     return id;
 }
 
+// The same in the middle of a sentence: "... on the processor".
+QString backend_in_a_sentence(const QString & id) {
+    if (id == QLatin1String("cpu")) return SettingsDialog::tr("the processor");
+    if (id == QLatin1String("cuda")) return SettingsDialog::tr("the NVIDIA graphics card");
+    if (id == QLatin1String("vulkan")) return SettingsDialog::tr("the graphics card (Vulkan)");
+    if (id == QLatin1String("metal")) return SettingsDialog::tr("Apple graphics");
+    if (id == QLatin1String("hip")) return SettingsDialog::tr("the AMD graphics card");
+    return id;
+}
+
 // Puts these items (text, data) into a combo box and selects one of them. A box that holds them
 // already is left as it is: news from the service does not close a list somebody has open.
 void set_items(QComboBox * combo, const QList<std::pair<QString, QString>> & items, const QString & current) {
@@ -398,6 +408,15 @@ void SettingsDialog::engineChanged() {
     QString text = computer.isEmpty() ? QString() : tr("This computer: %1.").arg(computer.join(QStringLiteral(", ")));
     if (!now.gpus.isEmpty()) text += QLatin1Char(' ') + tr("Graphics: %1.").arg(now.gpus.join(QStringLiteral(", ")));
     text += QLatin1Char(' ') + tr("The speech service holds %1 now.").arg(dataSize(now.service_memory_mb * 1024 * 1024));
+    // What a model really runs on is said here: when the backend asked for cannot be used, the
+    // service loads the model on the processor and goes on.
+    QStringList in_memory;
+    for (const auto & [id, backend] : now.in_use) {
+        const ModelEntry * const entry = models_.find(id);
+        in_memory.append(tr("%1 on %2").arg(entry ? entry->name : id, backend_in_a_sentence(backend)));
+    }
+    text += QLatin1Char(' ') + (in_memory.isEmpty() ? tr("No model is in memory.")
+                                                    : tr("In memory: %1.").arg(in_memory.join(QStringLiteral(", "))));
     engine_computer_->setText(text.trimmed());
     engine_file_->setText(now.file.isEmpty() ? tr("The service was started without a settings file: changes last until it stops.")
                                              : tr("Changes are kept in %1").arg(now.file));
