@@ -16,13 +16,17 @@ add_library(utts_core STATIC
     src/text/text.cpp
     src/audio/pcm.cpp
     src/models/catalog.cpp
+    src/models/downloader.cpp
+    src/models/sha256.cpp
     src/service/tts_service.cpp)
 
+# Model downloads use what the system brings: WinHTTP, or libcurl loaded when first needed.
 if(WIN32)
-    target_sources(utts_core PRIVATE src/platform/platform_win.cpp)
-    target_link_libraries(utts_core PRIVATE dxgi bcrypt psapi advapi32 shell32 ole32)
+    target_sources(utts_core PRIVATE src/platform/platform_win.cpp src/platform/http_win.cpp)
+    target_link_libraries(utts_core PRIVATE dxgi bcrypt psapi advapi32 shell32 ole32 winhttp)
 else()
-    target_sources(utts_core PRIVATE src/platform/platform_posix.cpp)
+    target_sources(utts_core PRIVATE src/platform/platform_posix.cpp src/platform/http_posix.cpp)
+    target_link_libraries(utts_core PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 target_link_libraries(utts_core

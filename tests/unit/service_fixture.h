@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "fake_engine.h"
+#include "fake_fetcher.h"
 #include "utts/core/models/catalog.h"
+#include "utts/core/models/sha256.h"
 #include "utts/core/platform/platform.h"
 #include "utts/core/service/tts_service.h"
 
@@ -20,18 +22,25 @@ namespace utts::test {
 
 using Kind = SynthesisJob::Kind;
 
-// A catalog with two installed models ("alpha", "beta") and one that is not ("ghost").
+// A catalog with two installed models ("alpha", "beta") and one that is not ("ghost"), which
+// can be downloaded from a server that only exists here: no test reaches the network.
 struct Fixture {
+    static constexpr const char * kGhostWeights = "ghost-weights";
+    static constexpr const char * kGhostUrl = "https://models.test/org/ghost/resolve/r1/ghost.bin";
+
     std::filesystem::path root;
     std::shared_ptr<Catalog> catalog;
     std::shared_ptr<FakeEngineState> state = std::make_shared<FakeEngineState>();
+    std::shared_ptr<FakeServer> downloads = std::make_shared<FakeServer>();
     std::unique_ptr<TtsService> service;
 
     explicit Fixture(ServiceConfig config = {}) {
         root = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
         std::filesystem::create_directories(root);
         for (const char * name : {"alpha.bin", "beta.bin"}) std::ofstream(root / name) << "weights";
-        catalog = Catalog::from_text(R"({
+        Sha256 ghost_digest;
+        ghost_digest.update(kGhostWeights, std::char_traits<char>::length(kGhostWeights));
+        catalog = Catalog::from_text(std::string(R"({
           "default_model": "alpha",
           "model_aliases": {"tts-1": ""},
           "models": [
@@ -46,14 +55,21 @@ struct Fixture {
              "max_chunk_chars": 40, "default_voice": "bob",
              "voices": [{"id": "bob", "language": "en-GB", "engine_language": "en-gb", "gender": "male"}]},
             {"id": "ghost", "family": "fake_ghost", "entry": "ghost.bin", "default_voice": "boo",
-             "voices": [{"id": "boo", "language": "en-US", "engine_language": "en-us"}]}
+             "voices": [{"id": "boo", "language": "en-US", "engine_language": "en-us"}],
+             "download": {"repo": "org/ghost", "revision": "r1", "files": [
+               {"repo_path": "ghost.bin", "path": "ghost.bin", "size": 13, "sha256": ")") +
+                                     ghost_digest.hex() + R"("}]}}
           ]})");
         catalog->set_model_roots({root});
         config.first_chunk_chars = 40;
         config.min_free_memory_mb = 0;  // the fake models need no memory
-        service = std::make_unique<TtsService>(std::make_unique<FakeEngine>(state), catalog, config);
+        config.download_base_url = "https://models.test";
+        downloads->files[kGhostUrl] = kGhostWeights;
+        service = std::make_unique<TtsService>(std::make_unique<FakeEngine>(state), catalog, config,
+                                               std::make_unique<FakeFetcher>(downloads));
     }
     ~Fixture() {
+        downloads->open_gate();
         state->open_gate();
         service.reset();
         std::error_code ec;

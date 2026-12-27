@@ -90,6 +90,9 @@ public:
 
     std::vector<std::shared_ptr<const ModelInfo>> models() const;
     std::shared_ptr<const ModelInfo> find_model(std::string_view id) const;
+    // The model a name stands for: a catalog id, an alias such as "kokoro", or the default model
+    // for an empty name. Throws Error(NotFound).
+    std::shared_ptr<const ModelInfo> named_model(const std::string & name) const;
 
     std::string default_model() const;
     void set_default_model(const std::string & id);

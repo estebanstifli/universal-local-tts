@@ -290,13 +290,18 @@ struct TtsService::Link {
     TtsService * service = nullptr;
 };
 
-TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog> catalog, ServiceConfig config)
+TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog> catalog, ServiceConfig config,
+                       std::unique_ptr<platform::HttpFetcher> fetcher)
     : engine_(std::move(engine)),
       catalog_(std::move(catalog)),
       config_(std::move(config)),
       started_at_(Clock::now()),
       link_(std::make_shared<Link>()) {
     if (!engine_ || !catalog_) throw Error(ErrorCode::InvalidArgument, "TtsService needs an engine and a catalog");
+    ModelDownloader::Options download_options;
+    download_options.base_url = config_.download_base_url;
+    downloader_ = std::make_unique<ModelDownloader>(catalog_, fetcher ? std::move(fetcher) : platform::make_http_fetcher(),
+                                                    std::move(download_options));
     link_->service = this;
     if (!config_.default_model.empty()) {
         try {
@@ -518,6 +523,16 @@ bool TtsService::unload_model(const std::string & model_id) {
     bool unloaded = false;
     run_on_worker([this, &model_id, &unloaded] { unloaded = unload_now(model_id); });
     return unloaded;
+}
+
+uint64_t TtsService::remove_model(const std::string & name) {
+    const std::string id = catalog_->named_model(name)->id;
+    {
+        std::lock_guard lock(mutex_);
+        if (model_has_jobs_locked(id)) throw Error(ErrorCode::Busy, "'" + id + "' is in use; cancel what is being read first");
+    }
+    unload_model(id);  // the engine keeps the file open while the model is loaded
+    return downloader_->remove(id);
 }
 
 size_t TtsService::unload_all() {

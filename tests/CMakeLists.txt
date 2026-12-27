@@ -5,6 +5,7 @@ add_executable(utts_unit_tests
     unit/test_pcm.cpp
     unit/test_catalog.cpp
     unit/test_config.cpp
+    unit/test_downloads.cpp
     unit/test_service.cpp)
 target_link_libraries(utts_unit_tests PRIVATE utts_core utts_json utts_doctest utts_build_flags)
 add_test(NAME unit COMMAND utts_unit_tests)

@@ -18,6 +18,8 @@
 #include "utts/core/error.h"
 #include "utts/core/inference/engine.h"
 #include "utts/core/models/catalog.h"
+#include "utts/core/models/downloader.h"
+#include "utts/core/platform/http.h"
 #include "utts/core/platform/platform.h"
 #include "utts/core/text/text.h"
 #include "utts/core/types.h"
@@ -145,7 +147,9 @@ struct ServiceMetrics {
 // model load and unload requests, so engine handles are never used concurrently.
 class TtsService {
 public:
-    TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog> catalog, ServiceConfig config);
+    // `fetcher` is what model downloads go through; the system's when none is given.
+    TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog> catalog, ServiceConfig config,
+               std::unique_ptr<platform::HttpFetcher> fetcher = nullptr);
     ~TtsService();
     TtsService(const TtsService &) = delete;
     TtsService & operator=(const TtsService &) = delete;
@@ -162,6 +166,12 @@ public:
     void load_model(const std::string & model_id);
     bool unload_model(const std::string & model_id);
     size_t unload_all();
+
+    // Installing models: see ModelDownloader.
+    ModelDownloader & downloads() noexcept { return *downloader_; }
+    // Deletes the files of a model, unloading it first. Jobs that use it are refused with
+    // Error(Busy): cancel them first. Returns the bytes freed.
+    uint64_t remove_model(const std::string & model);
 
     std::vector<LoadedModelStatus> loaded_models() const;
     ServiceMetrics metrics();
@@ -205,6 +215,7 @@ private:
     std::unique_ptr<IEngine> engine_;
     std::shared_ptr<Catalog> catalog_;
     ServiceConfig config_;
+    std::unique_ptr<ModelDownloader> downloader_;
     Clock::time_point started_at_;
     std::shared_ptr<Link> link_;
 

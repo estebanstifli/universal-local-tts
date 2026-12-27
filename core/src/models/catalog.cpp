@@ -214,6 +214,17 @@ std::shared_ptr<const ModelInfo> Catalog::find_model(std::string_view id) const 
     return nullptr;
 }
 
+std::shared_ptr<const ModelInfo> Catalog::named_model(const std::string & name) const {
+    std::lock_guard lock(mutex_);
+    std::string id = name;
+    if (const auto alias = model_aliases_.find(id); alias != model_aliases_.end()) id = alias->second;
+    if (id.empty()) id = default_model_;
+    for (const auto & model : models_) {
+        if (model->id == id) return model;
+    }
+    throw Error(ErrorCode::NotFound, "unknown model '" + name + "'");
+}
+
 std::string Catalog::default_model() const {
     std::lock_guard lock(mutex_);
     return default_model_;

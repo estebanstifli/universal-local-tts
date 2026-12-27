@@ -14,6 +14,10 @@ struct ServiceConfig {
     std::filesystem::path catalog_path;
     // Empty: the catalog's default.
     std::string default_model;
+    // Where the repositories the catalog names are downloaded from. https, or http on this
+    // machine (a local mirror). The only address the service ever connects to, and only when a
+    // user asks for a model.
+    std::string download_base_url = "https://huggingface.co";
 
     // ---- Inference ---------------------------------------------------------
     std::string backend = "cpu";  // cpu, cuda, vulkan, metal, hip, best
