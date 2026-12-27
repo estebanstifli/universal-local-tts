@@ -158,6 +158,21 @@ code=$?
 [ "$code" = 3 ] || fail "a second instance exited with $code, not 3: $(cat "$WORK/second.out")"
 ok "a second instance refuses to start (exit code 3)"
 
+# What an installer relies on: with --own, a copy of the program acts on the service that was
+# started from its own folder and on no other.
+cli --own status >"$WORK/own.txt" 2>&1 || fail "utts --own status, from the folder of the service: $(cat "$WORK/own.txt")"
+mkdir "$WORK/other"
+cp "$BIN/utts" "$WORK/other/utts"
+if [ -n "$ENDPOINT" ]; then
+    "$WORK/other/utts" --endpoint "$ENDPOINT" --no-autostart --own status >"$WORK/own.txt" 2>&1
+else
+    "$WORK/other/utts" --no-autostart --own status >"$WORK/own.txt" 2>&1
+fi
+code=$?
+[ "$code" = 3 ] || fail "utts --own from another folder ended with $code, not 3: $(cat "$WORK/own.txt")"
+cli status >/dev/null 2>&1 || fail "the service was gone after a copy in another folder asked with --own"
+ok "utts --own reaches the service of its own folder, and a copy in another folder leaves it alone (exit code 3)"
+
 cli unload >"$WORK/unload.txt" 2>&1 || fail "utts unload: $(cat "$WORK/unload.txt")"
 ok "the model unloads on request"
 

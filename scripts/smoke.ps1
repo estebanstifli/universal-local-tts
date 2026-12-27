@@ -163,6 +163,18 @@ try {
     if ($second.Code -ne 3) { Fail "a second instance exited with $($second.Code), not 3: $($second.Text)" }
     Pass 'a second instance refuses to start (exit code 3)'
 
+    # What an installer relies on: with --own, a copy of the program acts on the service that
+    # was started from its own folder and on no other.
+    $own = Invoke-Cli @('--own', 'status')
+    if ($own.Code -ne 0) { Fail "utts --own status, from the folder of the service: $($own.Text)" }
+    $otherCopy = Join-Path $work 'other'
+    New-Item -ItemType Directory $otherCopy | Out-Null
+    Copy-Item $utts $otherCopy
+    $other = Invoke-Tool (Join-Path $otherCopy 'utts.exe') ($endpointArgs + @('--no-autostart', '--own', 'status'))
+    if ($other.Code -ne 3) { Fail "utts --own from another folder ended with $($other.Code), not 3: $($other.Text)" }
+    if ((Invoke-Cli @('status')).Code -ne 0) { Fail 'the service was gone after a copy in another folder asked with --own' }
+    Pass 'utts --own reaches the service of its own folder, and a copy in another folder leaves it alone (exit code 3)'
+
     $unload = Invoke-Cli @('unload')
     if ($unload.Code -ne 0) { Fail "utts unload: $($unload.Text)" }
     Pass 'the model unloads on request'
