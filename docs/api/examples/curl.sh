@@ -17,10 +17,16 @@ echo
 curl -sS "$BASE/api/voices?language=es"
 echo
 
-# A complete WAV file, the OpenAI way.
+# A complete MP3 file, the OpenAI way: MP3 is what the API answers with unless told otherwise.
 curl -sS "$BASE/v1/audio/speech" \
   -H "Content-Type: application/json" \
   -d '{"model": "kokoro", "input": "Hello from a local model.", "voice": "af_heart"}' \
+  -o hello.mp3
+
+# The same as an uncompressed WAV file.
+curl -sS "$BASE/v1/audio/speech" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "kokoro", "input": "Hello from a local model.", "voice": "af_heart", "response_format": "wav"}' \
   -o hello.wav
 
 # Raw PCM as it is produced (16-bit little-endian mono; the rate is in the Content-Type header).

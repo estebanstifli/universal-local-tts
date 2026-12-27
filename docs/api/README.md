@@ -55,7 +55,7 @@ curl http://127.0.0.1:7701/api/downloads
 | `model` | Optional. Accepts the catalog identifier (`kokoro-82m`), the alias `kokoro` and, so that existing clients do not have to be touched, `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts`, which select the default model. |
 | `voice` | Optional. Voice identifier (`ef_dora`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of the model. Also `{"id": "..."}`. |
 | `speed` | Same, from 0.25 to 4. |
-| `response_format` | `wav` and `pcm` are actually produced. **`mp3`, `opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service does not include any encoder yet. The default value is `wav`, not `mp3`. |
+| `response_format` | `mp3` (the default, as with OpenAI), `wav` and `pcm` are actually produced. MP3 is encoded by LAME at the sample rate of the model, 64 kbit/s for mono audio up to 24 kHz. **`opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service has no encoder for them. |
 | `stream_format` | `audio` (default) or `sse`, with the same `speech.audio.delta` and `speech.audio.done` events. |
 | `instructions` | Ignored: Kokoro does not support style instructions. |
 | `stream` | Extension: sends the audio as it is synthesized. `pcm` and `sse` always do. |
@@ -119,7 +119,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://127.0.0.1:7701/v1", api_key="unused")
 with client.audio.speech.with_streaming_response.create(
-    model="kokoro", voice="af_heart", input="Hello!", response_format="wav"
+    model="kokoro", voice="af_heart", input="Hello!"
 ) as response:
-    response.stream_to_file("hello.wav")
+    response.stream_to_file("hello.mp3")
 ```

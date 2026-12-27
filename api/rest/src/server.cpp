@@ -10,6 +10,7 @@
 #include <sstream>
 #include <thread>
 
+#include "utts/core/audio/mp3.h"
 #include "utts/core/audio/pcm.h"
 #include "utts/core/log.h"
 #include "utts/rest/security.h"
@@ -83,7 +84,7 @@ std::string base64(const uint8_t * data, size_t size) {
 
 struct SpeechParams {
     SynthesisRequest request;
-    std::string format = "wav";   // what is actually produced: wav or pcm
+    std::string format = "mp3";   // what is actually produced: mp3, wav or pcm. OpenAI's default is mp3
     std::string requested_format; // what the client asked for
     bool stream = false;
     bool sse = false;
@@ -127,11 +128,10 @@ SpeechParams parse_speech(const json & body, const char *& param) {
     if (const auto format = body.find("response_format"); format != body.end() && !format->is_null()) {
         if (!format->is_string()) throw Error(ErrorCode::InvalidArgument, "'response_format' must be a string");
         params.requested_format = format->get<std::string>();
-        if (params.requested_format == "pcm") {
-            params.format = "pcm";
-        } else if (params.requested_format == "wav" || params.requested_format == "mp3" || params.requested_format == "opus" ||
-                   params.requested_format == "aac" || params.requested_format == "flac") {
-            // No lossy encoder ships with the service. The reply says what it really is.
+        if (params.requested_format == "pcm" || params.requested_format == "mp3" || params.requested_format == "wav") {
+            params.format = params.requested_format;
+        } else if (params.requested_format == "opus" || params.requested_format == "aac" || params.requested_format == "flac") {
+            // No encoder for these ships with the service. The reply says what it really is.
             params.format = "wav";
         } else {
             throw Error(ErrorCode::InvalidArgument, "'response_format' must be one of wav, pcm, mp3, opus, aac, flac");
@@ -159,6 +159,7 @@ SpeechParams parse_speech(const json & body, const char *& param) {
 
 std::string content_type_for(const std::string & format, int sample_rate) {
     if (format == "pcm") return "audio/pcm;rate=" + std::to_string(sample_rate) + ";channels=1";
+    if (format == "mp3") return audio::kMp3ContentType;
     return "audio/wav";
 }
 
@@ -168,6 +169,8 @@ struct SpeechStream {
     std::shared_ptr<SynthesisJob> job;
     SpeechParams params;
     AudioFormat format;
+    std::unique_ptr<audio::Mp3Encoder> encoder;  // of a streamed MP3
+    std::vector<uint8_t> encoded;                // what it last produced
     bool header_sent = false;
     bool finished = false;
     ~SpeechStream() {
@@ -455,10 +458,14 @@ void Server::Impl::speech_buffered(const httplib::Request & request, httplib::Re
             response.set_header("X-UTTS-Audio-Ms", std::to_string(static_cast<long long>(item.stats.audio_ms)));
             response.set_header("X-UTTS-Synth-Ms", std::to_string(static_cast<long long>(item.stats.synth_ms)));
             response.set_header("X-UTTS-First-Audio-Ms", std::to_string(static_cast<long long>(item.stats.first_audio_ms)));
-            const std::vector<uint8_t> wav = audio::make_wav(stream->format, pcm);
+            const int channels = std::max(stream->format.channels, 1);
+            const std::vector<uint8_t> body =
+                stream->params.format == "mp3"
+                    ? audio::make_mp3(stream->format.sample_rate, channels, pcm.data(), pcm.size() / static_cast<size_t>(channels))
+                    : audio::make_wav(stream->format, pcm);
             response.status = 200;
-            response.set_content(reinterpret_cast<const char *>(wav.data()), wav.size(),
-                                 content_type_for("wav", stream->format.sample_rate));
+            response.set_content(reinterpret_cast<const char *>(body.data()), body.size(),
+                                 content_type_for(stream->params.format, stream->format.sample_rate));
             return;
         }
     }
@@ -476,13 +483,16 @@ void Server::Impl::speech_streamed(httplib::Response & response, std::shared_ptr
 
     const bool sse = stream->params.sse;
     const bool wav = stream->params.format == "wav";
+    const bool mp3 = stream->params.format == "mp3";
+    const int channels = std::max(stream->format.channels, 1);
+    if (mp3 && !already_over) stream->encoder = std::make_unique<audio::Mp3Encoder>(sample_rate, channels);
     const std::string content_type = sse ? "text/event-stream" : content_type_for(stream->params.format, sample_rate);
     if (already_over) stream->finished = true;
 
     auto final_stats = std::make_shared<json>(already_over ? api::to_json(first.stats) : json());
     response.set_chunked_content_provider(
         content_type,
-        [stream, sse, wav, already_over, final_stats](size_t, httplib::DataSink & sink) {
+        [stream, sse, wav, channels, already_over, final_stats](size_t, httplib::DataSink & sink) {
             // Sends one piece of audio, in the envelope the client asked for.
             const auto emit = [&](const uint8_t * data, size_t size) {
                 if (!sse) return sink.write(reinterpret_cast<const char *>(data), size);
@@ -511,11 +521,23 @@ void Server::Impl::speech_streamed(httplib::Response & response, std::shared_ptr
             SynthesisJob::Item item;
             while (stream->job->next(item)) {
                 if (item.kind == SynthesisJob::Kind::Audio) {
-                    return emit(reinterpret_cast<const uint8_t *>(item.pcm.data()), item.pcm.size() * sizeof(int16_t));
+                    if (!stream->encoder) {
+                        return emit(reinterpret_cast<const uint8_t *>(item.pcm.data()), item.pcm.size() * sizeof(int16_t));
+                    }
+                    stream->encoded.clear();
+                    stream->encoder->encode(item.pcm.data(), item.pcm.size() / static_cast<size_t>(channels), stream->encoded);
+                    if (stream->encoded.empty()) continue;  // the encoder is still filling a frame
+                    return emit(stream->encoded.data(), stream->encoded.size());
                 }
                 if (item.kind == SynthesisJob::Kind::End) {
                     stream->finished = true;
                     *final_stats = api::to_json(item.stats);
+                    if (stream->encoder) {
+                        // The frames the encoder was still holding.
+                        stream->encoded.clear();
+                        stream->encoder->finish(stream->encoded);
+                        if (!stream->encoded.empty() && !emit(stream->encoded.data(), stream->encoded.size())) return false;
+                    }
                     return finish();
                 }
                 if (item.kind == SynthesisJob::Kind::Error) {

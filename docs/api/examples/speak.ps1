@@ -18,7 +18,8 @@ $ErrorActionPreference = 'Stop'
 $status = Invoke-RestMethod "$BaseUrl/api/status"
 Write-Host "service $($status.version), default model $($status.default_model)"
 
-$body = @{ input = $Text; speed = $Speed }
+# WAV, which Windows can play without anything else; without response_format the answer is MP3.
+$body = @{ input = $Text; speed = $Speed; response_format = 'wav' }
 if ($Voice) { $body.voice = $Voice }
 # Send the JSON as UTF-8 bytes; Windows PowerShell would otherwise encode a string body as Latin-1.
 $json = [System.Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress))

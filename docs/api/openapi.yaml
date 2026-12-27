@@ -40,9 +40,10 @@ paths:
       tags: [OpenAI-compatible]
       summary: Synthesize speech
       description: |
-        Without `stream`, the reply is one complete WAV file. With `stream: true`, or with
-        `response_format: pcm`, audio is sent with chunked transfer encoding as each text segment
-        is synthesized. With `stream_format: sse` the audio travels as server-sent events.
+        Without `stream`, the reply is one complete audio file: MP3 unless `response_format`
+        says otherwise, as with OpenAI. With `stream: true`, or with `response_format: pcm`,
+        audio is sent with chunked transfer encoding as each text segment is synthesized. With
+        `stream_format: sse` the audio travels as server-sent events.
 
         Closing the connection cancels the synthesis.
       requestBody:
@@ -72,7 +73,7 @@ paths:
             X-UTTS-Sample-Rate:
               schema: {type: integer}
             X-UTTS-Format:
-              description: What the body really is, `wav` or `pcm`.
+              description: What the body really is, `mp3`, `wav` or `pcm`.
               schema: {type: string}
             X-UTTS-Format-Fallback:
               description: Present when the requested format was not available and WAV was sent instead.
@@ -87,6 +88,13 @@ paths:
               description: Time until the first segment was ready. Only on replies that are not streamed.
               schema: {type: integer}
           content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+                description: |
+                  MP3 at the sample rate of the model, constant bitrate (64 kbit/s for mono audio
+                  up to 24 kHz), without tags.
             audio/wav:
               schema: {type: string, format: binary}
             audio/pcm:
@@ -655,12 +663,11 @@ components:
           default: 1.0
         response_format:
           type: string
-          enum: [wav, pcm, mp3, opus, aac, flac]
-          default: wav
+          enum: [mp3, wav, pcm, opus, aac, flac]
+          default: mp3
           description: |
-            `wav` and `pcm` are produced natively. No lossy encoder ships with the service yet:
-            `mp3`, `opus`, `aac` and `flac` are answered with WAV and the header
-            `X-UTTS-Format-Fallback: wav`.
+            `mp3`, `wav` and `pcm` are produced. The service has no encoder for `opus`, `aac` and
+            `flac`: they are answered with WAV and the header `X-UTTS-Format-Fallback: wav`.
         stream:
           type: boolean
           default: false

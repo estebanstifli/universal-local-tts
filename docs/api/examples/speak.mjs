@@ -19,7 +19,7 @@ const started = performance.now();
 const response = await fetch(`${BASE}/v1/audio/speech`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ input: text, ...(voice && { voice }), stream: true }),
+  body: JSON.stringify({ input: text, ...(voice && { voice }), response_format: 'wav', stream: true }),
 });
 if (!response.ok) {
   const { error } = await response.json();

@@ -158,10 +158,120 @@ TEST_CASE("rest: read-only endpoints") {
     CHECK(t.f.state->load_count() == 0);  // nothing above needed a model in memory
 }
 
-TEST_CASE("rest: speech returns a complete WAV file, with OpenAI's model and voice names") {
+// What an MPEG audio frame header at `offset` says, or 0 for its size when there is none.
+struct Mp3Frame {
+    size_t size = 0;
+    int version = 0;  // 1, 2, or 25 for MPEG-2.5
+    int kbps = 0;
+    int sample_rate = 0;
+    bool mono = false;
+};
+
+Mp3Frame mp3_frame_at(const std::string & data, size_t offset) {
+    Mp3Frame frame;
+    if (offset + 4 > data.size()) return frame;
+    const auto byte = [&](size_t i) { return static_cast<uint8_t>(data[offset + i]); };
+    if (byte(0) != 0xFF || (byte(1) & 0xE0) != 0xE0) return frame;
+    const int version_bits = (byte(1) >> 3) & 3;
+    const int bitrate_index = byte(2) >> 4;
+    const int rate_index = (byte(2) >> 2) & 3;
+    if (version_bits == 1 || ((byte(1) >> 1) & 3) != 1 || bitrate_index == 0 || bitrate_index == 15 || rate_index == 3) return frame;
+    static const int kRates[3] = {44100, 48000, 32000};
+    static const int kV1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+    static const int kV2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+    frame.version = version_bits == 3 ? 1 : version_bits == 2 ? 2 : 25;
+    frame.kbps = frame.version == 1 ? kV1[bitrate_index] : kV2[bitrate_index];
+    frame.sample_rate = kRates[rate_index] / (frame.version == 1 ? 1 : frame.version == 2 ? 2 : 4);
+    frame.mono = (byte(3) >> 6) == 3;
+    frame.size = static_cast<size_t>((frame.version == 1 ? 144 : 72) * frame.kbps * 1000 / frame.sample_rate + ((byte(2) >> 1) & 1));
+    return frame;
+}
+
+// Checks that `data` is MP3 frames from end to end, and returns how many.
+int mp3_frames(const std::string & data, int sample_rate) {
+    size_t offset = 0;
+    int frames = 0;
+    while (offset < data.size()) {
+        const Mp3Frame frame = mp3_frame_at(data, offset);
+        REQUIRE_MESSAGE(frame.size > 0, "no MP3 frame at byte " << offset << " of " << data.size());
+        CHECK(frame.sample_rate == sample_rate);
+        CHECK(frame.mono);
+        offset += frame.size;
+        ++frames;
+    }
+    CHECK(offset == data.size());
+    return frames;
+}
+
+TEST_CASE("rest: without a format the answer is MP3, as OpenAI's is") {
     RestFixture t;
     Http http(t);
     const auto result = http.speech({{"model", "tts-1"}, {"voice", "alloy"}, {"input", kThreeSentences}});
+    REQUIRE(result);
+    REQUIRE(result->status == 200);
+    CHECK(result->get_header_value("Content-Type") == "audio/mpeg");
+    CHECK(result->get_header_value("X-UTTS-Format") == "mp3");
+    CHECK(result->get_header_value("X-UTTS-Sample-Rate") == "16000");
+    CHECK_FALSE(result->has_header("X-UTTS-Format-Fallback"));
+    // As many frames of 576 samples as the audio needs, and the few the encoder adds.
+    const size_t samples = drain(*t.f.say(kThreeSentences)).pcm.size();
+    const int frames = mp3_frames(result->body, 16000);
+    CHECK(frames >= static_cast<int>(samples / 576));
+    CHECK(frames <= static_cast<int>(samples / 576) + 4);
+    CHECK(mp3_frame_at(result->body, 0).version == 2);
+    CHECK(mp3_frame_at(result->body, 0).kbps == 64);
+
+    // Asked for by name it is the same file, and streamed it is the same bytes in pieces.
+    const auto named = http.speech({{"model", "tts-1"}, {"voice", "alloy"}, {"input", kThreeSentences}, {"response_format", "mp3"}});
+    REQUIRE(named);
+    CHECK(named->body == result->body);
+    const auto streamed = http.speech({{"voice", "alloy"}, {"input", kThreeSentences}, {"response_format", "mp3"}, {"stream", true}});
+    REQUIRE(streamed);
+    REQUIRE(streamed->status == 200);
+    CHECK(streamed->get_header_value("Content-Type") == "audio/mpeg");
+    CHECK(streamed->get_header_value("Transfer-Encoding") == "chunked");
+    CHECK(streamed->get_header_value("X-UTTS-Format") == "mp3");
+    CHECK(streamed->body == result->body);
+
+    // Nothing to say is an empty answer, not a failure.
+    const auto nothing = http.speech({{"input", "..."}, {"stream", true}});
+    REQUIRE(nothing);
+    CHECK(nothing->status == 200);
+}
+
+TEST_CASE("rest: server-sent events carry MP3 too") {
+    RestFixture t;
+    Http http(t);
+    const auto whole = http.speech({{"input", kThreeSentences}});
+    const auto result = http.speech({{"input", kThreeSentences}, {"stream_format", "sse"}});
+    REQUIRE(whole);
+    REQUIRE(result);
+    REQUIRE(result->status == 200);
+    CHECK(result->get_header_value("Content-Type") == "text/event-stream");
+    CHECK(result->get_header_value("X-UTTS-Format") == "mp3");
+    // Every delta is a piece of the same file.
+    std::string audio;
+    int deltas = 0;
+    const std::vector<std::string> events = sse_events(result->body);
+    REQUIRE(events.size() >= 3);
+    for (const std::string & text : events) {
+        if (text == "[DONE]") continue;
+        const json event = json::parse(text);
+        if (event.value("type", "") != "speech.audio.delta") continue;
+        const std::string encoded = event.value("audio", "");
+        CHECK_FALSE(encoded.empty());
+        audio += base64_decode(encoded);
+        ++deltas;
+    }
+    CHECK(events.back() == "[DONE]");
+    CHECK(deltas >= 1);
+    CHECK(audio == whole->body);
+}
+
+TEST_CASE("rest: speech returns a complete WAV file, with OpenAI's model and voice names") {
+    RestFixture t;
+    Http http(t);
+    const auto result = http.speech({{"model", "tts-1"}, {"voice", "alloy"}, {"input", kThreeSentences}, {"response_format", "wav"}});
     REQUIRE(result);
     REQUIRE(result->status == 200);
     CHECK(result->get_header_value("Content-Type") == "audio/wav");
@@ -206,10 +316,10 @@ TEST_CASE("rest: the voice may be given as an object and extension fields are ho
     CHECK(spanish->get_header_value("X-UTTS-Voice") == "eva");
 }
 
-TEST_CASE("rest: formats that need an encoder fall back to WAV and say so") {
+TEST_CASE("rest: formats without an encoder fall back to WAV and say so") {
     RestFixture t;
     Http http(t);
-    for (const char * format : {"mp3", "opus", "aac", "flac"}) {
+    for (const char * format : {"opus", "aac", "flac"}) {
         CAPTURE(format);
         const auto result = http.speech({{"input", "Hello there."}, {"response_format", format}});
         REQUIRE(result);
@@ -218,9 +328,14 @@ TEST_CASE("rest: formats that need an encoder fall back to WAV and say so") {
         CHECK(result->get_header_value("X-UTTS-Format-Fallback") == "wav");
         CHECK(result->body.compare(0, 4, "RIFF") == 0);
     }
-    const auto wav = http.speech({{"input", "Hello there."}, {"response_format", "wav"}});
-    REQUIRE(wav);
-    CHECK_FALSE(wav->has_header("X-UTTS-Format-Fallback"));
+    for (const char * format : {"wav", "mp3", "pcm"}) {
+        CAPTURE(format);
+        const auto real = http.speech({{"input", "Hello there."}, {"response_format", format}});
+        REQUIRE(real);
+        CHECK(real->status == 200);
+        CHECK(real->get_header_value("X-UTTS-Format") == format);
+        CHECK_FALSE(real->has_header("X-UTTS-Format-Fallback"));
+    }
 
     const auto unknown = http.speech({{"input", "Hello there."}, {"response_format", "ogg"}});
     REQUIRE(unknown);
@@ -243,7 +358,7 @@ TEST_CASE("rest: pcm is streamed as raw samples") {
 TEST_CASE("rest: a streamed WAV has a header of unknown length followed by the samples") {
     RestFixture t;
     Http http(t);
-    const auto result = http.speech({{"input", kThreeSentences}, {"stream", true}});
+    const auto result = http.speech({{"input", kThreeSentences}, {"stream", true}, {"response_format", "wav"}});
     REQUIRE(result);
     REQUIRE(result->status == 200);
     CHECK(result->get_header_value("Content-Type") == "audio/wav");
@@ -704,7 +819,7 @@ TEST_CASE("rest: concurrent requests share one loaded model") {
     for (int i = 0; i < 4; ++i) {
         results.push_back(std::async(std::launch::async, [&t] {
             Http http(t);
-            const auto result = http.speech({{"input", kThreeSentences}});
+            const auto result = http.speech({{"input", kThreeSentences}, {"response_format", "wav"}});
             return result && result->status == 200 ? result->body.size() : size_t{0};
         }));
     }
