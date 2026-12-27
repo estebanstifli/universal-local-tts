@@ -36,11 +36,6 @@ int main(int argc, char ** argv) {
         data_dir = arguments.at(option + 1);
         arguments.remove(option, 2);
     }
-    if (!QDir().mkpath(data_dir)) {
-        QMessageBox::critical(nullptr, QStringLiteral("Universal TTS Reader"),
-                              QCoreApplication::translate("main", "The folder %1 cannot be created.").arg(data_dir));
-        return 1;
-    }
     data_dir = QDir(data_dir).absolutePath();
     // A file named relative to where this copy was started means nothing to another copy.
     for (qsizetype i = 0; i + 1 < arguments.size(); ++i) {
@@ -72,6 +67,11 @@ int main(int argc, char ** argv) {
     // An installer asks this of whatever copy there may be before it replaces the program.
     if (arguments.contains(QStringLiteral("--quit"))) return 0;
 
+    if (!QDir().mkpath(data_dir)) {
+        QMessageBox::critical(nullptr, QStringLiteral("Universal TTS Reader"),
+                              QCoreApplication::translate("main", "The folder %1 cannot be created.").arg(data_dir));
+        return 1;
+    }
     utts::reader::App reader(data_dir, instance);
     reader.start(arguments);
     return QApplication::exec();
