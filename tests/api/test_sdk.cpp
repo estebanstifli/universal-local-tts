@@ -589,6 +589,26 @@ TEST_CASE("sdk c++: returning false cancels; exceptions from callbacks cancel an
     CHECK(client.speak("Still fine.").segments == 1);
 }
 
+TEST_CASE("sdk c++: a request its callback stopped counts as cancelled, even when the service had finished it") {
+    IpcFixture t;
+    sdk::Client client(cpp_options(t));
+
+    // A short text on a fast engine: by the time the callback says no, the service has
+    // synthesized and sent everything, and the cancellation it is sent stops nothing.
+    sdk::Callbacks stop_late;
+    int audio_calls = 0;
+    stop_late.on_audio = [&](const int16_t *, size_t) {
+        ++audio_calls;
+        CHECK(eventually([&] { return t.f.service->metrics().requests_completed == 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // and the end of it is on its way
+        return false;
+    };
+    const sdk::Stats stats = client.speak("Hi.", {}, stop_late);
+    CHECK(audio_calls == 1);
+    CHECK(stats.cancelled);  // the caller cut it short: the audio after that was not delivered
+    CHECK(client.speak("Still fine.").segments == 1);
+}
+
 TEST_CASE("sdk c++: errors are exceptions with the status; clients can be moved") {
     IpcFixture t;
     sdk::Client client(cpp_options(t));

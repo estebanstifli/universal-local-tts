@@ -156,7 +156,13 @@ json Client::synthesize(const json & params, const Handlers & handlers, int idle
                 }
                 case FrameType::End: {
                     if (handler_failure) std::rethrow_exception(handler_failure);
-                    return parse_body(frame);
+                    json result = parse_body(frame);
+                    // A handler that said stop cut the request short whatever the service had
+                    // time to do: a short text may be synthesized and sent whole before the
+                    // cancellation arrives, and the service then reports a request that ran to
+                    // its end. The audio after the stop was dropped here all the same.
+                    if (cancel_sent) result["cancelled"] = true;
+                    return result;
                 }
                 case FrameType::Error:
                     if (handler_failure) std::rethrow_exception(handler_failure);
