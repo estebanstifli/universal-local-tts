@@ -56,6 +56,9 @@ struct Options {
     bool markdown = false;
     bool stats = false;
     bool own = false;
+    bool cancel = false;
+    bool all = false;
+    std::string status_file;
 };
 
 void print_usage() {
@@ -85,14 +88,19 @@ void print_usage() {
         "  models | languages | devices | memory | metrics | status\n"
         "\n"
         "Models\n"
-        "  pull [model]        Download and install a model of the catalog (default: the default model)\n"
+        "  pull [model...]     Download and install models of the catalog (default: the default model)\n"
+        "        --status-file <file>  Also keep the progress in a file, as name=value lines, for a\n"
+        "                          program that shows it\n"
+        "  pull --cancel       Stop every download; what was received is kept\n"
         "  rm <model>          Delete an installed model, or what an interrupted download left\n"
+        "  rm --all            Delete every model this service installed\n"
         "\n"
         "Service control\n"
         "  load [model] | unload [model] | cancel | refresh | start\n"
         "  stop [--own]        Stop the service and wait until it is gone. With --own, only when\n"
         "                      it is the one of this copy of the program\n"
         "  config              Show the settings that can change while the service runs\n"
+        "  config <setting>    Print the value of one of them, and nothing else\n"
         "  config <setting> <value> ...\n"
         "                      Change them, and keep the change for the next start. Settings:\n"
         "                      default_model, backend, device, threads (0: automatic),\n"
@@ -427,83 +435,137 @@ int speak(const Options & options) {
     return kExitOk;
 }
 
-// Asks the service to download a model and follows it to the end. Ctrl+C stops the download;
-// what was received is kept, and the next pull goes on from there.
-int pull(const Options & options) {
-    json params = json::object();
-    const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
-    if (!model.empty()) params["model"] = model;
-    auto client = connect(options);
-    json status = client->call("download", params);
-    const std::string id = status.value("model", "");
-    if (status.value("state", "") == "done") {
-        if (options.as_json) {
-            std::puts(status.dump(2).c_str());
-        } else {
-            std::printf("%s is already installed\n", id.c_str());
+// What a download is doing, for a program that started `utts pull` and shows its progress, an
+// installer for one: lines of name=value in a file that is replaced whole each time.
+void write_status(const std::filesystem::path & file, const std::vector<std::pair<std::string, std::string>> & values) {
+    if (file.empty()) return;
+    std::filesystem::path fresh = file;
+    fresh += ".new";
+    {
+        std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+        for (const auto & [name, value] : values) {
+            std::string line = value;
+            std::replace(line.begin(), line.end(), '\n', ' ');
+            std::replace(line.begin(), line.end(), '\r', ' ');
+            out << name << '=' << line << '\n';
         }
+    }
+    // Whoever reads it may have it open at this moment: the next change gets there.
+    std::error_code ec;
+    std::filesystem::rename(fresh, file, ec);
+}
+
+// Asks the service to download models and follows each one to its end. Ctrl+C stops the
+// download; what was received is kept, and the next pull goes on from there.
+int pull(const Options & options) {
+    auto client = connect(options);
+    if (options.cancel) {
+        // Every download, whoever started it: another `utts pull` that is waiting ends with it.
+        const json result = client->call("cancel_download");
+        std::printf("stopped %d download(s)\n", result.value("cancelled", 0));
         return kExitOk;
     }
-
+    std::vector<std::string> wanted = options.positional;
+    if (wanted.empty()) wanted.push_back(options.model);  // none named: the default model
+    const std::filesystem::path status_file = options.status_file.empty() ? std::filesystem::path() : apps::utf8_path(options.status_file);
+    const bool show = !options.as_json;
     std::atomic<bool> interrupted{false};
     apps::on_interrupt([&] { interrupted.store(true); });
-    const bool show = !options.as_json;
-    if (show) {
-        // Where it comes from and under which license, before the first byte arrives.
-        std::string source;
-        std::string license;
-        const json listed = client->call("models");
-        for (const json & entry : listed.value("models", json::array())) {
-            if (entry.value("id", "") != id) continue;
-            source = entry.value("source", "");
-            const json terms = entry.value("license", json::object());
-            license = terms.value("spdx", "");
-            // A license that is not simply permissive says so here, with where to read it.
-            const std::string commercial = terms.value("commercial_use", "");
-            if (!license.empty() && commercial != "yes") {
-                license += commercial == "no" ? ", no commercial use" : commercial == "conditional" ? ", commercial use with conditions" : "";
-                if (!terms.value("url", "").empty()) license += ": " + terms.value("url", "");
+
+    for (size_t index = 0; index < wanted.size(); ++index) {
+        const auto report = [&](const json & status, const std::string & state, const std::string & error = {}) {
+            write_status(status_file, {{"state", state},
+                                       {"model", status.value("model", wanted[index])},
+                                       {"index", std::to_string(index + 1)},
+                                       {"count", std::to_string(wanted.size())},
+                                       {"bytes_done", std::to_string(static_cast<uint64_t>(status.value("bytes_done", 0.0)))},
+                                       {"bytes_total", std::to_string(static_cast<uint64_t>(status.value("bytes_total", 0.0)))},
+                                       {"bytes_per_second", std::to_string(static_cast<uint64_t>(status.value("bytes_per_second", 0.0)))},
+                                       {"error", error}});
+        };
+        json params = json::object();
+        if (!wanted[index].empty()) params["model"] = wanted[index];
+        json status;
+        try {
+            status = client->call("download", params);
+        } catch (const Error & e) {
+            report(json::object(), "failed", e.what());
+            throw;
+        }
+        const std::string id = status.value("model", "");
+        if (status.value("state", "") == "done") {
+            if (options.as_json) {
+                std::puts(status.dump(2).c_str());
+            } else {
+                std::printf("%s is already installed\n", id.c_str());
             }
+            report(status, index + 1 == wanted.size() ? "done" : "downloading");
+            continue;
         }
-        std::printf("downloading %s (%s)%s%s\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str(),
-                    source.empty() ? "" : " from ", source.c_str());
-        if (!license.empty()) std::printf("license: %s\n", license.c_str());
-    }
-    bool cancel_sent = false;
-    for (;;) {
-        const std::string state = status.value("state", "");
-        const double done = status.value("bytes_done", 0.0);
-        const double total = status.value("bytes_total", 0.0);
+
         if (show) {
-            std::fprintf(stderr, "\r  %3.0f %%  %7.1f / %.1f MB  %5.1f MB/s  %-12s", total > 0 ? 100.0 * done / total : 0.0, done / 1e6,
-                         total / 1e6, status.value("bytes_per_second", 0.0) / 1e6, state.c_str());
-            std::fflush(stderr);
+            // Where it comes from and under which license, before the first byte arrives.
+            std::string source;
+            std::string license;
+            const json listed = client->call("models");
+            for (const json & entry : listed.value("models", json::array())) {
+                if (entry.value("id", "") != id) continue;
+                source = entry.value("source", "");
+                const json terms = entry.value("license", json::object());
+                license = terms.value("spdx", "");
+                // A license that is not simply permissive says so here, with where to read it.
+                const std::string commercial = terms.value("commercial_use", "");
+                if (!license.empty() && commercial != "yes") {
+                    license += commercial == "no" ? ", no commercial use" : commercial == "conditional" ? ", commercial use with conditions" : "";
+                    if (!terms.value("url", "").empty()) license += ": " + terms.value("url", "");
+                }
+            }
+            std::printf("downloading %s (%s)%s%s\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str(),
+                        source.empty() ? "" : " from ", source.c_str());
+            if (!license.empty()) std::printf("license: %s\n", license.c_str());
         }
-        if (state != "queued" && state != "downloading" && state != "verifying") break;
-        if (interrupted.load() && !cancel_sent) {
-            client->call("cancel_download", {{"model", id}});
-            cancel_sent = true;
+        bool cancel_sent = false;
+        for (;;) {
+            const std::string state = status.value("state", "");
+            const double done = status.value("bytes_done", 0.0);
+            const double total = status.value("bytes_total", 0.0);
+            if (show) {
+                std::fprintf(stderr, "\r  %3.0f %%  %7.1f / %.1f MB  %5.1f MB/s  %-12s", total > 0 ? 100.0 * done / total : 0.0,
+                             done / 1e6, total / 1e6, status.value("bytes_per_second", 0.0) / 1e6, state.c_str());
+                std::fflush(stderr);
+            }
+            if (state != "queued" && state != "downloading" && state != "verifying") break;
+            report(status, state);
+            if (interrupted.load() && !cancel_sent) {
+                client->call("cancel_download", {{"model", id}});
+                cancel_sent = true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            status = json();
+            for (const json & entry : client->call("downloads").value("downloads", json::array())) {
+                if (entry.value("model", "") == id) status = entry;
+            }
+            if (status.is_null()) throw Error(ErrorCode::Internal, "the service lost track of the download");
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        status = json();
-        for (const json & entry : client->call("downloads").value("downloads", json::array())) {
-            if (entry.value("model", "") == id) status = entry;
+        if (show) std::fputc('\n', stderr);
+        if (options.as_json) std::puts(status.dump(2).c_str());
+        const std::string state = status.value("state", "");
+        if (state == "done") {
+            if (show) std::printf("%s is installed\n", id.c_str());
+            report(status, index + 1 == wanted.size() ? "done" : "downloading");
+            continue;
         }
-        if (status.is_null()) throw Error(ErrorCode::Internal, "the service lost track of the download");
+        if (state == "cancelled") {
+            if (show) std::puts("cancelled; 'utts pull' goes on from where it stopped");
+            report(status, "cancelled");
+            return kExitInterrupted;
+        }
+        const std::string error = status.value("error", json::object()).value("message", "the download failed");
+        report(status, "failed", error);
+        std::fprintf(stderr, "utts: %s\n", error.c_str());
+        return kExitFailure;
     }
-    if (show) std::fputc('\n', stderr);
-    if (options.as_json) std::puts(status.dump(2).c_str());
-    const std::string state = status.value("state", "");
-    if (state == "done") {
-        if (show) std::printf("%s is installed\n", id.c_str());
-        return kExitOk;
-    }
-    if (state == "cancelled") {
-        if (show) std::puts("cancelled; 'utts pull' goes on from where it stopped");
-        return kExitInterrupted;
-    }
-    std::fprintf(stderr, "utts: %s\n", status.value("error", json::object()).value("message", "the download failed").c_str());
-    return kExitFailure;
+    return kExitOk;
 }
 
 void print_config(const json & settings) {
@@ -565,6 +627,19 @@ int config(const Options & options) {
     bool moves_models = false;
     json changes = json::object();
     const std::vector<std::string> & words = options.positional;
+    // One setting and no value: what it is, on a line of its own, for a script to read.
+    if (words.size() == 1 && words[0].find('=') == std::string::npos) {
+        std::string key = words[0];
+        std::replace(key.begin(), key.end(), '-', '_');
+        const json settings = connect(options)->call("config");
+        const auto value = settings.find(key);
+        if (value == settings.end() || value->is_structured()) {
+            std::fprintf(stderr, "utts config: there is no setting '%s'\n", key.c_str());
+            return kExitUsage;
+        }
+        std::puts(value->is_string() ? value->get<std::string>().c_str() : value->dump().c_str());
+        return kExitOk;
+    }
     for (size_t i = 0; i < words.size(); ++i) {
         std::string key = words[i];
         std::string value;
@@ -670,6 +745,24 @@ int run(const Options & options) {
     } else if (command == "load" || command == "unload") {
         const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
         if (!model.empty()) params["model"] = model;
+    } else if (command == "rm" && options.all) {
+        // Each model is asked of the service by name, as one would be: it deletes what it
+        // installed in its own folder and nothing else.
+        auto client = connect(options);
+        double freed = 0;
+        int deleted = 0;
+        for (const json & model : client->call("models").value("models", json::array())) {
+            const std::string id = model.value("id", "");
+            try {
+                const double bytes = client->call("remove", {{"model", id}}).value("bytes_freed", 0.0);
+                if (bytes > 0) ++deleted;
+                freed += bytes;
+            } catch (const Error & e) {
+                std::fprintf(stderr, "utts: %s was not deleted: %s\n", id.c_str(), e.what());
+            }
+        }
+        std::printf("deleted %d model(s) (%s freed)\n", deleted, megabytes(freed / 1e6).c_str());
+        return kExitOk;
     } else if (command == "rm") {
         const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
         if (model.empty()) {
@@ -750,6 +843,9 @@ int main(int argc, char ** argv) {
         else if (arg == "--markdown") options.markdown = true;
         else if (arg == "--stats") options.stats = true;
         else if (arg == "--own") options.own = true;
+        else if (arg == "--cancel") options.cancel = true;
+        else if (arg == "--all") options.all = true;
+        else if (arg == "--status-file") options.status_file = args.value(ok);
         else if (arg.size() > 1 && arg[0] == '-' && arg != "-") {
             std::fprintf(stderr, "unknown option: %s\n", arg.c_str());
             ok = false;
