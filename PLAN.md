@@ -56,7 +56,7 @@ Depends on: phase 1 (SDK). Requires Qt 6.
 |---|---|
 | Qt application in the system tray | Starts minimized, system tray menu, closes without stopping the service. |
 | Configurable global shortcut | `RegisterHotKey`; conflict detected and reported. |
-| Capture of the selected text | UI Automation `TextPattern` and, if that fails, synthetic Ctrl+C with clipboard restoration (all formats). Tested in Notepad, Edge, Word and a terminal. |
+| Capture of the selected text | UI Automation `TextPattern` and, for applications that do not expose their text, a synthetic copy keystroke with clipboard restoration (all formats). The keystroke is Ctrl+Insert and not Ctrl+C, which interrupts the running program in a terminal; terminals never get it. Tested in Notepad, Edge, Word and a terminal. |
 | Floating player | Window that does not steal focus (`WS_EX_NOACTIVATE`); pause, resume, stop, speed, voice. |
 | Reading the clipboard and text files | Works from the system tray menu. |
 | Configurable history | SQLite; configurable retention; can be disabled. |
@@ -71,7 +71,7 @@ Depends on: phase 1 (SDK).
 | Task | Acceptance criterion |
 |---|---|
 | COM DLL with `ISpTTSEngine` and `ISpObjectWithToken` | Builds for x64 and x86. |
-| Registering and unregistering voices | `regsvr32` creates and removes the tokens; one voice per installed catalog voice. |
+| Registering and unregistering voices | `utts-sapi register` and `unregister` create and remove the class and the tokens; one voice per installed catalog voice. Not `regsvr32`: the voices depend on which models are installed, which a DLL being registered cannot ask the service, and one elevation has to cover the 64-bit and the 32-bit registry views. |
 | Streaming synthesis, speed, volume, cancellation | `SPVES_ABORT` stops the synthesis; `GetRateAdjust` and `GetVolume` honored. |
 | Events | Sentence boundary always. Word boundary only if it is reliable; if not, documented. |
 | Tests | PowerShell `System.Speech`, C++ test application, Balabolka. |

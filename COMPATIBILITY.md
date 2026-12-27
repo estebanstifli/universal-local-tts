@@ -33,6 +33,10 @@ Notes:
 - **macOS has only been run on that runner.** Nobody has used the service on a real Mac or heard
   audio on one. The first run revealed that on macOS the private memory of the process was not
   being measured; it is fixed and verified in the following runs.
+- On Windows the CI job also builds the desktop application with Qt 6.8.3 and the SAPI 5 engine
+  for 64 and for 32 bits, runs their tests, and registers the voices in the system's list to
+  speak through them from PowerShell (the runner is a throwaway machine on which the job is
+  already administrator).
 - "End-to-end service" means: starting `utts-service`, synthesizing with `utts` and over REST,
   checking that a foreign `Origin` and a management call without a token are rejected, checking
   that a second instance refuses to start, unloading the model and stopping the service. On the
@@ -88,19 +92,36 @@ client that expects MP3 without looking at the content type will not work.
 
 ## Native system voices
 
-None of this exists yet. What follows is what the research allows us to expect, not a result.
-
 ### Windows
 
-| Target | Status | What is known |
+The SAPI 5 engine exists and is tested through SAPI itself. **No screen reader and no
+third-party application has been tried with it.**
+
+| Target | Status | What was done, or what is known |
 |---|---|---|
-| SAPI 5 (`System.Speech`, `SAPI.SpVoice`) | ❌ phase 3 | Documented route: COM DLL with `ISpTTSEngine`, voices in `HKLM\…\Speech\Voices\Tokens`, in the 64-bit and 32-bit views |
-| Balabolka | ❌ phase 3 | Uses SAPI 5; it will be tested with the adapter |
-| NVDA | ❌ phase 3 | Uses SAPI 5 and depends on bookmarks (`SPEI_TTS_BOOKMARK`), which will have to be implemented |
-| Narrator | ❌ | Microsoft's documentation says it supports SAPI 5 synthesizers; user reports contradict each other. It will have to be tested |
-| Office ("Read Aloud", "Speak") | ❌ | No official statement on which API each feature uses |
+| SAPI 5 from a 64-bit application (`SAPI.SpVoice`) | ✅ Windows 10 and CI | The `sapi` test suite (21 test cases) drives the engine through `ISpVoice`: speech, rate, volume, silences, bookmarks, sentence and word events, format conversion, stopping. PowerShell speaks to a WAV file |
+| SAPI 5 from a 32-bit application | ✅ Windows 10 and CI | The same suite built for x86, and 32-bit PowerShell |
+| `System.Speech` (.NET), 64 and 32 bits | ✅ **CI only** | With the voices in the system's list: `GetInstalledVoices()` finds the 49 of them, `SelectVoice` and `Speak` produce 5 s of non-silent audio. Not run on the development machine, where the voices are not in the system's list |
+| Voices in the system's list (`HKLM`) | ✅ **CI only** | `utts-sapi register` as administrator, then `unregister`, leaving nothing behind. On the development machine only the per-user registration (`--dev`) was used |
+| Balabolka | ⬜ | Uses SAPI 5. Not installed, not tried |
+| NVDA | ⬜ | Uses SAPI 5 and relies on bookmarks (`SPEI_TTS_BOOKMARK`), which the engine sends. Not tried |
+| Narrator | ⬜ | Microsoft's documentation says it supports SAPI 5 synthesizers; user reports contradict each other. Not tried |
+| Office ("Read Aloud", "Speak") | ⬜ | No official statement on which API each feature uses. Not tried |
+| The Windows speech control panel, other SAPI programs | ⬜ | |
 | OneCore and `Windows.Media.SpeechSynthesis` | ❌ **will not be done** | Microsoft only supports voices signed by Microsoft. Duplicating the tokens under `Speech_OneCore` is an undocumented registry modification and is ruled out |
 | Edge and Chrome (Web Speech) | ❌ | They read the OneCore category; same case |
+
+What the tests found out about SAPI, which no documentation says:
+
+- SAPI does not list voices whose tokens are under `HKEY_CURRENT_USER`. A voice that every
+  application can find has to be in `HKEY_LOCAL_MACHINE`, which takes administrator rights.
+- A token anywhere in the registry can be opened by its full name, and its COM class can be
+  registered for the user alone. That is what `utts-sapi register --dev` does, and it is enough
+  for a program that names the voice itself, not for one that lets the user choose from a list.
+- **In a process that runs as administrator the per-user registration does not work at all**:
+  `ISpVoice::Speak` answers "access denied" (0x80070005) without calling the engine. The tests
+  therefore try the per-user placement first and the machine-wide one when the process is
+  elevated, and say which one they used.
 
 ### Linux
 
@@ -122,5 +143,37 @@ The sources for each claim are in [docs/research/](docs/research/).
 
 ## Desktop applications
 
-The Qt application and the selected-text reader (phase 2) do not exist. No third-party
-application has been tested with this project.
+### The reader (`utts-reader`)
+
+| System | Status |
+|---|---|
+| Windows 10 22H2 x64, Qt 6.8.3 | ✅ the `desktop` suite (74 test cases), and the real program run by hand: started in the notification area, commands from a second copy, quit |
+| Windows Server 2022 **in CI**, Qt 6.8.3 | ✅ the `desktop` suite, with the real service. In the run that was looked at, the tests that need a window in front did get it: Notepad's selection through UI Automation, the copy keystroke, and the shortcut that reads the selection. When Windows refuses the foreground they say "not checked" instead |
+| Windows 11 | ⬜ |
+| Linux, macOS | ❌ not implemented: the shortcuts and the capture of the selection only have Windows code |
+| With a screen reader (NVDA, Narrator) | ⬜ the controls have accessible names and Tab reaches them (automated); nobody has used the windows with a screen reader |
+| Playback through speakers | ⬜ every run so far used the silent device |
+
+### Reading the selection of other applications
+
+Measured on Windows 10 22H2 with [scripts/check-selection.ps1](scripts/check-selection.ps1),
+which opens the application, selects a sentence without the mouse and asks the reader's capture
+code what it sees, first with accessibility alone and then with the copy keystroke alone.
+
+| Application | Accessibility (UI Automation) | Copy keystroke (Ctrl+Insert) |
+|---|---|---|
+| Notepad (the classic one) | ✅ | ✅ and the clipboard is put back |
+| Console window (`cmd.exe`, conhost) | ✅ | ✅ never sent: terminals are recognized |
+| Microsoft Edge 159, a local page | ✅ from the first try, after asking again | ✅ and the clipboard is put back |
+| Microsoft Word | ⬜ not installed on the test machine | ⬜ |
+| Windows Terminal | ⬜ recognized as a terminal by name; not tried | ⬜ |
+| Chrome, Firefox, VS Code and other Electron applications | ⬜ | ⬜ |
+| PDF readers, LibreOffice, Java applications | ⬜ | ⬜ |
+| Programs running as administrator | ⬜ Windows does not let an ordinary program read them or type into them | ⬜ |
+| Password fields | ✅ never read: tested with a Windows password box, with its content selected | — |
+
+In normal use both ways are combined: accessibility first, and the keystroke only for an
+application that exposes no text at all. An application that exposes its text and reports no
+selection is not sent the keystroke.
+
+No other third-party desktop application has been tested with this project.
