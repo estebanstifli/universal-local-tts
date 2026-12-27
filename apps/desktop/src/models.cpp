@@ -10,6 +10,7 @@
 #include <QSet>
 
 #include <optional>
+#include <utility>
 
 #include "utts.hpp"
 
@@ -28,13 +29,48 @@ std::string model_argument(const QString & id) {
 
 quint64 bytes_of(const QJsonValue & value) { return static_cast<quint64>(qMax(0.0, value.toDouble())); }
 
+QStringList strings_of(const QJsonValue & value) {
+    QStringList list;
+    for (const QJsonValue & item : value.toArray()) list.append(item.toString());
+    return list;
+}
+
+// What the service says about its settings, about the computer and about its memory.
+EngineSettings settings_of(const QJsonObject & config, const QJsonObject & devices, const QJsonObject & memory) {
+    EngineSettings settings;
+    settings.default_model = config.value(QLatin1String("default_model")).toString();
+    settings.backend = config.value(QLatin1String("backend")).toString();
+    settings.device = config.value(QLatin1String("device")).toInt();
+    settings.threads = config.value(QLatin1String("threads")).toInt();
+    settings.effective_threads = config.value(QLatin1String("effective_threads")).toInt();
+    settings.max_loaded_models = config.value(QLatin1String("max_loaded_models")).toInt();
+    settings.idle_unload_seconds = config.value(QLatin1String("idle_unload_seconds")).toInt();
+    settings.min_free_memory_mb = config.value(QLatin1String("min_free_memory_mb")).toInt();
+    settings.backends = strings_of(config.value(QLatin1String("backends")));
+    settings.engine_backends = strings_of(config.value(QLatin1String("engine_backends")));
+    settings.file = QDir::toNativeSeparators(config.value(QLatin1String("file")).toString());
+
+    settings.cores = devices.value(QLatin1String("cpu")).toObject().value(QLatin1String("physical_cores")).toInt();
+    for (const QJsonValue & value : devices.value(QLatin1String("gpus")).toArray()) {
+        const QJsonObject gpu = value.toObject();
+        const quint64 dedicated_mb = bytes_of(gpu.value(QLatin1String("dedicated_memory_mb")));
+        const QString name = gpu.value(QLatin1String("name")).toString();
+        settings.gpus.append(dedicated_mb > 0 ? QStringLiteral("%1 (%2)").arg(name, dataSize(dedicated_mb * 1024 * 1024)) : name);
+    }
+    const QJsonObject system = memory.value(QLatin1String("system")).toObject();
+    settings.memory_mb = bytes_of(system.value(QLatin1String("total_mb")));
+    settings.memory_free_mb = bytes_of(system.value(QLatin1String("available_mb")));
+    settings.service_memory_mb = bytes_of(memory.value(QLatin1String("process")).toObject().value(QLatin1String("resident_mb")));
+    return settings;
+}
+
 }  // namespace
 
 QString dataSize(quint64 bytes) { return QLocale().formattedDataSize(static_cast<qint64>(bytes), 0, QLocale::DataSizeSIFormat); }
 
 ModelStore::ModelStore(QObject * parent) : QObject(parent) {
     poll_.setInterval(kPollMs);
-    connect(&poll_, &QTimer::timeout, this, &ModelStore::refresh);
+    connect(&poll_, &QTimer::timeout, this, [this] { post({}, QString(), false); });
     worker_ = std::thread([this] { run(); });
 }
 
@@ -47,15 +83,16 @@ ModelStore::~ModelStore() {
     worker_.join();
 }
 
-void ModelStore::post(Command command, const QString & started) {
+void ModelStore::post(Command command, const QString & started, bool everything, bool settings) {
     {
         std::lock_guard lock(mutex_);
+        if (everything) everything_wanted_ = true;
         if (!command) {
             // The answer to any command carries the state of everything: one refresh is enough.
             if (refresh_waiting_) return;
             refresh_waiting_ = true;
         }
-        commands_.push_back(Task{std::move(command), started});
+        commands_.push_back(Task{std::move(command), started, settings});
     }
     wake_.notify_one();
 }
@@ -74,6 +111,13 @@ void ModelStore::remove(const QString & id) {
     post([argument = model_argument(id)](sdk::Client & client) { client.call("remove", argument); });
 }
 
+void ModelStore::changeSettings(const QJsonObject & changes) {
+    if (changes.isEmpty()) return;
+    post([argument = QJsonDocument(changes).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client) {
+        client.call("set_config", argument);
+    }, QString(), true, true);
+}
+
 void ModelStore::run() {
     std::optional<sdk::Client> client;
     for (;;) {
@@ -85,8 +129,10 @@ void ModelStore::run() {
             if (stopping_) return;
             command = std::move(commands_.front().command);
             snapshot.started = commands_.front().started;
+            snapshot.settings_command = commands_.front().settings;
             commands_.pop_front();
             if (!command) refresh_waiting_ = false;
+            snapshot.has_settings = std::exchange(everything_wanted_, false);
         }
         QString command_error;
         QString error;
@@ -143,9 +189,23 @@ void ModelStore::run() {
             }
             const QJsonObject status = object_of(client->call("status"));
             snapshot.folder = QDir::toNativeSeparators(status.value(QLatin1String("model_dirs")).toArray().at(0).toString());
+            if (snapshot.has_settings) {
+                try {
+                    snapshot.settings = settings_of(object_of(client->call("config")), object_of(client->call("devices")),
+                                                    object_of(client->call("memory")));
+                } catch (const sdk::Error & e) {
+                    // A service from before these settings could be asked for: it still has
+                    // models to show.
+                    if (e.status() != UTTS_NOT_FOUND) throw;
+                    snapshot.has_settings = false;
+                    snapshot.settings_unsupported = true;
+                }
+            }
         } catch (const std::exception & e) {
             error = QString::fromUtf8(e.what());
             client.reset();  // connected again the next time
+            std::lock_guard lock(mutex_);
+            if (snapshot.has_settings) everything_wanted_ = true;  // still owed
         }
         QMetaObject::invokeMethod(
             this, [this, snapshot, command_error, error] { apply(snapshot, command_error, error); }, Qt::QueuedConnection);
@@ -159,7 +219,13 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
         emit failed(error);
         return;
     }
-    if (!command_error.isEmpty()) emit failed(command_error);
+    if (!command_error.isEmpty()) {
+        if (snapshot.settings_command) {
+            emit settingsRefused(command_error);
+        } else {
+            emit failed(command_error);
+        }
+    }
 
     QSet<QString> installed_before;
     for (const ModelEntry & model : models_) {
@@ -170,8 +236,17 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
         if (model.installed) installed_now.insert(model.id);
     }
     const bool was_loaded = loaded_;
+    const QString default_before = settings_.default_model;
     models_ = snapshot.models;
     folder_ = snapshot.folder;
+    if (snapshot.has_settings) {
+        settings_ = snapshot.settings;
+        has_settings_ = true;
+        settings_unsupported_ = false;
+    } else if (snapshot.settings_unsupported) {
+        has_settings_ = false;
+        settings_unsupported_ = true;
+    }
     loaded_ = true;
 
     if (downloading()) {
@@ -181,6 +256,7 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
     }
     emit changed();
     if (was_loaded && installed_now != installed_before) emit installedChanged();
+    if (was_loaded && !default_before.isEmpty() && settings_.default_model != default_before) emit defaultModelChanged();
     // The end of a download is announced once: of one that was asked for here, even when it
     // ended before it was ever seen running, and of one that somebody else started.
     if (!snapshot.started.isEmpty()) watched_.insert(snapshot.started);

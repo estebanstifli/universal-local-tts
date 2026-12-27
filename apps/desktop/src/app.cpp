@@ -136,6 +136,11 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
     connect(&models_, &ModelStore::changed, this, &App::onModelsChanged);
     // What was installed or deleted changes the voices there are to choose from.
     connect(&models_, &ModelStore::installedChanged, &voices_, &VoiceCatalog::refresh);
+    // So does another default model: the default voice is the one of that model.
+    connect(&models_, &ModelStore::defaultModelChanged, &voices_, &VoiceCatalog::refresh);
+    connect(&models_, &ModelStore::settingsRefused, this, [this](const QString & message) {
+        window_->showStatus(tr("The speech service did not change its settings: %1").arg(message), 15000);
+    });
     connect(&models_, &ModelStore::downloadEnded, this,
             [this](const QString &, const QString & name, bool installed, const QString & error) {
                 const QString text = installed ? tr("%1 is installed.").arg(name)
@@ -562,7 +567,7 @@ void App::chooseVoice() {
 
 void App::showSettings() {
     if (!settings_dialog_) {
-        settings_dialog_ = new SettingsDialog(settings_, voices_, window_->isVisible() ? window_.get() : nullptr);
+        settings_dialog_ = new SettingsDialog(settings_, voices_, models_, window_->isVisible() ? window_.get() : nullptr);
         settings_dialog_->setAttribute(Qt::WA_DeleteOnClose);
         settings_dialog_->setWindowIcon(appIcon());
         connect(settings_dialog_, &SettingsDialog::applied, this, &App::applySettings);
@@ -580,6 +585,7 @@ void App::showSettings() {
         for (const Shortcut shortcut : kShortcuts) settings_dialog_->setShortcutProblem(shortcut, shortcutProblem(shortcut));
         settings_dialog_->setHistoryCount(history_ ? history_->count() : 0);
     }
+    models_.refresh();  // the page with the service's settings shows what they are now
     settings_dialog_->show();
     settings_dialog_->raise();
     settings_dialog_->activateWindow();

@@ -16,10 +16,14 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -30,11 +34,14 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QStyle>
 #include <QStyleOption>
 #include <QStyleHints>
 #include <QSystemTrayIcon>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTextCursor>
 #include <QUuid>
 
@@ -49,6 +56,7 @@
 #include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
+#include "utts.hpp"
 
 using namespace utts::reader;
 using desktoptest::wait_until;
@@ -102,8 +110,9 @@ QList<QWidget *> controls(QWidget * window) {
     for (QWidget * const widget : window->findChildren<QWidget *>()) {
         // The parts Qt builds complex controls from are reached through the control itself.
         // (the button that empties a text box among them: the keyboard does that with Delete).
+        // The arrows of a row of tabs too: the keyboard goes from tab to tab with the arrow keys.
         if (widget->objectName().startsWith(QLatin1String("qt_")) || qobject_cast<QScrollBar *>(widget) ||
-            qobject_cast<QLineEdit *>(widget->parentWidget())) {
+            qobject_cast<QLineEdit *>(widget->parentWidget()) || qobject_cast<QTabBar *>(widget->parentWidget())) {
             continue;
         }
         if (qobject_cast<QLineEdit *>(widget) && !qobject_cast<QDialog *>(widget->parentWidget()) &&
@@ -227,11 +236,11 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
     History history(QDir(desktoptest::temp_dir()).filePath(QStringLiteral("history.sqlite")));
     history.add(QStringLiteral("An entry to show."), QString(), QStringLiteral("selection"));
     VoiceCatalog voices;
-    SettingsDialog settings(app->settings(), voices);
+    ModelStore store;
+    SettingsDialog settings(app->settings(), voices, store);
     HistoryDialog entries(history, voices);
     entries.reload();
     VoicePicker picker(voices, QString());
-    ModelStore store;
     ModelsDialog models(store);
 
     struct Window {
@@ -596,6 +605,220 @@ struct TinyModelService {
     bool started = false;
 };
 
+// A service with two installed "models" that are never loaded, and a configuration file of its
+// own: for what only asks the service about its settings and changes them.
+struct TwoModelService {
+    TwoModelService() : folder(desktoptest::temp_dir()), config(QDir(folder).filePath(QStringLiteral("config.json"))) {
+        const QString models = QDir(folder).filePath(QStringLiteral("models"));
+        const QString catalog = QDir(folder).filePath(QStringLiteral("catalog.json"));
+        QDir().mkpath(models);
+        const auto write = [](const QString & path, const QByteArray & content) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+        };
+        const QByteArray entry = R"({"id": "%1", "name": "%2", "family": "kokoro_tts", "entry": "%1.bin", "default_voice": "%1-voice",
+               "license": {"spdx": "CC0-1.0", "commercial_use": "yes"}, "languages": ["en-US"],
+               "voices": [{"id": "%1-voice", "name": "Voice of %1", "language": "en-US", "engine_language": "en-us"}]})";
+        const QString text = QStringLiteral(R"({"schema_version": 1, "default_model": "tiny", "models": [%1, %2]})")
+                                 .arg(QString::fromLatin1(entry).arg(QStringLiteral("tiny"), QStringLiteral("Tiny test model")),
+                                      QString::fromLatin1(entry).arg(QStringLiteral("small"), QStringLiteral("Small test model")));
+        if (!write(catalog, text.toUtf8()) || !write(config, R"({"threads": 2, "note": "kept"})") ||
+            !write(QDir(models).filePath(QStringLiteral("tiny.bin")), "weights") ||
+            !write(QDir(models).filePath(QStringLiteral("small.bin")), "weights")) {
+            return;
+        }
+        desktoptest::stop_service();
+        started = desktoptest::start_service(models, {QStringLiteral("--catalog"), QDir::toNativeSeparators(catalog),
+                                                      QStringLiteral("--config"), QDir::toNativeSeparators(config)});
+    }
+    ~TwoModelService() {
+        desktoptest::stop_service();
+        desktoptest::start_service();
+    }
+
+    QJsonObject written() const {
+        QFile file(config);
+        return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+    }
+
+    QString folder;
+    QString config;
+    bool started = false;
+};
+
+TEST_CASE("app: the settings window shows the speech service's own settings and changes them") {
+    NEEDS_SERVICE();
+    TwoModelService service;
+    REQUIRE(service.started);
+
+    TestApp app;
+    ModelStore & store = app->models();
+    // Never put on the screen; nothing here asks with a message box.
+    SettingsDialog dialog(app->settings(), app->voices(), store);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    auto * const pages = dialog.findChild<QTabWidget *>(QStringLiteral("settings_pages"));
+    auto * const state = dialog.findChild<QLabel *>(QStringLiteral("engine_state"));
+    auto * const model = dialog.findChild<QComboBox *>(QStringLiteral("engine_model"));
+    auto * const backend = dialog.findChild<QComboBox *>(QStringLiteral("engine_backend"));
+    auto * const backend_note = dialog.findChild<QLabel *>(QStringLiteral("engine_backend_note"));
+    auto * const device = dialog.findChild<QSpinBox *>(QStringLiteral("engine_device"));
+    auto * const threads = dialog.findChild<QSpinBox *>(QStringLiteral("engine_threads"));
+    auto * const max_models = dialog.findChild<QSpinBox *>(QStringLiteral("engine_max_models"));
+    auto * const idle = dialog.findChild<QSpinBox *>(QStringLiteral("engine_idle"));
+    auto * const min_free = dialog.findChild<QSpinBox *>(QStringLiteral("engine_min_free"));
+    auto * const computer = dialog.findChild<QLabel *>(QStringLiteral("engine_computer"));
+    auto * const file = dialog.findChild<QLabel *>(QStringLiteral("engine_file"));
+    auto * const problem = dialog.findChild<QLabel *>(QStringLiteral("engine_problem"));
+    auto * const buttons = dialog.findChild<QDialogButtonBox *>();
+    REQUIRE(pages != nullptr);
+    REQUIRE(state != nullptr);
+    REQUIRE(model != nullptr);
+    REQUIRE(backend != nullptr);
+    REQUIRE(backend_note != nullptr);
+    REQUIRE(device != nullptr);
+    REQUIRE(threads != nullptr);
+    REQUIRE(max_models != nullptr);
+    REQUIRE(idle != nullptr);
+    REQUIRE(min_free != nullptr);
+    REQUIRE(computer != nullptr);
+    REQUIRE(file != nullptr);
+    REQUIRE(problem != nullptr);
+    REQUIRE(buttons != nullptr);
+    QPushButton * const apply = buttons->button(QDialogButtonBox::Apply);
+    REQUIRE(apply != nullptr);
+    REQUIRE(pages->count() == 4);
+    CHECK(pages->tabText(3) == QLatin1String("Speech engine"));
+    CHECK(pages->currentIndex() == 0);
+
+    // Until the service has answered there is nothing to change.
+    CHECK(state->text() == QLatin1String("Asking the speech service..."));
+    CHECK_FALSE(threads->isEnabledTo(&dialog));
+    apply->click();  // and nothing is sent
+    store.refresh();
+    REQUIRE(wait_until([&] { return store.hasSettings(); }, kPatience));
+    CHECK(threads->isEnabledTo(&dialog));
+    CHECK(state->text().contains(QLatin1String("every program that speaks through it shares them")));
+
+    // What the service has: its defaults, and the two threads of its configuration file.
+    REQUIRE(model->count() == 2);
+    CHECK(model->itemText(0) == QLatin1String("Tiny test model"));
+    CHECK(model->itemText(1) == QLatin1String("Small test model"));
+    CHECK(model->currentData().toString() == QLatin1String("tiny"));
+    CHECK(backend->currentData().toString() == QLatin1String("cpu"));
+    CHECK(backend->currentText() == QLatin1String("The processor (CPU)"));
+    CHECK(threads->value() == 2);
+    CHECK(max_models->value() == 1);
+    CHECK(idle->value() == 300);
+    CHECK(min_free->value() == 256);
+    CHECK(file->text() == QLatin1String("Changes are kept in ") + QDir::toNativeSeparators(service.config));
+    CHECK(computer->text().contains(QLatin1String("processor core")));
+    CHECK(computer->text().contains(QLatin1String("of memory")));
+    CHECK(computer->text().contains(QLatin1String("The speech service holds")));
+    if (store.settings().engine_backends == QStringList{QStringLiteral("cpu")}) {
+        // An engine without GPU support offers nothing it cannot do, and says why.
+        CHECK(backend->count() == 1);
+        CHECK(backend_note->text() == QLatin1String("This build of the speech engine runs on the processor only."));
+        CHECK_FALSE(backend_note->isHidden());
+        CHECK_FALSE(device->isEnabled());
+    }
+    CHECK(service.written().size() == 2);  // looking changes nothing
+
+    // Changed here. News from the service in the middle of it takes nothing away.
+    model->setCurrentIndex(model->findData(QStringLiteral("small")));
+    threads->setValue(3);
+    max_models->setValue(2);
+    idle->setValue(120);
+    min_free->setValue(512);
+    {
+        desktoptest::Spy<> news(&store, &ModelStore::changed);
+        store.refresh();
+        REQUIRE(wait_until([&] { return news.count() > 0; }, kPatience));
+    }
+    CHECK(model->currentData().toString() == QLatin1String("small"));
+    CHECK(threads->value() == 3);
+    CHECK(store.settings().threads == 2);
+
+    desktoptest::Spy<> default_changed(&store, &ModelStore::defaultModelChanged);
+    apply->click();
+    REQUIRE(wait_until([&] { return store.settings().threads == 3; }, kPatience));
+    CHECK(store.settings().default_model == QLatin1String("small"));
+    CHECK(store.settings().max_loaded_models == 2);
+    CHECK(store.settings().idle_unload_seconds == 120);
+    CHECK(store.settings().min_free_memory_mb == 512);
+    CHECK(default_changed.count() == 1);
+    REQUIRE(store.defaultModel() != nullptr);
+    CHECK(store.defaultModel()->id == QLatin1String("small"));
+    CHECK(problem->isHidden());
+    CHECK(model->currentData().toString() == QLatin1String("small"));
+    // The service says the same to anybody else, and wrote it next to what its file had.
+    {
+        utts::sdk::Client client;
+        const QJsonObject told = QJsonDocument::fromJson(QByteArray::fromStdString(client.call("config"))).object();
+        CHECK(told.value(QLatin1String("default_model")).toString() == QLatin1String("small"));
+        CHECK(told.value(QLatin1String("threads")).toInt() == 3);
+        CHECK(told.value(QLatin1String("effective_threads")).toInt() == 3);
+    }
+    QJsonObject written = service.written();
+    CHECK(written.value(QLatin1String("default_model")).toString() == QLatin1String("small"));
+    CHECK(written.value(QLatin1String("threads")).toInt() == 3);
+    CHECK(written.value(QLatin1String("max_loaded_models")).toInt() == 2);
+    CHECK(written.value(QLatin1String("idle_unload_seconds")).toInt() == 120);
+    CHECK(written.value(QLatin1String("min_free_memory_mb")).toInt() == 512);
+    CHECK(written.value(QLatin1String("note")).toString() == QLatin1String("kept"));
+    CHECK(written.size() == 6);
+
+    // Applying again without touching anything sends nothing.
+    apply->click();
+    {
+        desktoptest::Spy<> news(&store, &ModelStore::changed);
+        store.refresh();
+        REQUIRE(wait_until([&] { return news.count() > 0; }, kPatience));
+    }
+    CHECK(service.written() == written);
+
+    // Changed from somewhere else, as the command line does: the page follows.
+    {
+        utts::sdk::Client client;
+        client.call("set_config", R"({"threads": 5, "backend": "vulkan"})");
+    }
+    store.refresh();
+    REQUIRE(wait_until([&] { return threads->value() == 5; }, kPatience));
+    if (store.settings().engine_backends == QStringList{QStringLiteral("cpu")}) {
+        // A backend this engine was not built with is shown as what it is, with what happens.
+        CHECK(backend->count() == 2);
+        CHECK(backend->currentData().toString() == QLatin1String("vulkan"));
+        CHECK(backend->currentText() == QLatin1String("Graphics card (Vulkan) - not in this build of the engine"));
+        CHECK(backend_note->text() == QLatin1String("This build of the speech engine cannot do that: the models are loaded on the processor."));
+        CHECK(device->isEnabled());
+        backend->setCurrentIndex(backend->findData(QStringLiteral("cpu")));
+        CHECK_FALSE(device->isEnabled());
+        apply->click();
+        REQUIRE(wait_until([&] { return store.settings().backend == QLatin1String("cpu"); }, kPatience));
+        CHECK(backend->count() == 1);
+    }
+
+    // A change the service cannot keep is not made, and the page says so and leaves what was
+    // asked for where it can be corrected.
+    {
+        QFile broken(service.config);
+        REQUIRE(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        broken.write("{ this is not json");
+    }
+    desktoptest::Spy<QString> refused(&store, &ModelStore::settingsRefused);
+    threads->setValue(7);
+    apply->click();
+    REQUIRE(wait_until([&] { return refused.count() == 1; }, kPatience));
+    CHECK_FALSE(problem->isHidden());
+    CHECK(problem->text().startsWith(QLatin1String("The speech service did not change its settings: ")));
+    CHECK(problem->text().contains(QLatin1String("left alone")));
+    REQUIRE(wait_until([&] { return !store.settings().file.isEmpty() && store.settings().threads == 5; }, kPatience));
+    CHECK(threads->value() == 7);
+    {
+        utts::sdk::Client client;
+        CHECK(QJsonDocument::fromJson(QByteArray::fromStdString(client.call("config"))).object().value(QLatin1String("threads")).toInt() == 5);
+    }
+}
+
 TEST_CASE("app: a model is downloaded from the window, stopped, continued, and deleted again") {
     NEEDS_SERVICE();
     TinyModelService service;
@@ -801,11 +1024,34 @@ TEST_CASE("app: pictures of the windows") {
         app->player().adjustSize();
         CHECK(app->player().grab().save(QDir(folder).filePath(QStringLiteral("player") + suffix)));
 
-        SettingsDialog settings(app->settings(), app->voices());
+        SettingsDialog settings(app->settings(), app->voices(), app->models());
         settings.setShortcutProblem(Shortcut::Stop, QStringLiteral("Ctrl+Alt+S is already in use by another program."));
         settings.setHistoryCount(12);
-        settings.adjustSize();
-        CHECK(settings.grab().save(QDir(folder).filePath(QStringLiteral("settings") + suffix)));
+        // Shown the way the application shows it, except that it never reaches the screen: the
+        // window takes the size its pages ask for once they are laid out.
+        settings.setAttribute(Qt::WA_DontShowOnScreen);
+        settings.show();
+        desktoptest::wait(100);
+        app->models().refresh();
+        REQUIRE(wait_until([&] { return app->models().hasSettings(); }, kPatience));
+        // The page with the shortcuts came to the front by itself, because one of them was refused.
+        auto * const pages = settings.findChild<QTabWidget *>(QStringLiteral("settings_pages"));
+        REQUIRE(pages != nullptr);
+        CHECK(pages->tabText(pages->currentIndex()) == QLatin1String("Shortcuts"));
+        // The window has one size, whichever page is open: the one its tallest page needs, now
+        // that the service has said what there is to show.
+        desktoptest::wait(100);
+        const QSize size = settings.size();
+        CHECK(size.height() == settings.sizeHint().height());
+        CHECK(settings.grab().save(QDir(folder).filePath(QStringLiteral("settings-shortcuts") + suffix)));
+        const char * const names[] = {"settings", "settings-shortcuts", "settings-history", "settings-engine"};
+        for (const int page : {0, 2, 3}) {
+            pages->setCurrentIndex(page);
+            desktoptest::wait(100);
+            INFO("page ", page, ": ", settings.width(), "x", settings.height(), ", was ", size.width(), "x", size.height());
+            CHECK(settings.size() == size);
+            CHECK(settings.grab().save(QDir(folder).filePath(QLatin1String(names[page]) + suffix)));
+        }
 
         REQUIRE(app->history() != nullptr);
         app->history()->add(QStringLiteral("An article about the history of printing, copied from a web page."), QString(), QStringLiteral("selection"));

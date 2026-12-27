@@ -2,6 +2,7 @@
 // the service on a thread of its own, because a call may have to start the service first.
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -52,6 +53,35 @@ struct ModelEntry {
     }
 };
 
+// The settings of the service that can change while it runs, and the computer it runs on. They
+// belong to the service: every program that speaks through it shares them.
+struct EngineSettings {
+    QString default_model;
+    QString backend;              // "cpu", "cuda", ...
+    int device = 0;
+    int threads = 0;              // 0: left to the service
+    int effective_threads = 0;    // what 0 comes to on this computer
+    int max_loaded_models = 0;    // 0: no limit
+    int idle_unload_seconds = 0;  // 0: models stay loaded
+    int min_free_memory_mb = 0;   // 0: not checked
+    QStringList backends;         // what `backend` may be
+    QStringList engine_backends;  // which of those the engine library was built with
+    QString file;                 // where changes are kept; empty: until the service stops
+
+    int cores = 0;                // physical processor cores
+    QStringList gpus;             // "NVIDIA GeForce RTX 3060 (12 GB)"
+    quint64 memory_mb = 0;        // of the computer
+    quint64 memory_free_mb = 0;
+    quint64 service_memory_mb = 0;  // what the service holds now
+
+    // The settings themselves, without what was only measured.
+    bool sameSettings(const EngineSettings & other) const {
+        return default_model == other.default_model && backend == other.backend && device == other.device &&
+               threads == other.threads && max_loaded_models == other.max_loaded_models &&
+               idle_unload_seconds == other.idle_unload_seconds && min_free_memory_mb == other.min_free_memory_mb;
+    }
+};
+
 // "190 MB".
 QString dataSize(quint64 bytes);
 
@@ -69,8 +99,16 @@ public:
     void download(const QString & id);
     void cancel(const QString & id);
     void remove(const QString & id);
+    // Changes settings of the service: the keys of its `set_config` call. changed() follows,
+    // after settingsRefused() when the service said no.
+    void changeSettings(const QJsonObject & changes);
 
     bool loaded() const { return loaded_; }
+    // The settings were read. They are not when the service that answers is an older one that
+    // has no call for them: settingsUnsupported() says so.
+    bool hasSettings() const { return has_settings_; }
+    bool settingsUnsupported() const { return settings_unsupported_; }
+    const EngineSettings & settings() const { return settings_; }
     const QList<ModelEntry> & models() const { return models_; }
     const ModelEntry * find(const QString & id) const;
     const ModelEntry * defaultModel() const;
@@ -85,24 +123,37 @@ signals:
     // A download that was running ended; `error` is empty when the model is installed.
     void downloadEnded(const QString & id, const QString & name, bool installed, const QString & error);
     void failed(const QString & message);
+    // Another model speaks now when none is named.
+    void defaultModelChanged();
+    void settingsRefused(const QString & message);
 
 private:
     using Command = std::function<void(sdk::Client &)>;
     struct Task {
         Command command;  // empty: only ask how things stand
         QString started;  // the model whose download the command asks for
+        bool settings = false;  // the command is a change of settings
     };
     struct Snapshot {
         QList<ModelEntry> models;
         QString folder;
         QString started;  // the download this answer is the first news of
+        bool has_settings = false;
+        bool settings_unsupported = false;
+        bool settings_command = false;
+        EngineSettings settings;
     };
 
-    void post(Command command, const QString & started = QString());
+    // everything: the answer also carries the settings and the computer. Following a download
+    // does not need them several times a second.
+    void post(Command command, const QString & started = QString(), bool everything = true, bool settings = false);
     void run();
     void apply(const Snapshot & snapshot, const QString & command_error, const QString & error);
 
     QList<ModelEntry> models_;
+    EngineSettings settings_;
+    bool has_settings_ = false;
+    bool settings_unsupported_ = false;
     QString folder_;
     bool loaded_ = false;
     QSet<QString> watched_;  // downloads whose end is still to be announced
@@ -112,6 +163,7 @@ private:
     std::condition_variable wake_;
     std::deque<Task> commands_;
     bool refresh_waiting_ = false;  // a plain refresh is in the queue already
+    bool everything_wanted_ = false;  // the next answer is to carry the settings too
     bool stopping_ = false;
     std::thread worker_;
 };

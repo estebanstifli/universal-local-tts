@@ -1,10 +1,14 @@
 // The settings window. What it shows is applied when the user confirms; the App validates the
-// shortcuts by registering them and reports back the ones the system refused.
+// shortcuts by registering them and reports back the ones the system refused. Its last page
+// holds settings that are not the reader's but the speech service's: they are read from the
+// service and sent back to it.
 #pragma once
 
 #include <QDialog>
 #include <QHash>
+#include <QJsonObject>
 
+#include "../models.h"
 #include "../settings.h"
 
 class QCheckBox;
@@ -13,6 +17,8 @@ class QKeySequenceEdit;
 class QLabel;
 class QSlider;
 class QSpinBox;
+class QTabWidget;
+class QWidget;
 
 namespace utts::reader {
 
@@ -22,7 +28,7 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    SettingsDialog(Settings & settings, VoiceCatalog & voices, QWidget * parent = nullptr);
+    SettingsDialog(Settings & settings, VoiceCatalog & voices, ModelStore & models, QWidget * parent = nullptr);
 
     // Shows, next to a shortcut, why the system refused it; an empty text clears the note.
     void setShortcutProblem(Shortcut shortcut, const QString & problem);
@@ -38,8 +44,21 @@ private:
     void load();
     void apply();
 
+    void pageChanged(QWidget * page);
+    QWidget * enginePage();
+    // The service has news: its settings, its models, or that it cannot be reached.
+    void engineChanged();
+    void showEngine(const EngineSettings & values);
+    void fillEngineLists(const QString & model, const QString & backend);
+    void updateBackendNote();
+    // What the controls say now, and how that differs from what the service has.
+    EngineSettings engineValues() const;
+    QJsonObject engineChanges() const;
+    void setEngineProblem(const QString & problem);
+
     Settings & settings_;
     VoiceCatalog & voices_;
+    ModelStore & models_;
     QComboBox * voice_ = nullptr;
     QSlider * speed_ = nullptr;
     QLabel * speed_label_ = nullptr;
@@ -52,6 +71,25 @@ private:
     QLabel * history_count_ = nullptr;
     QCheckBox * autostart_ = nullptr;
     QComboBox * theme_ = nullptr;
+
+    QTabWidget * pages_ = nullptr;
+    QWidget * shortcut_page_ = nullptr;
+    QWidget * engine_page_ = nullptr;
+    QWidget * engine_controls_ = nullptr;
+    QLabel * engine_state_ = nullptr;
+    QComboBox * engine_model_ = nullptr;
+    QComboBox * engine_backend_ = nullptr;
+    QLabel * engine_backend_note_ = nullptr;
+    QSpinBox * engine_device_ = nullptr;
+    QSpinBox * engine_threads_ = nullptr;
+    QSpinBox * engine_max_models_ = nullptr;
+    QSpinBox * engine_idle_ = nullptr;
+    QSpinBox * engine_min_free_ = nullptr;
+    QLabel * engine_computer_ = nullptr;
+    QLabel * engine_file_ = nullptr;
+    QLabel * engine_problem_ = nullptr;
+    EngineSettings engine_shown_;  // what was last put into the controls
+    bool engine_was_shown_ = false;
 };
 
 }  // namespace utts::reader

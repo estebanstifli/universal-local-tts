@@ -10,11 +10,15 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <initializer_list>
+#include <utility>
 
 #include "../platform/system.h"
 #include "../voices.h"
@@ -41,10 +45,70 @@ QString shortcut_name(Shortcut shortcut) {
     return {};
 }
 
+// What a backend of the engine is called here; its own name for one this program does not know.
+QString backend_name(const QString & id) {
+    if (id == QLatin1String("cpu")) return SettingsDialog::tr("The processor (CPU)");
+    if (id == QLatin1String("cuda")) return SettingsDialog::tr("NVIDIA graphics card (CUDA)");
+    if (id == QLatin1String("vulkan")) return SettingsDialog::tr("Graphics card (Vulkan)");
+    if (id == QLatin1String("metal")) return SettingsDialog::tr("Apple graphics (Metal)");
+    if (id == QLatin1String("hip")) return SettingsDialog::tr("AMD graphics card (HIP)");
+    if (id == QLatin1String("best")) return SettingsDialog::tr("The best the engine finds");
+    return id;
+}
+
+// Puts these items (text, data) into a combo box and selects one of them. A box that holds them
+// already is left as it is: news from the service does not close a list somebody has open.
+void set_items(QComboBox * combo, const QList<std::pair<QString, QString>> & items, const QString & current) {
+    bool same = combo->count() == items.size();
+    for (int i = 0; same && i < items.size(); ++i) {
+        same = combo->itemText(i) == items.at(i).first && combo->itemData(i).toString() == items.at(i).second;
+    }
+    const QSignalBlocker blocker(combo);
+    if (!same) {
+        combo->clear();
+        for (const auto & [text, data] : items) combo->addItem(text, data);
+    }
+    const int index = qMax(0, combo->findData(current));
+    if (combo->currentIndex() != index) combo->setCurrentIndex(index);
+}
+
+// A page of the window. Each one says how tall it is at a given width, so the window is as tall
+// as its tallest page needs at the width it really has, whichever page is showing. Left to
+// itself Qt asks that of the page that shows only, a page without a text that wraps does not
+// answer, and the window would change its height from one page to the next.
+class Page : public QWidget {
+public:
+    using QWidget::QWidget;
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override {
+        const QLayout * const own = layout();
+        if (!own) return -1;
+        return own->hasHeightForWidth() ? own->totalHeightForWidth(width) : own->totalSizeHint().height();
+    }
+};
+
+// Lays a page out again, from the inside out, whether it is showing or not. Qt leaves the pages
+// that are not showing for when they are shown, and until then the window would go by what such
+// a page needed before its texts changed.
+void lay_out(QWidget * widget) {
+    for (QWidget * const child : widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) lay_out(child);
+    if (QLayout * const layout = widget->layout()) layout->activate();
+}
+
+// A line or more of explanation. It takes the width its page has and never asks for more, so a
+// long text makes the window taller and not wider.
+QLabel * note_label(QWidget * parent) {
+    auto * const label = new QLabel(parent);
+    label->setWordWrap(true);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    return label;
+}
+
 }  // namespace
 
-SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, QWidget * parent)
-    : QDialog(parent), settings_(settings), voices_(voices) {
+SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, ModelStore & models, QWidget * parent)
+    : QDialog(parent), settings_(settings), voices_(voices), models_(models) {
     setWindowTitle(tr("Settings"));
 
     // ---- Voice
@@ -149,13 +213,30 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, QWidg
 
     auto * const buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply, this);
 
+    // Several short pages and not one long one: a window is given at most two thirds of the
+    // height of the screen, and a small screen would squeeze everything into that.
+    const auto page_of = [this](std::initializer_list<QWidget *> boxes) {
+        auto * const page = new Page(this);
+        auto * const page_layout = new QVBoxLayout(page);
+        for (QWidget * const box : boxes) page_layout->addWidget(box);
+        page_layout->addStretch(1);
+        return page;
+    };
+    pages_ = new QTabWidget(this);
+    pages_->setObjectName(QStringLiteral("settings_pages"));
+    pages_->addTab(page_of({voice_box, reading_box, app_box}), tr("Reader"));
+    shortcut_page_ = page_of({shortcut_box});
+    pages_->addTab(shortcut_page_, tr("Shortcuts"));
+    pages_->addTab(page_of({history_box}), tr("History"));
+    engine_page_ = enginePage();
+    pages_->addTab(engine_page_, tr("Speech engine"));
     auto * const layout = new QVBoxLayout(this);
-    layout->addWidget(voice_box);
-    layout->addWidget(shortcut_box);
-    layout->addWidget(reading_box);
-    layout->addWidget(history_box);
-    layout->addWidget(app_box);
+    layout->addWidget(pages_);
     layout->addWidget(buttons);
+    // The window is as large as its pages ask for, and follows them: the notes that come and go,
+    // and what the service tells about itself, change how much room a page needs. A window that
+    // only kept its size would squeeze the rows instead.
+    layout->setSizeConstraint(QLayout::SetFixedSize);
 
     connect(speed_, &QSlider::valueChanged, this, [this](int value) {
         speed_label_->setText(QStringLiteral("%1x").arg(value / 100.0, 0, 'f', 2));
@@ -177,9 +258,251 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, QWidg
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, &SettingsDialog::apply);
     connect(&voices_, &VoiceCatalog::changed, this, [this] { voices_.fill(voice_, voice_->currentData().toString()); });
+    connect(&models_, &ModelStore::changed, this, &SettingsDialog::engineChanged);
+    connect(&models_, &ModelStore::failed, this, [this](const QString & message) {
+        if (!models_.hasSettings()) engine_state_->setText(tr("The speech service could not be reached: %1").arg(message));
+    });
+    connect(&models_, &ModelStore::settingsRefused, this, [this](const QString & message) {
+        setEngineProblem(tr("The speech service did not change its settings: %1").arg(message));
+    });
+    connect(engine_backend_, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateBackendNote);
 
     load();
+    engineChanged();
 }
+
+// ---- The service's settings -------------------------------------------------------------------
+
+QWidget * SettingsDialog::enginePage() {
+    auto * const page = new Page(this);
+    engine_state_ = note_label(page);
+    engine_state_->setObjectName(QStringLiteral("engine_state"));
+    engine_controls_ = new QWidget(page);
+
+    auto * const model_box = new QGroupBox(tr("Models"), engine_controls_);
+    auto * const model_form = new QFormLayout(model_box);
+    engine_model_ = new QComboBox(model_box);
+    engine_model_->setObjectName(QStringLiteral("engine_model"));
+    engine_model_->setAccessibleName(tr("Model that speaks when a program names none"));
+    engine_model_->setToolTip(tr("The model that speaks when a program asks for speech without naming one.\n"
+                                 "The voice chosen in the reader decides the model for what the reader reads."));
+    model_form->addRow(tr("&Default model:"), engine_model_);
+    engine_backend_ = new QComboBox(model_box);
+    engine_backend_->setObjectName(QStringLiteral("engine_backend"));
+    engine_backend_->setAccessibleName(tr("What the models run on"));
+    model_form->addRow(tr("&Run the models on:"), engine_backend_);
+    engine_backend_note_ = note_label(model_box);
+    engine_backend_note_->setObjectName(QStringLiteral("engine_backend_note"));
+    model_form->addRow(engine_backend_note_);
+    engine_device_ = new QSpinBox(model_box);
+    engine_device_->setObjectName(QStringLiteral("engine_device"));
+    engine_device_->setAccessibleName(tr("Number of the graphics card"));
+    engine_device_->setRange(0, 63);
+    engine_device_->setToolTip(tr("The number the engine gives to the graphics card to use. With one card it is 0."));
+    model_form->addRow(tr("&Graphics card number:"), engine_device_);
+    engine_threads_ = new QSpinBox(model_box);
+    engine_threads_->setObjectName(QStringLiteral("engine_threads"));
+    engine_threads_->setAccessibleName(tr("Processor threads"));
+    engine_threads_->setRange(0, 256);
+    engine_threads_->setSpecialValueText(tr("Automatic"));
+    engine_threads_->setToolTip(tr("Automatic is one thread for each processor core, and never more than 8."));
+    model_form->addRow(tr("Processor &threads:"), engine_threads_);
+
+    auto * const memory_box = new QGroupBox(tr("Memory"), engine_controls_);
+    auto * const memory_form = new QFormLayout(memory_box);
+    engine_max_models_ = new QSpinBox(memory_box);
+    engine_max_models_->setObjectName(QStringLiteral("engine_max_models"));
+    engine_max_models_->setAccessibleName(tr("Models kept in memory at the same time"));
+    engine_max_models_->setRange(0, 16);
+    engine_max_models_->setSpecialValueText(tr("No limit"));
+    engine_max_models_->setToolTip(tr("When one more is needed, the model that was used longest ago leaves the memory."));
+    memory_form->addRow(tr("&Models kept in memory:"), engine_max_models_);
+    engine_idle_ = new QSpinBox(memory_box);
+    engine_idle_->setObjectName(QStringLiteral("engine_idle"));
+    engine_idle_->setAccessibleName(tr("Seconds without use after which a model leaves the memory"));
+    engine_idle_->setRange(0, 7 * 24 * 3600);
+    engine_idle_->setSingleStep(30);
+    engine_idle_->setSpecialValueText(tr("Never"));
+    engine_idle_->setSuffix(tr(" seconds"));
+    engine_idle_->setToolTip(tr("A model that is not in memory has to be loaded before it speaks, which takes a moment."));
+    memory_form->addRow(tr("&Free a model that is not used for:"), engine_idle_);
+    engine_min_free_ = new QSpinBox(memory_box);
+    engine_min_free_->setObjectName(QStringLiteral("engine_min_free"));
+    engine_min_free_->setAccessibleName(tr("Megabytes of memory to leave free"));
+    engine_min_free_->setRange(0, 1024 * 1024);
+    engine_min_free_->setSingleStep(64);
+    engine_min_free_->setSpecialValueText(tr("Not checked"));
+    engine_min_free_->setSuffix(tr(" MB"));
+    engine_min_free_->setToolTip(tr("A model is not loaded when, by the catalog's figures, it would leave less memory free than this."));
+    memory_form->addRow(tr("&Leave free on the computer:"), engine_min_free_);
+    engine_computer_ = note_label(memory_box);
+    engine_computer_->setObjectName(QStringLiteral("engine_computer"));
+    memory_form->addRow(engine_computer_);
+
+    engine_file_ = note_label(engine_controls_);
+    engine_file_->setObjectName(QStringLiteral("engine_file"));
+    engine_problem_ = note_label(page);
+    engine_problem_->setObjectName(QStringLiteral("engine_problem"));
+    engine_problem_->setVisible(false);
+    QPalette warning = engine_problem_->palette();
+    warning.setColor(QPalette::WindowText, QColor(0xC4, 0x2B, 0x1C));
+    engine_problem_->setPalette(warning);
+
+    auto * const controls_layout = new QVBoxLayout(engine_controls_);
+    controls_layout->setContentsMargins(0, 0, 0, 0);
+    controls_layout->addWidget(model_box);
+    controls_layout->addWidget(memory_box);
+    controls_layout->addWidget(engine_file_);
+    auto * const layout = new QVBoxLayout(page);
+    layout->addWidget(engine_state_);
+    layout->addWidget(engine_controls_);
+    layout->addWidget(engine_problem_);
+    layout->addStretch(1);
+    return page;
+}
+
+// What a page shows needs another amount of room: the window takes the size its pages ask for
+// now. A page that is not showing does not tell anybody by itself.
+void SettingsDialog::pageChanged(QWidget * page) {
+    lay_out(page);
+    pages_->updateGeometry();
+}
+
+void SettingsDialog::engineChanged() {
+    const bool known = models_.hasSettings();
+    engine_controls_->setEnabled(known);
+    if (!known) {
+        engine_state_->setText(models_.settingsUnsupported()
+                                   ? tr("The speech service that is running is an older version, which cannot be asked for these "
+                                        "settings. Stop it, and the reader starts the current one the next time it speaks.")
+                                   : tr("Asking the speech service..."));
+        engine_state_->setVisible(true);
+        return;
+    }
+    engine_state_->setText(tr("These settings are the speech service's: every program that speaks through it shares them."));
+    const EngineSettings & now = models_.settings();
+    // What somebody is in the middle of changing is not taken away by news from the service.
+    const EngineSettings values = engineValues();
+    if (!engine_was_shown_ || values.sameSettings(engine_shown_) || values.sameSettings(now)) {
+        showEngine(now);
+    } else {
+        fillEngineLists(values.default_model, values.backend);
+    }
+
+    QStringList computer;
+    if (now.cores > 0) computer.append(now.cores == 1 ? tr("1 processor core") : tr("%1 processor cores").arg(now.cores));
+    if (now.memory_mb > 0) {
+        computer.append(tr("%1 of memory, %2 of it free")
+                            .arg(dataSize(now.memory_mb * 1024 * 1024), dataSize(now.memory_free_mb * 1024 * 1024)));
+    }
+    QString text = computer.isEmpty() ? QString() : tr("This computer: %1.").arg(computer.join(QStringLiteral(", ")));
+    if (!now.gpus.isEmpty()) text += QLatin1Char(' ') + tr("Graphics: %1.").arg(now.gpus.join(QStringLiteral(", ")));
+    text += QLatin1Char(' ') + tr("The speech service holds %1 now.").arg(dataSize(now.service_memory_mb * 1024 * 1024));
+    engine_computer_->setText(text.trimmed());
+    engine_file_->setText(now.file.isEmpty() ? tr("The service was started without a settings file: changes last until it stops.")
+                                             : tr("Changes are kept in %1").arg(now.file));
+    pageChanged(engine_page_);
+}
+
+void SettingsDialog::showEngine(const EngineSettings & values) {
+    fillEngineLists(values.default_model, values.backend);
+    engine_device_->setValue(values.device);
+    engine_threads_->setValue(values.threads);
+    engine_max_models_->setValue(values.max_loaded_models);
+    engine_idle_->setValue(values.idle_unload_seconds);
+    engine_min_free_->setValue(values.min_free_memory_mb);
+    engine_shown_ = engineValues();
+    engine_was_shown_ = true;
+}
+
+void SettingsDialog::fillEngineLists(const QString & model, const QString & backend) {
+    const EngineSettings & now = models_.settings();
+    QList<std::pair<QString, QString>> items;
+    bool listed = false;
+    for (const ModelEntry & entry : models_.models()) {
+        if (!entry.installed) continue;
+        items.append({entry.name, entry.id});
+        listed = listed || entry.id == model;
+    }
+    if (!model.isEmpty() && !listed) {
+        // The default model is one that is not installed: shown as what it is.
+        const ModelEntry * const entry = models_.find(model);
+        items.append({tr("%1 (not installed)").arg(entry ? entry->name : model), model});
+    }
+    set_items(engine_model_, items, model);
+
+    // Only what this build of the engine can do is offered.
+    items.clear();
+    for (const QString & id : now.engine_backends) items.append({backend_name(id), id});
+    if (now.engine_backends.size() > 1 && now.backends.contains(QLatin1String("best"))) {
+        items.append({backend_name(QStringLiteral("best")), QStringLiteral("best")});
+    }
+    if (!backend.isEmpty() && !now.engine_backends.contains(backend) &&
+        !(backend == QLatin1String("best") && now.engine_backends.size() > 1)) {
+        items.append({tr("%1 - not in this build of the engine").arg(backend_name(backend)), backend});
+    }
+    set_items(engine_backend_, items, backend);
+    updateBackendNote();
+}
+
+void SettingsDialog::updateBackendNote() {
+    const EngineSettings & now = models_.settings();
+    const QString backend = engine_backend_->currentData().toString();
+    const bool on_processor = backend == QLatin1String("cpu");
+    QString note;
+    if (backend != QLatin1String("best") && !now.engine_backends.contains(backend)) {
+        note = tr("This build of the speech engine cannot do that: the models are loaded on the processor.");
+    } else if (now.engine_backends.size() <= 1) {
+        note = tr("This build of the speech engine runs on the processor only.");
+    }
+    engine_backend_note_->setText(note);
+    engine_backend_note_->setVisible(!note.isEmpty());
+    engine_device_->setEnabled(!on_processor);
+    if (engine_page_) pageChanged(engine_page_);
+}
+
+EngineSettings SettingsDialog::engineValues() const {
+    EngineSettings values;
+    values.default_model = engine_model_->currentData().toString();
+    values.backend = engine_backend_->currentData().toString();
+    values.device = engine_device_->value();
+    values.threads = engine_threads_->value();
+    values.max_loaded_models = engine_max_models_->value();
+    values.idle_unload_seconds = engine_idle_->value();
+    values.min_free_memory_mb = engine_min_free_->value();
+    return values;
+}
+
+QJsonObject SettingsDialog::engineChanges() const {
+    QJsonObject changes;
+    if (!models_.hasSettings() || !engine_was_shown_) return changes;
+    const EngineSettings & now = models_.settings();
+    const EngineSettings values = engineValues();
+    if (!values.default_model.isEmpty() && values.default_model != now.default_model) {
+        changes.insert(QStringLiteral("default_model"), values.default_model);
+    }
+    if (!values.backend.isEmpty() && values.backend != now.backend) changes.insert(QStringLiteral("backend"), values.backend);
+    if (values.device != now.device) changes.insert(QStringLiteral("device"), values.device);
+    if (values.threads != now.threads) changes.insert(QStringLiteral("threads"), values.threads);
+    if (values.max_loaded_models != now.max_loaded_models) changes.insert(QStringLiteral("max_loaded_models"), values.max_loaded_models);
+    if (values.idle_unload_seconds != now.idle_unload_seconds) {
+        changes.insert(QStringLiteral("idle_unload_seconds"), values.idle_unload_seconds);
+    }
+    if (values.min_free_memory_mb != now.min_free_memory_mb) {
+        changes.insert(QStringLiteral("min_free_memory_mb"), values.min_free_memory_mb);
+    }
+    return changes;
+}
+
+void SettingsDialog::setEngineProblem(const QString & problem) {
+    engine_problem_->setText(problem);
+    engine_problem_->setVisible(!problem.isEmpty());
+    // Said where it can be read, whichever page was open when the answer came.
+    if (!problem.isEmpty()) pages_->setCurrentWidget(engine_page_);
+    pageChanged(engine_page_);
+}
+
+// ---- The reader's settings --------------------------------------------------------------------
 
 void SettingsDialog::load() {
     voices_.fill(voice_, settings_.voice());
@@ -215,14 +538,22 @@ void SettingsDialog::apply() {
             autostart_->setChecked(autostartEnabled());
         }
     }
+    // The service's own settings go to the service; what it answers arrives later.
+    if (const QJsonObject changes = engineChanges(); !changes.isEmpty()) {
+        setEngineProblem(QString());
+        models_.changeSettings(changes);
+    }
     emit applied();
 }
 
 void SettingsDialog::setShortcutProblem(Shortcut shortcut, const QString & problem) {
     QLabel * const label = problems_.value(static_cast<int>(shortcut));
     if (!label) return;
+    // A refusal that is news is shown: the page with the shortcuts comes to the front.
+    if (!problem.isEmpty() && problem != label->text()) pages_->setCurrentWidget(shortcut_page_);
     label->setText(problem);
     label->setVisible(!problem.isEmpty());
+    pageChanged(shortcut_page_);
 }
 
 void SettingsDialog::setHistoryCount(int entries) {
