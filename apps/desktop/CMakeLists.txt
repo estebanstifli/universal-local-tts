@@ -15,6 +15,7 @@ add_library(utts_reader_lib STATIC
     src/app.cpp
     src/exporter.cpp
     src/history.cpp
+    src/models.cpp
     src/reader.cpp
     src/sentences.cpp
     src/settings.cpp
@@ -27,6 +28,7 @@ add_library(utts_reader_lib STATIC
     src/ui/history_dialog.cpp
     src/ui/icons.cpp
     src/ui/main_window.cpp
+    src/ui/models_dialog.cpp
     src/ui/player_window.cpp
     src/ui/settings_dialog.cpp
     src/ui/voice_picker.cpp)

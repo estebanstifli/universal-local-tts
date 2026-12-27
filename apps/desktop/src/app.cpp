@@ -18,6 +18,7 @@
 #include "text_file.h"
 #include "ui/history_dialog.h"
 #include "ui/icons.h"
+#include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
 
@@ -92,7 +93,7 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
             // The service's words ("model 'x' is not installed") do not say what to do about it;
             // the window does, in the note that the answer to this question brings up.
             text = window_->isVisible() ? tr("No voice model is installed: see the note above the text.")
-                                        : tr("No voice model is installed. Open Universal TTS Reader to see how to install one.");
+                                        : tr("No voice model is installed. Open Universal TTS Reader to download one.");
             voices_.refresh();
         }
         window_->showStatus(text, 15000);
@@ -116,6 +117,7 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
 
     connect(window_.get(), &MainWindow::voiceChosen, this, &App::setVoice);
     connect(window_.get(), &MainWindow::speedChosen, this, &App::setSpeed);
+    connect(window_.get(), &MainWindow::modelDownloadRequested, this, [this] { showModels(true); });
     connect(window_.get(), &MainWindow::modelCheckRequested, this, [this] {
         model_check_asked_ = true;
         window_->showStatus(tr("Looking for an installed model..."));
@@ -130,6 +132,20 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
         model_check_asked_ = false;
         window_->showStatus(tr("The speech service could not be reached: %1").arg(message), 15000);
     });
+
+    connect(&models_, &ModelStore::changed, this, &App::onModelsChanged);
+    // What was installed or deleted changes the voices there are to choose from.
+    connect(&models_, &ModelStore::installedChanged, &voices_, &VoiceCatalog::refresh);
+    connect(&models_, &ModelStore::downloadEnded, this,
+            [this](const QString &, const QString & name, bool installed, const QString & error) {
+                const QString text = installed ? tr("%1 is installed.").arg(name)
+                                               : tr("The download of %1 failed: %2").arg(name, error);
+                window_->showStatus(text, 15000);
+                // Someone who went on working elsewhere hears about it too.
+                if (!window_->isVisible() && !(models_dialog_ && models_dialog_->isVisible())) {
+                    tray_.showMessage(tr("Universal TTS Reader"), text, installed ? QSystemTrayIcon::Information : QSystemTrayIcon::Warning);
+                }
+            });
 
     connect(&exporter_, &Exporter::progress, this, [this](double fraction) {
         if (export_progress_) export_progress_->setValue(static_cast<int>(fraction * 1000));
@@ -152,7 +168,12 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
     onStateChanged(reader_.state());
 }
 
-App::~App() = default;
+App::~App() {
+    // The windows that are still open look at what this object owns.
+    delete settings_dialog_.data();
+    delete history_dialog_.data();
+    delete models_dialog_.data();
+}
 
 void App::createActions() {
     const auto make = [this](const QString & text, auto && slot) {
@@ -177,6 +198,8 @@ void App::createActions() {
     actions_.show_window = make(tr("&Open Universal TTS Reader"), [this] { showWindow(); });
     actions_.history = make(tr("&History..."), [this] { showHistory(); });
     actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
+    actions_.models = make(tr("&Models..."), [this] { showModels(); });
+    actions_.models->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
     actions_.settings = make(tr("&Settings..."), [this] { showSettings(); });
     actions_.about = make(tr("&About Universal TTS Reader"), [this] { showAbout(); });
     actions_.about_qt = make(tr("About &Qt"), [] { QApplication::aboutQt(); });
@@ -197,6 +220,7 @@ void App::createTray() {
     tray_menu_.addAction(actions_.next);
     tray_menu_.addSeparator();
     tray_menu_.addAction(actions_.history);
+    tray_menu_.addAction(actions_.models);
     tray_menu_.addAction(actions_.settings);
     tray_menu_.addAction(actions_.about);
     tray_menu_.addSeparator();
@@ -372,11 +396,24 @@ void App::notice(const QString & text) {
 
 // The service has answered. Without a model the window carries a note that says what to do;
 // someone who started the reader in the notification area is told that the note is there.
+void App::onModelsChanged() {
+    // The note about the missing model says how its download is going.
+    QString progress;
+    for (const ModelEntry & model : models_.models()) {
+        if (!model.downloading()) continue;
+        progress = tr("%1: %2").arg(model.name, ModelsDialog::stateText(model));
+        if (model.is_default) break;
+    }
+    window_->setModelDownload(progress);
+}
+
 void App::onVoicesChanged() {
     const bool missing = voices_.modelMissing();
+    // A download may be running already, started from the command line for example.
+    if (missing) models_.refresh();
     if (missing && !model_missing_told_ && !window_->isVisible()) {
         tray_.showMessage(tr("No voice model is installed"),
-                          tr("Open Universal TTS Reader from this icon to see how to install one."), QSystemTrayIcon::Warning);
+                          tr("Open Universal TTS Reader from this icon to download one."), QSystemTrayIcon::Warning);
     }
     model_missing_told_ = missing;
     if (model_check_asked_) {
@@ -567,6 +604,23 @@ void App::showHistory() {
     history_dialog_->show();
     history_dialog_->raise();
     history_dialog_->activateWindow();
+}
+
+ModelsDialog * App::modelsDialog() {
+    if (!models_dialog_) {
+        models_dialog_ = new ModelsDialog(models_, window_->isVisible() ? window_.get() : nullptr);
+        models_dialog_->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    return models_dialog_;
+}
+
+void App::showModels(bool offer_download) {
+    ModelsDialog * const dialog = modelsDialog();
+    models_.refresh();
+    if (offer_download) dialog->offerDownload();
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
 }
 
 void App::showAbout() {

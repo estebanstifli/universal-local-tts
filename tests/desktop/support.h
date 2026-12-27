@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -60,9 +61,32 @@ public:
 int run_probe(const QStringList & arguments);
 
 // Stops and starts the private service, for the tests of what happens when it goes away.
-// `models_dir` starts it with another models folder than the real one, an empty one for example.
+// `models_dir` starts it with another models folder than the real one, an empty one for example;
+// `options` are more options of its command line.
 void stop_service();
-bool start_service(const QString & models_dir = QString());
+bool start_service(const QString & models_dir = QString(), const QStringList & options = {});
+
+// A web server on this machine with one file of 600 000 bytes at /org/tiny/resolve/r1/tiny.bin,
+// which is where a catalog with the repository "org/tiny" at revision "r1" looks for "tiny.bin".
+class ModelOrigin {
+public:
+    // While the server is held, a transfer stops after this many bytes and waits.
+    static constexpr size_t kHeldAt = 200'000;
+
+    ModelOrigin();
+    ~ModelOrigin();
+    QString base() const;  // "http://127.0.0.1:<port>"
+    QByteArray body() const;
+    void hold(bool held);
+    // While failing, the file is not there (404).
+    void fail(bool failing);
+    // The Range header of every request for the file so far, "" for a request without one.
+    QStringList ranges() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace desktoptest
 

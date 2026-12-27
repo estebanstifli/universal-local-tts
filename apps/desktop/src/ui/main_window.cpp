@@ -50,15 +50,23 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     model_note_text_->setObjectName(QStringLiteral("model_note_text"));
     model_note_text_->setTextFormat(Qt::PlainText);
     model_note_text_->setWordWrap(true);
-    // The command in the note can be selected and copied.
+    // The folder in the note can be selected and copied.
     model_note_text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    model_download_ = new QPushButton(tr("&Download..."), model_note_);
+    model_download_->setObjectName(QStringLiteral("model_download"));
+    model_download_->setToolTip(tr("Download a voice model; its size and license are shown first"));
     model_check_ = new QPushButton(tr("Check &again"), model_note_);
     model_check_->setObjectName(QStringLiteral("model_check"));
     model_check_->setToolTip(tr("Look for an installed model again"));
+    auto * const note_buttons = new QVBoxLayout;
+    note_buttons->addWidget(model_download_);
+    note_buttons->addWidget(model_check_);
+    note_buttons->addStretch(1);
     auto * const note_layout = new QHBoxLayout(model_note_);
     note_layout->addWidget(model_note_text_, 1);
-    note_layout->addWidget(model_check_, 0, Qt::AlignTop);
+    note_layout->addLayout(note_buttons);
     model_note_->hide();
+    connect(model_download_, &QPushButton::clicked, this, &MainWindow::modelDownloadRequested);
     connect(model_check_, &QPushButton::clicked, this, &MainWindow::modelCheckRequested);
 
     editor_ = new QPlainTextEdit(central);
@@ -126,6 +134,7 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     reading->addAction(actions.next);
     QMenu * const tools = menuBar()->addMenu(tr("&Tools"));
     tools->addAction(actions.history);
+    tools->addAction(actions.models);
     tools->addAction(actions.settings);
     QMenu * const help = menuBar()->addMenu(tr("&Help"));
     help->addAction(actions.about);
@@ -219,17 +228,23 @@ void MainWindow::syncModelNote() {
                                         .arg(model.name,
                                              QLocale().formattedDataSize(static_cast<qint64>(model.bytes), 0, QLocale::DataSizeSIFormat),
                                              model.license);
-        const QString text = tr("No voice model is installed, so nothing can be read yet.\n\n"
-                                "The reader cannot download models by itself yet. To install %1, run this in the folder of "
-                                "the project and then choose Check again:\n\n"
-                                "    python scripts\\fetch_model.py\n\n"
-                                "Models are looked for in %2")
-                                 .arg(which, model.folder);
-        model_note_text_->setText(text);
-        // A screen reader that lands on the button hears what it is about.
+        QString text = tr("No voice model is installed, so nothing can be read yet.\n\n"
+                          "Choose Download to get %1 from the Internet. Models are kept in %2")
+                           .arg(which, model.folder);
+        if (!model_download_progress_.isEmpty()) text += QStringLiteral("\n\n") + model_download_progress_;
+        if (model_note_text_->text() != text) model_note_text_->setText(text);
+        // A screen reader that lands on a button hears what it is about.
+        model_download_->setAccessibleDescription(text);
         model_check_->setAccessibleDescription(text);
+        model_download_->setEnabled(model_download_progress_.isEmpty());
     }
     model_note_->setVisible(missing);
+}
+
+void MainWindow::setModelDownload(const QString & progress) {
+    if (progress == model_download_progress_) return;
+    model_download_progress_ = progress;
+    syncModelNote();
 }
 
 void MainWindow::syncControls() {

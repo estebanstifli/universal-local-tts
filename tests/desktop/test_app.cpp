@@ -15,6 +15,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QKeySequenceEdit>
@@ -45,6 +46,7 @@
 #include "app.h"
 #include "support.h"
 #include "ui/history_dialog.h"
+#include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
 
@@ -229,6 +231,8 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
     HistoryDialog entries(history, voices);
     entries.reload();
     VoicePicker picker(voices, QString());
+    ModelStore store;
+    ModelsDialog models(store);
 
     struct Window {
         const char * name;
@@ -239,7 +243,8 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
                               {"floating player", &app->player(), false},
                               {"settings", &settings, true},
                               {"history", &entries, true},
-                              {"voice picker", &picker, true}};
+                              {"voice picker", &picker, true},
+                              {"models", &models, true}};
     int checked = 0;
     for (const Window & window : windows) {
         const QList<QWidget *> found = controls(window.widget);
@@ -261,7 +266,7 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
     for (const QMenu * const menu : app->window().menuBar()->findChildren<QMenu *>()) {
         for (const QAction * const action : menu->actions()) menu_actions.append(action->text().remove(QLatin1Char('&')));
     }
-    for (const std::string wanted : {"Pause", "Stop", "Previous sentence", "Next sentence", "Settings...", "History...",
+    for (const std::string wanted : {"Pause", "Stop", "Previous sentence", "Next sentence", "Settings...", "History...", "Models...",
                                      "Read this text", "Save as audio..."}) {
         CAPTURE(wanted);
         CHECK(menu_actions.contains(QString::fromStdString(wanted)));
@@ -504,7 +509,7 @@ TEST_CASE("app: without a model, the window says how to install one, and finds i
     REQUIRE(check != nullptr);
     CHECK_FALSE(note->isHidden());
     CHECK(text->text().contains(QLatin1String("No voice model is installed")));
-    CHECK(text->text().contains(QLatin1String("python scripts\\fetch_model.py")));
+    CHECK(text->text().contains(QLatin1String("Choose Download to get ")));
     CHECK(text->text().contains(missing.name));
     CHECK(text->text().contains(missing.folder));
     // The button says what it is about to someone who cannot see the note next to it.
@@ -546,6 +551,224 @@ TEST_CASE("app: without a model, the window says how to install one, and finds i
 
 // Pictures of the windows, drawn off the screen, for whoever wants to look at them: set
 // UTTS_TEST_PICTURES to a folder.
+// A private service whose catalog has one small "model", downloaded from a web server on this
+// machine: the real service, its real HTTP client and its real checks, and no network.
+struct TinyModelService {
+    TinyModelService() : folder(desktoptest::temp_dir()), models(QDir(folder).filePath(QStringLiteral("models"))) {
+        const QString digest = QString::fromLatin1(QCryptographicHash::hash(origin.body(), QCryptographicHash::Sha256).toHex());
+        const QString catalog = QDir(folder).filePath(QStringLiteral("catalog.json"));
+        const QString config = QDir(folder).filePath(QStringLiteral("config.json"));
+        QFile catalog_file(catalog);
+        QFile config_file(config);
+        if (!catalog_file.open(QIODevice::WriteOnly) || !config_file.open(QIODevice::WriteOnly)) return;
+        catalog_file.write(QStringLiteral(R"({"schema_version": 1, "default_model": "tiny", "models": [
+              {"id": "tiny", "name": "Tiny test model", "description": "A file that stands in for a model.",
+               "family": "kokoro_tts", "entry": "tiny.bin", "default_voice": "tina", "verified": true,
+               "license": {"spdx": "CC0-1.0", "url": "https://example.org/tiny", "commercial_use": "yes",
+                           "notes": "Made up for the tests."},
+               "languages": ["en-US"],
+               "voices": [{"id": "tina", "name": "Tina", "language": "en-US", "engine_language": "en-us"}],
+               "download": {"repo": "org/tiny", "revision": "r1", "files": [
+                 {"repo_path": "tiny.bin", "path": "tiny.bin", "size": %1, "sha256": "%2"}]}}]})")
+                               .arg(origin.body().size())
+                               .arg(digest)
+                               .toUtf8());
+        config_file.write(QStringLiteral(R"({"download_base_url": "%1"})").arg(origin.base()).toUtf8());
+        catalog_file.close();
+        config_file.close();
+        QDir().mkpath(models);
+        desktoptest::stop_service();
+        started = desktoptest::start_service(models, {QStringLiteral("--catalog"), QDir::toNativeSeparators(catalog),
+                                                      QStringLiteral("--config"), QDir::toNativeSeparators(config)});
+    }
+    ~TinyModelService() {
+        origin.hold(false);
+        desktoptest::stop_service();
+        desktoptest::start_service();
+    }
+
+    desktoptest::ModelOrigin origin;
+    QString folder;
+    QString models;
+    bool started = false;
+};
+
+TEST_CASE("app: a model is downloaded from the window, stopped, continued, and deleted again") {
+    NEEDS_SERVICE();
+    TinyModelService service;
+    REQUIRE(service.started);
+
+    // Not started in the notification area, and no window is shown: nothing pops up on the desktop.
+    TestApp app;
+    app->voices().refresh();
+    REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+    REQUIRE(app->voices().modelMissing());
+
+    // The window says that there is no model and offers to download the default one.
+    auto * const note_text = app->window().findChild<QLabel *>(QStringLiteral("model_note_text"));
+    auto * const note_download = app->window().findChild<QPushButton *>(QStringLiteral("model_download"));
+    REQUIRE(note_text != nullptr);
+    REQUIRE(note_download != nullptr);
+    CHECK(note_text->text().contains(QLatin1String("Choose Download to get Tiny test model")));
+    CHECK(note_download->isEnabled());
+    CHECK(note_download->accessibleDescription() == note_text->text());
+
+    // The button opens the window with the models and asks at once. Here that window is never
+    // put on the screen, and its questions are answered by the test instead of in a message box.
+    ModelsDialog & dialog = *app->modelsDialog();
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    struct Question {
+        QString title;
+        QString text;
+        QString action;
+    };
+    QList<Question> questions;
+    bool agree = false;
+    dialog.setConfirm([&](const QString & title, const QString & text, const QString & action) {
+        questions.append({title, text, action});
+        return agree;
+    });
+    auto * const list = dialog.findChild<QListWidget *>(QStringLiteral("models_list"));
+    auto * const details = dialog.findChild<QLabel *>(QStringLiteral("model_details"));
+    auto * const download = dialog.findChild<QPushButton *>(QStringLiteral("model_download"));
+    auto * const cancel = dialog.findChild<QPushButton *>(QStringLiteral("model_cancel"));
+    auto * const remove = dialog.findChild<QPushButton *>(QStringLiteral("model_remove"));
+    auto * const progress = dialog.findChild<QProgressBar *>(QStringLiteral("model_progress"));
+    auto * const folder = dialog.findChild<QLabel *>(QStringLiteral("models_folder"));
+    REQUIRE(list != nullptr);
+    REQUIRE(details != nullptr);
+    REQUIRE(download != nullptr);
+    REQUIRE(cancel != nullptr);
+    REQUIRE(remove != nullptr);
+    REQUIRE(progress != nullptr);
+    REQUIRE(folder != nullptr);
+    const auto tiny = [&]() -> ModelEntry {
+        const ModelEntry * const model = app->models().find(QStringLiteral("tiny"));
+        return model ? *model : ModelEntry{};
+    };
+
+    note_download->click();
+    REQUIRE(wait_until([&] { return questions.size() == 1; }, kPatience));
+    CHECK(dialog.isVisible());  // as far as the program knows
+    CHECK(dialog.selectedId() == QLatin1String("tiny"));
+    REQUIRE(list->count() == 1);
+    CHECK(list->item(0)->text() == QLatin1String("Tiny test model - Not installed"));
+    CHECK(details->text().contains(QLatin1String("A file that stands in for a model.")));
+    CHECK(details->text().contains(QLatin1String("License: CC0-1.0")));
+    CHECK(details->text().contains(QLatin1String("Languages: English (United States)")));
+    CHECK(details->text().contains(QLatin1String("Voices: 1")));
+    CHECK(list->item(0)->data(Qt::AccessibleDescriptionRole).toString() == details->text());
+    CHECK(QDir(folder->text().section(QLatin1String(" in "), 1)) == QDir(service.models));
+    // What is asked says what would be downloaded, how big, under which license, from where
+    // and into which folder.
+    CHECK(questions[0].title == QLatin1String("Download a model"));
+    CHECK(questions[0].action == QLatin1String("Download"));
+    CHECK(questions[0].text.contains(QLatin1String("Download Tiny test model?")));
+    CHECK(questions[0].text.contains(QLatin1String("Size: 600 kB")));
+    CHECK(questions[0].text.contains(QLatin1String("License: CC0-1.0")));
+    CHECK(questions[0].text.contains(QStringLiteral("From: %1/org/tiny").arg(service.origin.base())));
+    CHECK(questions[0].text.contains(QDir::toNativeSeparators(service.models)));
+    CHECK(questions[0].text.contains(QLatin1String("Made up for the tests.")));
+    // The answer was no: nothing was asked of the server.
+    desktoptest::wait(300);
+    CHECK(service.origin.ranges().isEmpty());
+    CHECK_FALSE(tiny().downloading());
+    CHECK(download->isEnabled());
+    CHECK_FALSE(cancel->isEnabled());
+    CHECK_FALSE(remove->isEnabled());
+    CHECK(progress->isHidden());
+
+    // Yes: the download starts, and shows how far it is. The server stops a third of the way.
+    service.origin.hold(true);
+    agree = true;
+    download->click();
+    REQUIRE(questions.size() == 2);
+    REQUIRE(wait_until([&] { return tiny().download == QLatin1String("downloading") && tiny().bytes_done >= 100'000; }, kPatience));
+    CHECK(tiny().bytes_total == 600'000);
+    CHECK(list->item(0)->text().startsWith(QLatin1String("Tiny test model - Downloading, ")));
+    CHECK_FALSE(progress->isHidden());
+    CHECK(progress->value() > 0);
+    CHECK(progress->value() < 1000);
+    CHECK_FALSE(download->isEnabled());
+    CHECK(cancel->isEnabled());
+    CHECK_FALSE(remove->isEnabled());
+    // The main window's note says so too, and does not offer a second download.
+    CHECK(note_text->text().contains(QLatin1String("Tiny test model: Downloading, ")));
+    CHECK_FALSE(note_download->isEnabled());
+    CHECK_FALSE(QFile::exists(QDir(service.models).filePath(QStringLiteral("tiny.bin"))));
+
+    // Stopped: what came stays, and the same button continues.
+    cancel->click();
+    REQUIRE(wait_until([&] { return tiny().download == QLatin1String("cancelled"); }, kPatience));
+    CHECK(list->item(0)->text().startsWith(QLatin1String("Tiny test model - Not installed, download stopped at ")));
+    CHECK(download->isEnabled());
+    CHECK(download->text() == QLatin1String("Continue the &download..."));
+    CHECK(remove->isEnabled());
+    CHECK(progress->isHidden());
+    CHECK(note_download->isEnabled());
+    CHECK(QFile::exists(QDir(service.models).filePath(QStringLiteral("tiny.bin.part"))));
+    CHECK(app->voices().modelMissing());
+
+    // Continued: only the rest is asked for, the file is checked and the voices are there.
+    desktoptest::Spy<QString, QString, bool, QString> ended(&app->models(), &ModelStore::downloadEnded);
+    service.origin.hold(false);
+    download->click();
+    REQUIRE(questions.size() == 3);
+    REQUIRE(wait_until([&] { return ended.count() == 1; }, kPatience));
+    REQUIRE(wait_until([&] { return !app->voices().modelMissing(); }, kPatience));
+    CHECK(tiny().installed);
+    CHECK(std::get<1>(ended.calls[0]) == QLatin1String("Tiny test model"));
+    CHECK(std::get<2>(ended.calls[0]));
+    CHECK(list->item(0)->text() == QLatin1String("Tiny test model - Installed"));
+    CHECK_FALSE(download->isEnabled());
+    CHECK(remove->isEnabled());
+    CHECK(app->window().statusBar()->currentMessage() == QLatin1String("Tiny test model is installed."));
+    const QStringList ranges = service.origin.ranges();
+    REQUIRE(ranges.size() == 2);
+    CHECK(ranges[0].isEmpty());
+    CHECK(ranges[1].startsWith(QLatin1String("bytes=")));
+    CHECK(ranges[1] != QLatin1String("bytes=0-"));
+    QFile installed(QDir(service.models).filePath(QStringLiteral("tiny.bin")));
+    REQUIRE(installed.open(QIODevice::ReadOnly));
+    CHECK(installed.readAll() == service.origin.body());
+    installed.close();
+    CHECK_FALSE(QFile::exists(QDir(service.models).filePath(QStringLiteral("tiny.bin.part"))));
+    auto * const note = app->window().findChild<QWidget *>(QStringLiteral("model_note"));
+    REQUIRE(note != nullptr);
+    CHECK(note->isHidden());
+    REQUIRE(app->voices().voices().size() == 1);
+    CHECK(app->voices().voices().first().name == QLatin1String("Tina"));
+
+    // Deleting asks first, and "no" deletes nothing.
+    agree = false;
+    remove->click();
+    REQUIRE(questions.size() == 4);
+    CHECK(questions[3].title == QLatin1String("Delete a model"));
+    CHECK(questions[3].text.contains(QLatin1String("Delete Tiny test model from this computer?")));
+    CHECK(questions[3].text.contains(QDir::toNativeSeparators(service.models)));
+    desktoptest::wait(300);
+    CHECK(tiny().installed);
+    agree = true;
+    remove->click();
+    REQUIRE(wait_until([&] { return !tiny().installed; }, kPatience));
+    REQUIRE(wait_until([&] { return app->voices().modelMissing(); }, kPatience));
+    CHECK_FALSE(QFile::exists(QDir(service.models).filePath(QStringLiteral("tiny.bin"))));
+    CHECK(list->item(0)->text() == QLatin1String("Tiny test model - Not installed"));
+    CHECK_FALSE(note->isHidden());
+
+    // A download that fails says why, in the window.
+    service.origin.fail(true);
+    download->click();
+    REQUIRE(wait_until([&] { return tiny().download == QLatin1String("failed"); }, kPatience));
+    CHECK(ended.count() == 2);
+    CHECK_FALSE(std::get<2>(ended.calls[1]));
+    CHECK(list->item(0)->text() == QLatin1String("Tiny test model - Not installed, the download failed"));
+    CHECK(details->text().contains(QLatin1String("The download failed:")));
+    CHECK(details->text().contains(QLatin1String("404")));
+    CHECK(app->window().statusBar()->currentMessage().startsWith(QLatin1String("The download of Tiny test model failed:")));
+    CHECK(download->isEnabled());
+}
+
 TEST_CASE("app: pictures of the windows") {
     NEEDS_SERVICE();
     const QString folder = qEnvironmentVariable("UTTS_TEST_PICTURES");
@@ -592,6 +815,12 @@ TEST_CASE("app: pictures of the windows") {
         VoicePicker picker(app->voices(), QString());
         picker.resize(420, 480);
         CHECK(picker.grab().save(QDir(folder).filePath(QStringLiteral("voice-picker") + suffix)));
+
+        ModelsDialog models(app->models());
+        app->models().refresh();
+        REQUIRE(wait_until([&] { return app->models().loaded(); }, kPatience));
+        models.resize(780, 460);
+        CHECK(models.grab().save(QDir(folder).filePath(QStringLiteral("models") + suffix)));
     }
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
 }

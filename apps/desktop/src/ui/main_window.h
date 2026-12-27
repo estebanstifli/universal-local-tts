@@ -32,6 +32,7 @@ struct Actions {
     QAction * export_wav = nullptr;
     QAction * show_window = nullptr;
     QAction * history = nullptr;
+    QAction * models = nullptr;
     QAction * settings = nullptr;
     QAction * about = nullptr;
     QAction * about_qt = nullptr;
@@ -58,11 +59,15 @@ public:
     void showStatus(const QString & message, int milliseconds = 6000);
     // Voice and speed as the settings have them.
     void syncControls();
+    // How the download of the missing model is going, for the note that says none is installed;
+    // empty when none is being downloaded.
+    void setModelDownload(const QString & progress);
 
 signals:
     void voiceChosen(const QString & voice);
     void speedChosen(double speed);
-    // "Check again", in the note that says no model is installed.
+    // "Download..." and "Check again", in the note that says no model is installed.
+    void modelDownloadRequested();
     void modelCheckRequested();
 
 protected:
@@ -76,7 +81,9 @@ private:
     VoiceCatalog & voices_;
     QFrame * model_note_ = nullptr;
     QLabel * model_note_text_ = nullptr;
+    QPushButton * model_download_ = nullptr;
     QPushButton * model_check_ = nullptr;
+    QString model_download_progress_;
     QPlainTextEdit * editor_ = nullptr;
     QComboBox * voice_ = nullptr;
     QSlider * speed_ = nullptr;

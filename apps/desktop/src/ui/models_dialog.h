@@ -1,0 +1,61 @@
+// The models the service can speak with: what each one is, downloading it and deleting it.
+#pragma once
+
+#include <QDialog>
+
+#include <functional>
+
+class QLabel;
+class QListWidget;
+class QProgressBar;
+class QPushButton;
+
+namespace utts::reader {
+
+class ModelStore;
+struct ModelEntry;
+
+class ModelsDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit ModelsDialog(ModelStore & store, QWidget * parent = nullptr);
+
+    // Selects a model, the default one for "", and asks whether to download it, as the Download
+    // button does. When the models are not known yet, that happens as soon as they are.
+    void offerDownload(const QString & id = QString());
+    QString selectedId() const;
+    void select(const QString & id);
+
+    // Asks the user to agree to something that downloads or deletes; `action` names the button
+    // that agrees. Replaced by the tests, which cannot answer a message box.
+    using Confirm = std::function<bool(const QString & title, const QString & text, const QString & action)>;
+    void setConfirm(Confirm confirm) { confirm_ = std::move(confirm); }
+
+    // What the list says about a model, e.g. "Installed" or "Downloading, 45 %".
+    static QString stateText(const ModelEntry & model);
+
+private:
+    void reload();
+    void showSelected();
+    void askDownload();
+    void askRemove();
+
+    ModelStore & store_;
+    Confirm confirm_;
+    QString pending_offer_;
+    bool offer_pending_ = false;
+    QListWidget * list_ = nullptr;
+    QLabel * title_ = nullptr;
+    QLabel * details_ = nullptr;
+    QLabel * progress_text_ = nullptr;
+    QProgressBar * progress_ = nullptr;
+    QLabel * problem_ = nullptr;
+    QLabel * folder_ = nullptr;
+    QPushButton * download_ = nullptr;
+    QPushButton * cancel_ = nullptr;
+    QPushButton * remove_ = nullptr;
+    QPushButton * refresh_ = nullptr;
+};
+
+}  // namespace utts::reader

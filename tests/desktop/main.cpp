@@ -55,11 +55,14 @@ HANDLE job() {
     return handle;
 }
 
-bool launch(const std::wstring & models) {
+bool launch(const std::wstring & models, const QStringList & arguments = {}) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command = L"\"" + g_program + L"\" --endpoint " + g_endpoint + L" --no-rest --models-dir \"" + models + L"\"";
+    for (const QString & option : arguments) {
+        command += option.startsWith(QLatin1String("--")) ? L" " + option.toStdWString() : L" \"" + option.toStdWString() + L"\"";
+    }
     if (!CreateProcessW(g_program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
                         nullptr, &startup, &process)) {
         g_environment.reason = "cannot start the service (error " + std::to_string(GetLastError()) + ")";
@@ -165,8 +168,8 @@ bool Foreground::held() const { return GetForegroundWindow() == reinterpret_cast
 
 void stop_service() { shut_down(); }
 
-bool start_service(const QString & models_dir) {
-    return launch(models_dir.isEmpty() ? g_models : QDir::toNativeSeparators(models_dir).toStdWString());
+bool start_service(const QString & models_dir, const QStringList & options) {
+    return launch(models_dir.isEmpty() ? g_models : QDir::toNativeSeparators(models_dir).toStdWString(), options);
 }
 
 }  // namespace desktoptest

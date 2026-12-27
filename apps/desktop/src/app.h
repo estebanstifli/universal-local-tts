@@ -12,6 +12,7 @@
 
 #include "exporter.h"
 #include "history.h"
+#include "models.h"
 #include "platform/native_events.h"
 #include "platform/selection.h"
 #include "reader.h"
@@ -25,6 +26,7 @@ class QProgressDialog;
 namespace utts::reader {
 
 class HistoryDialog;
+class ModelsDialog;
 class SettingsDialog;
 
 class App : public QObject {
@@ -52,6 +54,11 @@ public:
     Settings & settings() { return settings_; }
     History * history() { return history_.get(); }
     VoiceCatalog & voices() { return voices_; }
+    ModelStore & models() { return models_; }
+    // The window with the models, made when first asked for and not shown by this.
+    ModelsDialog * modelsDialog();
+    // Shows it; with `offer_download`, asking at once whether to download the default model.
+    void showModels(bool offer_download = false);
     MainWindow & window() { return *window_; }
     PlayerWindow & player() { return *player_; }
     bool trayVisible() const { return tray_.isVisible(); }
@@ -74,6 +81,7 @@ private:
     void onCaptured(const Selection & selection);
     void onStateChanged(Reader::State state);
     void onVoicesChanged();
+    void onModelsChanged();
     void notice(const QString & text);
     void openFile();
     void readWindowText();
@@ -91,6 +99,7 @@ private:
     Settings settings_;
     std::unique_ptr<History> history_;
     VoiceCatalog voices_;
+    ModelStore models_;
     Reader reader_;
     Exporter exporter_;
     NativeEvents events_;
@@ -101,6 +110,7 @@ private:
     std::unique_ptr<PlayerWindow> player_;
     QPointer<SettingsDialog> settings_dialog_;
     QPointer<HistoryDialog> history_dialog_;
+    QPointer<ModelsDialog> models_dialog_;
     QPointer<QProgressDialog> export_progress_;
     QHash<int, QString> shortcut_problems_;
     bool capturing_ = false;
