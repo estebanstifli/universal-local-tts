@@ -141,7 +141,8 @@ public:
         api->easy_setopt(handle, kOptFollowLocation, 1L);
         api->easy_setopt(handle, kOptMaxRedirs, 10L);
         api->easy_setopt(handle, kOptProtocols, kProtoHttp | kProtoHttps);
-        api->easy_setopt(handle, kOptRedirProtocols, kProtoHttps);
+        // A redirect never leaves https; plain http is only ever asked of this machine.
+        api->easy_setopt(handle, kOptRedirProtocols, url.rfind("https://", 0) == 0 ? kProtoHttps : (kProtoHttp | kProtoHttps));
         api->easy_setopt(handle, kOptNoSignal, 1L);
         api->easy_setopt(handle, kOptConnectTimeout, 15L);
         // A transfer that moves nothing for half a minute is given up.

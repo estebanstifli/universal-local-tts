@@ -14,6 +14,7 @@ add_test(NAME unit COMMAND utts_unit_tests)
 # front of a service that runs the test-only engine. No model weights needed.
 add_executable(utts_api_tests
     api/main.cpp
+    api/test_fetcher.cpp
     api/test_security.cpp
     api/test_ipc.cpp
     api/test_rest.cpp
