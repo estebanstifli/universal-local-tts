@@ -24,6 +24,9 @@ constexpr int kOptWriteFunction = 20011;
 constexpr int kOptUserAgent = 10018;
 constexpr int kOptLowSpeedLimit = 19;
 constexpr int kOptLowSpeedTime = 20;
+constexpr int kOptNoProgress = 43;
+constexpr int kOptXferInfoData = 10057;
+constexpr int kOptXferInfoFunction = 20219;
 constexpr int kOptFollowLocation = 52;
 constexpr int kOptMaxRedirs = 68;
 constexpr int kOptConnectTimeout = 78;
@@ -86,6 +89,8 @@ struct Transfer {
     bool announced = false;
     bool stopped = false;
 
+    bool wanted() const { return !sink->alive || sink->alive(); }
+
     // The status is known once the body starts, or once the transfer ends without one.
     bool announce() {
         if (announced) return true;
@@ -111,6 +116,15 @@ size_t on_body(char * data, size_t size, size_t count, void * context) {
         return 0;  // anything but `bytes` ends the transfer
     }
     return bytes;
+}
+
+// Called by libcurl about once a second, and more often while data moves: the one place where
+// a transfer that receives nothing can be told to stop.
+int on_progress(void * context, long long, long long, long long, long long) {
+    auto * const transfer = static_cast<Transfer *>(context);
+    if (transfer->wanted()) return 0;
+    transfer->stopped = true;
+    return 1;
 }
 
 class CurlFetcher : public HttpFetcher {
@@ -144,6 +158,9 @@ public:
         // A redirect never leaves https; plain http is only ever asked of this machine.
         api->easy_setopt(handle, kOptRedirProtocols, url.rfind("https://", 0) == 0 ? kProtoHttps : (kProtoHttp | kProtoHttps));
         api->easy_setopt(handle, kOptNoSignal, 1L);
+        api->easy_setopt(handle, kOptNoProgress, 0L);
+        api->easy_setopt(handle, kOptXferInfoFunction, &on_progress);
+        api->easy_setopt(handle, kOptXferInfoData, &transfer);
         api->easy_setopt(handle, kOptConnectTimeout, 15L);
         // A transfer that moves nothing for half a minute is given up.
         api->easy_setopt(handle, kOptLowSpeedLimit, 1L);

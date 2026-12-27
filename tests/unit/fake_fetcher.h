@@ -95,11 +95,19 @@ public:
             if (break_after >= 0) count = std::min(count, static_cast<size_t>(break_after) - sent);
             if (!sink.on_data(reinterpret_cast<const uint8_t *>(body.data()) + sent, count)) return;
             sent += count;
+            // A transfer that stalls, as on a connection that went quiet: it ends when the gate
+            // opens or when the transfer is no longer wanted.
             std::unique_lock lock(server_->mutex);
             if (server_->gate_closed) {
                 server_->waiting = true;
                 server_->changed.notify_all();
-                server_->changed.wait(lock, [this] { return !server_->gate_closed; });
+                while (server_->gate_closed) {
+                    if (sink.alive && !sink.alive()) {
+                        server_->waiting = false;
+                        return;
+                    }
+                    server_->changed.wait_for(lock, std::chrono::milliseconds(5));
+                }
                 server_->waiting = false;
             }
         }

@@ -370,6 +370,9 @@ void ModelDownloader::fetch_file(const std::shared_ptr<Job> & job, const ModelIn
         std::string trouble;      // one that it may
         bool start_over = false;  // what is on the disk cannot be continued
         platform::HttpSink sink;
+        // Asked also while nothing arrives: a connection that went quiet does not hold up a
+        // cancelled download, or the service when it stops.
+        sink.alive = [&] { return !cancelled(); };
         sink.on_response = [&](const platform::HttpResponse & response) {
             if (response.status == 206 && offset > 0) {
                 out.open(part, std::ios::binary | std::ios::app);

@@ -15,9 +15,13 @@ struct HttpResponse {
 
 // Where a response goes. `on_response` is called once, before the first byte of the body;
 // `on_data` for each piece of it. Returning false from either ends the transfer quietly.
+// `alive`, when set, says whether the transfer is still wanted. It is asked a few times a
+// second also while nothing arrives, so that a connection that went quiet does not keep a
+// cancelled download waiting; once it says no, the transfer ends quietly.
 struct HttpSink {
     std::function<bool(const HttpResponse &)> on_response;
     std::function<bool(const uint8_t * data, size_t size)> on_data;
+    std::function<bool()> alive;
 };
 
 // The one thing the service uses the network for: fetching the files of a model the user asked

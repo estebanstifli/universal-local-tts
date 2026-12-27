@@ -258,10 +258,12 @@ TEST_CASE("downloads: cancelling keeps what was received, and the next attempt g
     // Asking again while it runs neither restarts it nor queues it twice.
     CHECK(t.downloader->start("delta").state == State::Downloading);
 
+    // The transfer is stalled, as on a connection that went quiet: cancelling does not wait
+    // for it to move again.
     CHECK(t.downloader->cancel("delta") == 1);
-    t.server->open_gate();
-    const DownloadStatus cancelled = t.finished();
+    const DownloadStatus cancelled = t.finished(3000);
     CHECK(cancelled.state == State::Cancelled);
+    t.server->open_gate();
     CHECK(cancelled.error.empty());
     CHECK_FALSE(t.installed());
     const uint64_t kept = std::filesystem::file_size(t.weights_path().string() + ".part");

@@ -5,6 +5,7 @@
 
 #include <httplib.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -41,8 +42,20 @@ struct Origin {
     std::string body = noise(700'000);  // several reads long
     std::mutex mutex;
     std::vector<std::string> ranges;  // the Range header of each request for the file, "" without
+    std::atomic<bool> released{false};
 
     Origin() {
+        // A thousand bytes, and then nothing more comes.
+        server.Get("/stalled", [this](const httplib::Request &, httplib::Response & response) {
+            response.set_content_provider(body.size(), "application/octet-stream",
+                                          [this](size_t offset, size_t, httplib::DataSink & sink) {
+                                              if (offset < 1000) return sink.write(body.data() + offset, 1000 - offset);
+                                              while (!released.load() && sink.is_writable()) {
+                                                  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                                              }
+                                              return false;
+                                          });
+        });
         server.Get("/org/tiny/resolve/r1/tiny.bin", [this](const httplib::Request & request, httplib::Response & response) {
             {
                 std::lock_guard lock(mutex);
@@ -58,6 +71,7 @@ struct Origin {
         server.wait_until_ready();
     }
     ~Origin() {
+        released = true;
         server.stop();
         thread.join();
     }
@@ -193,6 +207,38 @@ TEST_CASE("http: the receiver can stop a transfer, and nobody listening is an er
     CHECK_THROWS_AS(fetcher->get("ftp://127.0.0.1/x", 0, nothing.sink()), Error);
     CHECK_THROWS_AS(fetcher->get("file:///etc/hostname", 0, nothing.sink()), Error);
     CHECK(nothing.body.empty());
+}
+
+TEST_CASE("http: a transfer that went quiet ends when it is no longer wanted") {
+    Origin origin;
+    const auto fetcher = client(origin);
+    if (!fetcher) return;
+    std::atomic<size_t> received{0};
+    std::atomic<bool> wanted{true};
+    platform::HttpSink sink;
+    sink.on_response = [](const platform::HttpResponse &) { return true; };
+    sink.on_data = [&](const uint8_t *, size_t size) {
+        received += size;
+        return true;
+    };
+    sink.alive = [&] { return wanted.load(); };
+    // What cancelling a download does, from the thread that was asked to.
+    std::thread canceller([&] {
+        while (received.load() < 1000) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        wanted = false;
+    });
+    const auto started = std::chrono::steady_clock::now();
+    std::string thrown;
+    try {
+        fetcher->get(origin.base() + "/stalled", 0, sink);
+    } catch (const std::exception & e) {
+        thrown = e.what();
+    }
+    canceller.join();
+    CHECK(thrown == "");  // it ends quietly: that was the receiver's wish
+    // Not the half minute after which a quiet connection is given up by itself.
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(10));
+    CHECK(received.load() == 1000);
 }
 
 TEST_CASE("downloads: a model is installed over real HTTP, continuing what an earlier attempt left") {

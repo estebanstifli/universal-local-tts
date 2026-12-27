@@ -2,6 +2,9 @@
 
 #include "utts/core/platform/http.h"
 
+#include <algorithm>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -50,13 +53,62 @@ struct Handle {
     HINTERNET handle = nullptr;
     Handle() = default;
     explicit Handle(HINTERNET value) : handle(value) {}
-    ~Handle() {
-        if (handle) WinHttpCloseHandle(handle);
-    }
+    ~Handle() { close(); }
     Handle(const Handle &) = delete;
     Handle & operator=(const Handle &) = delete;
     explicit operator bool() const { return handle != nullptr; }
+    void close() {
+        if (handle) WinHttpCloseHandle(handle);
+        handle = nullptr;
+    }
 };
+
+// WinHTTP is used in its asynchronous mode, where each call answers through a callback, because
+// only there can a wait be given up: a synchronous call that waits for a quiet connection
+// cannot be ended from outside, not even by closing its handle.
+//
+// What one request shares with the callback. The callback may still run after get() has
+// returned, until WinHTTP says that the handle is gone, so this is kept alive by the callback's
+// own reference, which is dropped at that moment.
+struct Exchange {
+    std::mutex mutex;
+    HANDLE answered = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // one completion arrived
+    DWORD completion = 0;  // which one
+    DWORD error = 0;       // of WINHTTP_CALLBACK_STATUS_REQUEST_ERROR
+    DWORD bytes = 0;       // how many are there to read, or how many were read
+    std::vector<uint8_t> buffer = std::vector<uint8_t>(256 * 1024);  // what a read fills
+
+    ~Exchange() {
+        if (answered) CloseHandle(answered);
+    }
+};
+
+void CALLBACK on_status(HINTERNET, DWORD_PTR context, DWORD status, LPVOID information, DWORD length) {
+    auto * const reference = reinterpret_cast<std::shared_ptr<Exchange> *>(context);
+    if (!reference) return;
+    if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+        delete reference;  // nothing is called for this request after this
+        return;
+    }
+    Exchange & exchange = **reference;
+    {
+        std::lock_guard lock(exchange.mutex);
+        switch (status) {
+            case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+            case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE: break;
+            case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
+                exchange.bytes = information ? *static_cast<const DWORD *>(information) : 0;
+                break;
+            case WINHTTP_CALLBACK_STATUS_READ_COMPLETE: exchange.bytes = length; break;
+            case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+                exchange.error = information ? static_cast<const WINHTTP_ASYNC_RESULT *>(information)->dwError : ERROR_WINHTTP_INTERNAL_ERROR;
+                break;
+            default: return;  // not something a call of ours waits for
+        }
+        exchange.completion = status;
+    }
+    SetEvent(exchange.answered);
+}
 
 class WinHttpFetcher : public HttpFetcher {
 public:
@@ -86,10 +138,10 @@ public:
 
         // The system's proxy settings; before Windows 8.1 that access type does not exist.
         Handle session(WinHttpOpen(L"universal-local-tts", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                   WINHTTP_NO_PROXY_BYPASS, 0));
+                                   WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC));
         if (!session) {
             session.handle = WinHttpOpen(L"universal-local-tts", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                         WINHTTP_NO_PROXY_BYPASS, 0);
+                                         WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
         }
         if (!session) throw Error(ErrorCode::IoError, failure("the network could not be used", GetLastError()));
         // Name resolution, connection, sending, and each wait for more of the answer.
@@ -102,13 +154,51 @@ public:
                                           parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
         if (!request) throw Error(ErrorCode::IoError, failure("the request could not be made", GetLastError()));
 
+        const auto exchange = std::make_shared<Exchange>();
+        if (!exchange->answered) throw Error(ErrorCode::IoError, failure("the request could not be made", GetLastError()));
+        // The callback's reference: handed to WinHTTP with the request, given back when the
+        // request's handle is closed.
+        auto * reference = new std::shared_ptr<Exchange>(exchange);
+        if (!WinHttpSetOption(request.handle, WINHTTP_OPTION_CONTEXT_VALUE, &reference, sizeof(reference)) ||
+            WinHttpSetStatusCallback(request.handle, &on_status,
+                                     WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+                                     0) == WINHTTP_INVALID_STATUS_CALLBACK) {
+            const DWORD code = GetLastError();
+            // Without the callback nobody gives the reference back.
+            void * none = nullptr;
+            WinHttpSetOption(request.handle, WINHTTP_OPTION_CONTEXT_VALUE, &none, sizeof(none));
+            delete reference;
+            throw Error(ErrorCode::IoError, failure("the request could not be made", code));
+        }
+
+        // Waits for the answer to the call just made. False when the transfer is no longer
+        // wanted; throws what WinHTTP reported when the call failed.
+        const auto answered = [&](DWORD expected, const char * what) {
+            for (;;) {
+                if (WaitForSingleObject(exchange->answered, 200) == WAIT_OBJECT_0) {
+                    std::lock_guard lock(exchange->mutex);
+                    if (exchange->completion == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR) {
+                        throw Error(ErrorCode::IoError, failure(what, exchange->error));
+                    }
+                    if (exchange->completion == expected) return true;
+                    continue;
+                }
+                if (sink.alive && !sink.alive()) return false;
+            }
+        };
+
         std::wstring headers;
         if (offset > 0) headers = L"Range: bytes=" + std::to_wstring(offset) + L"-\r\n";
+        const std::string no_answer = "no answer from " + narrow(host);
         if (!WinHttpSendRequest(request.handle, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
-                                headers.empty() ? 0 : static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(request.handle, nullptr)) {
-            throw Error(ErrorCode::IoError, failure(("no answer from " + narrow(host)).c_str(), GetLastError()));
+                                headers.empty() ? 0 : static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+            throw Error(ErrorCode::IoError, failure(no_answer.c_str(), GetLastError()));
         }
+        if (!answered(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, no_answer.c_str())) return;
+        if (!WinHttpReceiveResponse(request.handle, nullptr)) {
+            throw Error(ErrorCode::IoError, failure(no_answer.c_str(), GetLastError()));
+        }
+        if (!answered(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, no_answer.c_str())) return;
 
         HttpResponse response;
         DWORD status = 0;
@@ -127,15 +217,30 @@ public:
         }
         if (sink.on_response && !sink.on_response(response)) return;
 
-        std::vector<uint8_t> buffer(256 * 1024);
+        const auto count = [&] {
+            std::lock_guard lock(exchange->mutex);
+            return exchange->bytes;
+        };
         for (;;) {
-            DWORD read = 0;
-            if (!WinHttpReadData(request.handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
+            // What has arrived is asked for first and then read, so that every piece is handed
+            // on when it comes: a read for a full buffer would wait until the buffer is full.
+            if (!WinHttpQueryDataAvailable(request.handle, nullptr)) {
                 throw Error(ErrorCode::IoError, failure("the download was interrupted", GetLastError()));
             }
+            if (!answered(WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE, "the download was interrupted")) return;
+            const DWORD available = count();
+            if (available == 0) return;  // the end of the answer
+            // The buffer belongs to the exchange: a read that is given up may still write to it.
+            const DWORD wanted = std::min(available, static_cast<DWORD>(exchange->buffer.size()));
+            if (!WinHttpReadData(request.handle, exchange->buffer.data(), wanted, nullptr)) {
+                throw Error(ErrorCode::IoError, failure("the download was interrupted", GetLastError()));
+            }
+            if (!answered(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, "the download was interrupted")) return;
+            const DWORD read = count();
             if (read == 0) return;
-            if (sink.on_data && !sink.on_data(buffer.data(), read)) return;
+            if (sink.on_data && !sink.on_data(exchange->buffer.data(), read)) return;
         }
+        // Leaving closes the request, which ends whatever it was still waiting for.
     }
 };
 
