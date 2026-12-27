@@ -21,6 +21,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo 'build\tools\qt' }
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 $qtDir = Join-Path $OutDir "$Version\msvc2022_64"
 
 if (Test-Path (Join-Path $qtDir 'bin\Qt6Widgets.dll')) {
@@ -40,7 +41,14 @@ if (-not (Test-Path $venvPython)) {
 & $venvPython -m pip install --quiet --disable-pip-version-check "aqtinstall==$AqtVersion"
 if ($LASTEXITCODE -ne 0) { throw "aqtinstall $AqtVersion could not be installed." }
 
-& $venvPython -m aqt install-qt windows desktop $Version win64_msvc2022_64 --outputdir $OutDir --archives qtbase
-if ($LASTEXITCODE -ne 0) { throw "Qt $Version could not be downloaded." }
+# aqtinstall writes its log into the directory it is run from: keep that out of the sources.
+Push-Location $venv
+try {
+    & $venvPython -m aqt install-qt windows desktop $Version win64_msvc2022_64 --outputdir $OutDir --archives qtbase
+    $downloaded = $LASTEXITCODE -eq 0
+} finally {
+    Pop-Location
+}
+if (-not $downloaded) { throw "Qt $Version could not be downloaded." }
 if (-not (Test-Path (Join-Path $qtDir 'bin\Qt6Widgets.dll'))) { throw "Qt was downloaded, but $qtDir is not where it was expected." }
 Write-Host "Qt $Version is in $qtDir"
