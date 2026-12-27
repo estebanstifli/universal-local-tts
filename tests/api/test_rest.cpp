@@ -805,6 +805,52 @@ TEST_CASE("rest: anybody local reads the settings; changing them needs the token
     CHECK(result->status == 400);
 }
 
+TEST_CASE("rest: the models folder is read by anybody local and moved only with the token") {
+    const std::filesystem::path elsewhere = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
+    {
+        RestFixture t;
+        Http http(t);
+        const std::string here = platform::utf8_from_path(t.f.root);
+        const std::string there = platform::utf8_from_path(elsewhere);
+
+        auto result = http.get("/api/config");
+        REQUIRE(result);
+        CHECK(json::parse(result->body).value("models_dir", "") == here);
+
+        // Not without the token, and not from a page even with it.
+        result = http.post("/api/config", {{"models_dir", there}});
+        REQUIRE(result);
+        CHECK(result->status == 401);
+        httplib::Headers from_a_page = bearer();
+        from_a_page.emplace("Origin", "https://example.com");
+        result = http.post("/api/config", {{"models_dir", there}}, from_a_page);
+        REQUIRE(result);
+        CHECK(result->status == 403);
+        CHECK_FALSE(std::filesystem::exists(elsewhere));
+        CHECK(std::filesystem::exists(t.f.root / "alpha.bin"));
+
+        result = http.post("/api/config", {{"models_dir", "models"}}, bearer());
+        REQUIRE(result);
+        CHECK(result->status == 400);
+        CHECK(error_of(result).value("code", "") == "invalid_argument");
+
+        result = http.post("/api/config", {{"models_dir", there}}, bearer());
+        REQUIRE(result);
+        CHECK(result->status == 200);
+        const json settings = json::parse(result->body);
+        CHECK(settings.value("models_dir", "") == there);
+        CHECK(settings["models_moved"]["moved"] == json::array({"alpha", "beta"}));
+        CHECK(std::filesystem::exists(elsewhere / "alpha.bin"));
+
+        // What is read next comes from there.
+        result = http.speech({{"input", "Hello."}, {"response_format", "wav"}});
+        REQUIRE(result);
+        CHECK(result->status == 200);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(elsewhere, ec);
+}
+
 TEST_CASE("rest: require_token extends the token to every call") {
     rest::ServerOptions options;
     options.require_token = true;

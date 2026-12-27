@@ -388,8 +388,13 @@ json Api::config() {
         const std::string built = engine_build_.value("backend", "cpu");
         if (built != "cpu") engine_backends.push_back(built);
     }
+    json model_dirs = json::array();
+    for (const auto & dir : settings.model_dirs) model_dirs.push_back(platform::utf8_from_path(dir));
     return {
         {"default_model", service_.catalog().default_model()},
+        // Where models are installed, and every folder they are looked for in, that one first.
+        {"models_dir", settings.model_dirs.empty() ? std::string() : platform::utf8_from_path(settings.model_dirs.front())},
+        {"model_dirs", model_dirs},
         {"backend", settings.backend},
         {"device", settings.device},
         {"threads", settings.threads},  // 0: chosen by the service
@@ -437,14 +442,29 @@ json Api::set_config(const json & changes) {
             change.idle_unload_seconds = number(value, key);
         } else if (key == "min_free_memory_mb") {
             change.min_free_memory_mb = number(value, key);
+        } else if (key == "models_dir") {
+            change.models_dir = text(value, key);
         } else {
             throw Error(ErrorCode::InvalidArgument,
                         "'" + key + "' cannot be changed while the service runs. What can: default_model, backend, device, "
-                                    "threads, max_loaded_models, idle_unload_seconds, min_free_memory_mb");
+                                    "threads, max_loaded_models, idle_unload_seconds, min_free_memory_mb, models_dir");
         }
     }
-    service_.change_settings(change);
-    return config();
+    Relocation relocation;
+    service_.change_settings(change, &relocation);
+    json result = config();
+    if (change.models_dir) {
+        // What became of the models that were in the folder before.
+        json left = json::array();
+        for (const Relocation::Left & model : relocation.left) left.push_back({{"model", model.model}, {"reason", model.reason}});
+        result["models_moved"] = {{"changed", relocation.changed},
+                                  {"from", platform::utf8_from_path(relocation.from)},
+                                  {"to", platform::utf8_from_path(relocation.to)},
+                                  {"moved", relocation.moved},
+                                  {"left", left},
+                                  {"bytes", relocation.bytes_moved}};
+    }
+    return result;
 }
 
 json Api::download(const std::string & model) { return to_json(service_.downloads().start(model)); }

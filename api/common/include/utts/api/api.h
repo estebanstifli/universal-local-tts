@@ -22,7 +22,7 @@ public:
     //   load {model?}, unload {model?}, cancel {id? | client?}, refresh,
     //   download {model?}, downloads, cancel_download {model?}, remove {model},
     //   config, set_config {default_model?, backend?, device?, threads?, max_loaded_models?,
-    //                       idle_unload_seconds?, min_free_memory_mb?}
+    //                       idle_unload_seconds?, min_free_memory_mb?, models_dir?}
     // Throws Error(NotFound) for an unknown method and whatever the operation itself throws.
     json call(const std::string & method, const json & params);
 
@@ -44,7 +44,9 @@ public:
     json cancel_download(const std::string & model);  // empty: every download
     json remove(const std::string & model);
     // The settings that can be changed while the service runs, and changing them. `set_config`
-    // answers with what `config` would: the settings as they are afterwards.
+    // answers with what `config` would: the settings as they are afterwards. After a change of
+    // `models_dir` the answer also has `models_moved`: which models went to the new folder and
+    // which stayed, and why. That call lasts as long as moving them does.
     json config();
     json set_config(const json & changes);
 

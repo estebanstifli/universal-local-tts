@@ -235,9 +235,11 @@ paths:
                   threads: {type: integer}
                   pid: {type: integer}
                   endpoint: {type: string, description: IPC endpoint.}
+                  program_dir: {type: string, description: The folder this service runs from. Tells one installed copy of the program from another.}
                   model_dirs:
                     type: array
                     items: {type: string}
+                    description: The folders models are looked for in, as they are now. The first is where they are installed.
                   rest:
                     type: object
                     properties:
@@ -561,6 +563,16 @@ paths:
         threads are unloaded and loaded again when they are next needed; with a lower
         `max_loaded_models` the models used longest ago are unloaded.
 
+        `models_dir` is the folder models are installed in, on any drive. Changing it moves what
+        the old folder holds of the catalog, installed models and unfinished downloads, into the
+        new one: a rename on the same drive, and on another drive a copy that replaces the
+        original only once it is whole. The request lasts as long as that takes, so give it a
+        generous timeout. The loaded models are unloaded first. Nothing in the new folder is
+        written over: a model that has files there already, or that cannot be moved, stays where
+        it was and is still found there. The answer says which models moved and which stayed, in
+        `models_moved`. The change is refused with 429 while anything is being read or
+        downloaded.
+
         Every other key of the configuration, the ones of the REST API among them, needs a
         restart and is refused here.
       security: [{token: []}]
@@ -580,15 +592,42 @@ paths:
                 max_loaded_models: {type: integer, minimum: 0, maximum: 16, description: 0 is no limit.}
                 idle_unload_seconds: {type: integer, minimum: 0, maximum: 604800, description: 0 keeps models loaded.}
                 min_free_memory_mb: {type: integer, minimum: 0, maximum: 1048576, description: 0 disables the check.}
+                models_dir: {type: string, description: 'The folder models are installed in, as a full path (`D:\\Speech\\models`, `/srv/speech/models`). It is created when it is not there.'}
       responses:
         '200':
           description: The settings after the change.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Settings'}
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Settings'}
+                  - type: object
+                    properties:
+                      models_moved:
+                        type: object
+                        description: Only after a change of `models_dir`.
+                        properties:
+                          changed: {type: boolean, description: False when that was the folder already.}
+                          from: {type: string}
+                          to: {type: string}
+                          moved:
+                            type: array
+                            items: {type: string}
+                            description: The installed models that are now in the new folder.
+                          left:
+                            type: array
+                            description: The models that stayed in the old folder, which is then still searched.
+                            items:
+                              type: object
+                              properties:
+                                model: {type: string}
+                                reason: {type: string}
+                          bytes: {type: integer}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
   /api/cancel:
     post:
       tags: [Extensions]
@@ -803,6 +842,11 @@ components:
         max_loaded_models: {type: integer}
         idle_unload_seconds: {type: integer}
         min_free_memory_mb: {type: integer}
+        models_dir: {type: string, description: The folder models are installed in.}
+        model_dirs:
+          type: array
+          items: {type: string}
+          description: Every folder models are looked for in, `models_dir` first. Nothing is installed into, or deleted from, the others.
         backends:
           type: array
           items: {type: string}

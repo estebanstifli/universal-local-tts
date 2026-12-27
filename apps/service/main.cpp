@@ -192,7 +192,18 @@ int main(int argc, char ** argv) {
         if (!options.log_level.empty()) config.log_level = options.log_level;
         if (!options.model_dirs.empty()) config.model_dirs = options.model_dirs;
         if (!options.catalog_path.empty()) config.catalog_path = options.catalog_path;
+        // Where the models are: the command line, the user's configuration, what the installer
+        // was told, the per-user default; the first of them that says.
+        const InstallDefaults installed_with = load_install_defaults(platform::executable_dir());
+        if (config.model_dirs.empty() && !installed_with.models_dir.empty()) config.model_dirs.push_back(installed_with.models_dir);
         if (config.model_dirs.empty()) config.model_dirs.push_back(default_models_dir());
+        // Full paths, spelt the way of this system: they are shown to people, and a folder named
+        // from where the service happened to be started would mean another one tomorrow.
+        for (std::filesystem::path & dir : config.model_dirs) {
+            std::error_code ec;
+            const std::filesystem::path full = std::filesystem::absolute(dir, ec);
+            dir = (ec ? dir : full).lexically_normal();
+        }
         if (config.catalog_path.empty()) config.catalog_path = platform::executable_dir() / "catalog" / "models.json";
 
         if (options.print_config) {
@@ -221,6 +232,7 @@ int main(int argc, char ** argv) {
         install_log_sink(options.log_file);
         log::set_level(parse_level(config.log_level));
         apps::on_interrupt([] { g_shutdown.request(); });
+        if (!installed_with.problem.empty()) log::warn("install.json was not used: ", installed_with.problem);
 
         std::error_code ec;
         std::filesystem::create_directories(config.model_dirs.front(), ec);
@@ -278,9 +290,14 @@ int main(int argc, char ** argv) {
         }
 
         api.set_status_extension([&] {
-            api::json extra = {{"pid", platform::process_id()}, {"endpoint", ipc_server.endpoint()}};
+            // `program_dir` tells one copy of the program from another: an installer stops the
+            // service of the copy it replaces and no other.
+            api::json extra = {{"pid", platform::process_id()},
+                               {"endpoint", ipc_server.endpoint()},
+                               {"program_dir", platform::utf8_from_path(platform::executable_dir())}};
             api::json dirs = api::json::array();
-            for (const auto & dir : config.model_dirs) dirs.push_back(platform::utf8_from_path(dir));
+            // As they are now: the folder can be changed while the service runs.
+            for (const auto & dir : service.config().model_dirs) dirs.push_back(platform::utf8_from_path(dir));
             extra["model_dirs"] = dirs;
             if (rest_server) {
                 extra["rest"] = {{"enabled", true},

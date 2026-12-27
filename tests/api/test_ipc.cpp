@@ -645,6 +645,57 @@ TEST_CASE("ipc: the settings are read, and changed while the service runs") {
     std::filesystem::remove(file);
 }
 
+TEST_CASE("ipc: the models folder is a setting, and changing it says what became of the models") {
+    const std::filesystem::path elsewhere = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
+    const std::filesystem::path there = elsewhere / "models here";
+    {
+        IpcFixture t;
+        const auto client = t.connect();
+        const std::string here = platform::utf8_from_path(t.f.root);
+
+        json settings = client->call("config");
+        CHECK(settings.value("models_dir", "") == here);
+        CHECK(settings["model_dirs"] == json::array({here}));
+        CHECK_FALSE(settings.contains("models_moved"));
+        CHECK(client->call("load", {{"model", "alpha"}}).value("loaded", "") == "alpha");
+
+        settings = client->call("set_config", {{"models_dir", platform::utf8_from_path(there)}});
+        CHECK(settings.value("models_dir", "") == platform::utf8_from_path(there));
+        CHECK(settings["model_dirs"].size() == 1);
+        json moved = settings["models_moved"];
+        CHECK(moved.value("changed", false));
+        CHECK(moved.value("from", "") == here);
+        CHECK(moved.value("to", "") == platform::utf8_from_path(there));
+        CHECK(moved["moved"] == json::array({"alpha", "beta"}));
+        CHECK(moved["left"].empty());
+        CHECK(moved.value("bytes", 0) == 14);
+        CHECK(std::filesystem::exists(there / "alpha.bin"));
+        CHECK_FALSE(std::filesystem::exists(t.f.root / "alpha.bin"));
+        // The models are let go of for the move and are there to be used after it.
+        CHECK(client->call("status")["loaded_models"].empty());
+        for (const json & model : client->call("models")["models"]) {
+            CHECK(model.value("installed", false) == (model.value("id", "") != "ghost"));
+        }
+        CHECK(client->call("load", {{"model", "alpha"}}).value("loaded", "") == "alpha");
+        CHECK_FALSE(client->call("config").contains("models_moved"));  // it is the answer to the change only
+
+        // The folder it has already: nothing moves and nothing is unloaded.
+        settings = client->call("set_config", {{"models_dir", platform::utf8_from_path(there)}});
+        CHECK_FALSE(settings["models_moved"].value("changed", true));
+        CHECK(client->call("status")["loaded_models"].size() == 1);
+
+        // A folder is a full path, as text.
+        const json before = client->call("config");
+        CHECK(code_of([&] { client->call("set_config", {{"models_dir", "models"}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"models_dir", ""}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"models_dir", 7}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"model_dirs", json::array({"x"})}}); }) == ErrorCode::InvalidArgument);
+        CHECK(client->call("config") == before);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(elsewhere, ec);
+}
+
 TEST_CASE("ipc: connections over the limit are refused with Busy") {
     ipc::ServerOptions options;
     options.max_connections = 2;
