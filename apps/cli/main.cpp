@@ -34,6 +34,9 @@
 #define UTTS_ISATTY isatty
 #define UTTS_FILENO fileno
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 using namespace utts;
 using ipc::json;
@@ -119,11 +122,24 @@ void print_usage() {
         "  --version, --help");
 }
 
+// The folder this program is in: where the service to start is looked for, and what tells this
+// copy of the program from another. The service says where it is by the same rules
+// (platform::executable_dir).
 std::filesystem::path executable_directory() {
-#ifdef _WIN32
+#if defined(_WIN32)
     wchar_t buffer[32768];
     const DWORD length = GetModuleFileNameW(nullptr, buffer, 32768);
     return std::filesystem::path(std::wstring(buffer, length)).parent_path();
+#elif defined(__APPLE__)
+    // macOS has no /proc: the loader is asked, and what it gives may go through links.
+    char buffer[4096];
+    uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) == 0) {
+        std::error_code ec;
+        const auto resolved = std::filesystem::canonical(buffer, ec);
+        if (!ec) return resolved.parent_path();
+    }
+    return std::filesystem::current_path();
 #else
     std::error_code ec;
     const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
