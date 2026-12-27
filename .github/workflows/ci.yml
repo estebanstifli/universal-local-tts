@@ -164,12 +164,13 @@ jobs:
         run: ./scripts/smoke-sapi.ps1 -ModelsDir (Join-Path $PWD models) -System
 
       # The installer. Building it checks that every DLL the programs ask for is in the package
-      # or a part of Windows. It is then installed, used and removed on this throwaway machine:
-      # unattended, with the models moved to another drive and an installation for all users
-      # (the job already runs as administrator), and through its wizard, page by page, on a
-      # desktop of its own: to the end, with the download skipped with its button, and with a
-      # download that cannot work. The installer and the pictures of the wizard are kept with
-      # the run.
+      # or a part of Windows. It is then installed, used and removed on this throwaway machine.
+      # Unattended: with the models moved to another drive, with the tasks that put the reader
+      # on the desktop and start it with Windows, and for all users (the job already runs as
+      # administrator), with the voices of that copy in the system's voice list. And through
+      # its wizard, page by page, on a desktop of its own: to the end, with the download
+      # skipped with its button, and with a download that cannot work. The installer and the
+      # pictures of the wizard are kept with the run.
       - name: Restore Inno Setup (Windows)
         if: runner.os == 'Windows'
         id: innosetup
@@ -196,9 +197,9 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'utts-install'
           $other = 'C:\', 'D:\' | Where-Object { $_ -ne [IO.Path]::GetPathRoot($work) -and (Test-Path $_) } | Select-Object -First 1
           if ($other) {
-            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -OtherDrive $other -AllUsers
+            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -OtherDrive $other -Tasks -AllUsers
           } else {
-            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -AllUsers
+            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -Tasks -AllUsers
           }
 
       - name: Install and remove through the wizard (Windows)
