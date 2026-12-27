@@ -19,6 +19,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
@@ -1108,6 +1109,154 @@ TEST_CASE("app: a model is downloaded from the window, stopped, continued, and d
     CHECK(details->text().contains(QLatin1String("404")));
     CHECK(app->window().statusBar()->currentMessage().startsWith(QLatin1String("The download of Tiny test model failed:")));
     CHECK(download->isEnabled());
+}
+
+TEST_CASE("app: the models folder is changed from the window, and the installed models move with it") {
+    NEEDS_SERVICE();
+    TinyModelService service;
+    REQUIRE(service.started);
+    TestApp app;
+    ModelStore & store = app->models();
+    ModelsDialog & dialog = *app->modelsDialog();
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+
+    // The questions and the folder dialog are answered here: nothing is put on the screen.
+    struct Question {
+        QString title;
+        QString text;
+        QString action;
+    };
+    QList<Question> questions;
+    bool agree = true;
+    dialog.setConfirm([&](const QString & title, const QString & text, const QString & action) {
+        questions.append({title, text, action});
+        return agree;
+    });
+    QStringList started_at;
+    QString chosen;
+    dialog.setChooseFolder([&](const QString & current) {
+        started_at.append(current);
+        return chosen;
+    });
+    auto * const list = dialog.findChild<QListWidget *>(QStringLiteral("models_list"));
+    auto * const folder = dialog.findChild<QLabel *>(QStringLiteral("models_folder"));
+    auto * const message = dialog.findChild<QLabel *>(QStringLiteral("model_problem"));
+    auto * const change = dialog.findChild<QPushButton *>(QStringLiteral("models_change_folder"));
+    auto * const download = dialog.findChild<QPushButton *>(QStringLiteral("model_download"));
+    REQUIRE(list != nullptr);
+    REQUIRE(folder != nullptr);
+    REQUIRE(message != nullptr);
+    REQUIRE(change != nullptr);
+    REQUIRE(download != nullptr);
+    CHECK_FALSE(change->isEnabled());  // not before the service has said where the models are
+
+    dialog.show();
+    store.refresh();
+    REQUIRE(wait_until([&] { return store.loaded(); }, kPatience));
+    REQUIRE(wait_until([&] { return change->isEnabled(); }, kPatience));
+    const QString old_folder = QDir::toNativeSeparators(service.models);
+    CHECK(QDir(store.folder()) == QDir(service.models));
+
+    // With nothing installed the folder just changes: there is nothing to move.
+    const QString first = QDir(service.folder).filePath(QStringLiteral("first place"));
+    chosen = first;
+    change->click();
+    REQUIRE(started_at.size() == 1);
+    CHECK(QDir(started_at[0]) == QDir(service.models));  // the dialog opens where the models are
+    REQUIRE(questions.size() == 1);
+    CHECK(questions[0].title == QLatin1String("Folder for the models"));
+    CHECK(questions[0].action == QLatin1String("Use this folder"));
+    CHECK(questions[0].text.contains(QDir::toNativeSeparators(first)));
+    CHECK(questions[0].text.contains(QLatin1String("Models that are downloaded from now on are installed there.")));
+    REQUIRE(wait_until([&] { return QDir(store.folder()) == QDir(first); }, kPatience));
+    CHECK(folder->text() == QStringLiteral("Models are installed in %1").arg(QDir::toNativeSeparators(first)));
+    CHECK(message->text() == QStringLiteral("Models are installed in %1 from now on.").arg(QDir::toNativeSeparators(first)));
+    CHECK(QDir(first).exists());
+    CHECK_FALSE(store.moving());
+
+    // A download lands in it.
+    desktoptest::Spy<QString, QString, bool, QString> ended(&store, &ModelStore::downloadEnded);
+    download->click();
+    REQUIRE(questions.size() == 2);
+    CHECK(questions[1].text.contains(QDir::toNativeSeparators(first)));
+    REQUIRE(wait_until([&] { return ended.count() == 1; }, kPatience));
+    REQUIRE(wait_until([&] { return !app->voices().modelMissing(); }, kPatience));
+    CHECK(QFile::exists(QDir(first).filePath(QStringLiteral("tiny.bin"))));
+    CHECK_FALSE(QFile::exists(QDir(service.models).filePath(QStringLiteral("tiny.bin"))));
+
+    // No folder chosen, or the one the models are in: nothing is asked and nothing happens.
+    chosen.clear();
+    change->click();
+    chosen = first + QStringLiteral("/../first place/");
+    change->click();
+    CHECK(started_at.size() == 3);
+    CHECK(questions.size() == 2);
+
+    // Another folder, and "no": the model stays.
+    const QString second = QDir(service.folder).filePath(QStringLiteral("second/place"));
+    chosen = second;
+    agree = false;
+    change->click();
+    REQUIRE(questions.size() == 3);
+    CHECK(questions[2].action == QLatin1String("Move"));
+    CHECK(questions[2].text.contains(QStringLiteral("Keep the models in %1?").arg(QDir::toNativeSeparators(second))));
+    CHECK(questions[2].text.contains(QLatin1String("Tiny test model, 600 kB")));
+    CHECK(questions[2].text.contains(QDir::toNativeSeparators(first)));
+    desktoptest::wait(300);
+    CHECK(QFile::exists(QDir(first).filePath(QStringLiteral("tiny.bin"))));
+    CHECK_FALSE(QDir(second).exists());
+
+    // "Yes": the model is in the new folder, still installed, and its voice is still offered.
+    desktoptest::Spy<FolderMove> moves(&store, &ModelStore::folderMoved);
+    agree = true;
+    change->click();
+    REQUIRE(questions.size() == 4);
+    CHECK(store.moving());
+    CHECK_FALSE(change->isEnabled());  // one move at a time
+    REQUIRE(wait_until([&] { return moves.count() == 1; }, kPatience));
+    CHECK_FALSE(store.moving());
+    CHECK(change->isEnabled());
+    const FolderMove moved = std::get<0>(moves.calls[0]);
+    CHECK(moved.changed);
+    CHECK(moved.moved == QStringList{QStringLiteral("tiny")});
+    CHECK(moved.left.isEmpty());
+    CHECK(moved.bytes == 600'000);
+    CHECK(QDir(store.folder()) == QDir(second));
+    QFile installed(QDir(second).filePath(QStringLiteral("tiny.bin")));
+    REQUIRE(installed.open(QIODevice::ReadOnly));
+    CHECK(installed.readAll() == service.origin.body());
+    installed.close();
+    CHECK_FALSE(QFile::exists(QDir(first).filePath(QStringLiteral("tiny.bin"))));
+    CHECK(list->item(0)->text() == QLatin1String("Tiny test model - Installed"));
+    CHECK(folder->text() == QStringLiteral("Models are installed in %1").arg(QDir::toNativeSeparators(second)));
+    CHECK(message->text() == QStringLiteral("Moved to %1: Tiny test model (600 kB).").arg(QDir::toNativeSeparators(second)));
+    CHECK_FALSE(message->isHidden());
+    CHECK_FALSE(app->voices().modelMissing());
+
+    // A folder that cannot be made is refused, with the reason, and the models stay.
+    QFile in_the_way(QDir(service.folder).filePath(QStringLiteral("a file")));
+    REQUIRE(in_the_way.open(QIODevice::WriteOnly));
+    in_the_way.close();
+    desktoptest::Spy<QString> refusals(&store, &ModelStore::folderRefused);
+    chosen = in_the_way.fileName() + QStringLiteral("/models");
+    change->click();
+    REQUIRE(questions.size() == 5);
+    REQUIRE(wait_until([&] { return refusals.count() == 1; }, kPatience));
+    CAPTURE(message->text().toStdString());
+    CHECK(message->text().startsWith(QLatin1String("The folder was not changed: ")));
+    CHECK(QDir(store.folder()) == QDir(second));
+    CHECK(QFile::exists(QDir(second).filePath(QStringLiteral("tiny.bin"))));
+    CHECK(change->isEnabled());
+
+    // The service wrote the folder into its own configuration, which here is the test's.
+    QFile config(QDir(service.folder).filePath(QStringLiteral("config.json")));
+    REQUIRE(config.open(QIODevice::ReadOnly));
+    const QJsonObject written = QJsonDocument::fromJson(config.readAll()).object();
+    REQUIRE(written.value(QLatin1String("model_dirs")).toArray().size() == 1);
+    CHECK(QDir(written.value(QLatin1String("model_dirs")).toArray().at(0).toString()) == QDir(second));
+    CHECK(written.contains(QLatin1String("download_base_url")));
+    dialog.hide();
+    static_cast<void>(old_folder);
 }
 
 TEST_CASE("app: pictures of the windows") {

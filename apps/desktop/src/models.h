@@ -86,6 +86,16 @@ struct EngineSettings {
     }
 };
 
+// What became of the models when their folder was changed.
+struct FolderMove {
+    bool changed = false;  // false: that was the folder already
+    QString from;
+    QString to;
+    QStringList moved;                        // ids of the models that are in the new folder now
+    QList<std::pair<QString, QString>> left;  // (model id, why it stayed where it was)
+    quint64 bytes = 0;
+};
+
 // "190 MB".
 QString dataSize(quint64 bytes);
 
@@ -106,6 +116,11 @@ public:
     // Changes settings of the service: the keys of its `set_config` call. changed() follows,
     // after settingsRefused() when the service said no.
     void changeSettings(const QJsonObject & changes);
+    // Has the service install its models in another folder, on any drive, and move there the ones
+    // it has. That lasts as long as copying them when the drive is another one; moving() says
+    // that it is under way. folderMoved() follows, or folderRefused(), and then changed().
+    void moveFolder(const QString & folder);
+    bool moving() const { return moving_; }
 
     bool loaded() const { return loaded_; }
     // The settings were read. They are not when the service that answers is an older one that
@@ -130,27 +145,32 @@ signals:
     // Another model speaks now when none is named.
     void defaultModelChanged();
     void settingsRefused(const QString & message);
+    void folderMoved(const utts::reader::FolderMove & move);
+    void folderRefused(const QString & message);
 
 private:
-    using Command = std::function<void(sdk::Client &)>;
-    struct Task {
-        Command command;  // empty: only ask how things stand
-        QString started;  // the model whose download the command asks for
-        bool settings = false;  // the command is a change of settings
-    };
+    enum class Kind { Refresh, Models, Settings, Folder };
     struct Snapshot {
         QList<ModelEntry> models;
         QString folder;
         QString started;  // the download this answer is the first news of
         bool has_settings = false;
         bool settings_unsupported = false;
-        bool settings_command = false;
+        Kind kind = Kind::Refresh;
         EngineSettings settings;
+        FolderMove move;  // what a change of folder did
+    };
+    // What is asked of the service; it may write what was answered into the snapshot.
+    using Command = std::function<void(sdk::Client &, Snapshot &)>;
+    struct Task {
+        Command command;  // empty: only ask how things stand
+        QString started;  // the model whose download the command asks for
+        Kind kind = Kind::Refresh;
     };
 
     // everything: the answer also carries the settings and the computer. Following a download
     // does not need them several times a second.
-    void post(Command command, const QString & started = QString(), bool everything = true, bool settings = false);
+    void post(Command command, const QString & started = QString(), bool everything = true, Kind kind = Kind::Models);
     void run();
     void apply(const Snapshot & snapshot, const QString & command_error, const QString & error);
 
@@ -160,6 +180,7 @@ private:
     bool settings_unsupported_ = false;
     QString folder_;
     bool loaded_ = false;
+    bool moving_ = false;
     QSet<QString> watched_;  // downloads whose end is still to be announced
     QTimer poll_;
 

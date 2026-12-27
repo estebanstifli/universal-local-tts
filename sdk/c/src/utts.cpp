@@ -461,7 +461,12 @@ utts_status UTTS_CALL utts_call_json(utts_client * client, const char * method, 
             params = json::parse(params_json, nullptr, false);
             if (!params.is_object()) throw Error(ErrorCode::InvalidArgument, "utts_call_json: params_json must be a JSON object");
         }
-        const std::string text = client->connection->call(method, params).dump();
+        // Most methods answer at once. These do their work first: a large model takes a while to
+        // load, and models that move to another drive take as long as copying them.
+        int timeout_ms = 30000;
+        if (std::strcmp(method, "load") == 0) timeout_ms = 10 * 60 * 1000;
+        if (std::strcmp(method, "set_config") == 0 && params.contains("models_dir")) timeout_ms = 4 * 60 * 60 * 1000;
+        const std::string text = client->connection->call(method, params, timeout_ms).dump();
         char * copy = static_cast<char *>(std::malloc(text.size() + 1));
         if (!copy) throw std::bad_alloc();
         std::memcpy(copy, text.c_str(), text.size() + 1);

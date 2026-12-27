@@ -31,6 +31,10 @@ public:
     // that agrees. Replaced by the tests, which cannot answer a message box.
     using Confirm = std::function<bool(const QString & title, const QString & text, const QString & action)>;
     void setConfirm(Confirm confirm) { confirm_ = std::move(confirm); }
+    // Asks the user for the folder the models are to be in, starting at `current`; empty when
+    // they chose none. Replaced by the tests, which cannot answer a folder dialog either.
+    using ChooseFolder = std::function<QString(const QString & current)>;
+    void setChooseFolder(ChooseFolder choose) { choose_folder_ = std::move(choose); }
 
     // What the list says about a model, e.g. "Installed" or "Downloading, 45 %".
     static QString stateText(const ModelEntry & model);
@@ -42,9 +46,12 @@ private:
     void showSelected();
     void askDownload();
     void askRemove();
+    void askFolder();
+    void say(const QString & message);
 
     ModelStore & store_;
     Confirm confirm_;
+    ChooseFolder choose_folder_;
     QString pending_offer_;
     bool offer_pending_ = false;
     QListWidget * list_ = nullptr;
@@ -58,6 +65,7 @@ private:
     QPushButton * cancel_ = nullptr;
     QPushButton * remove_ = nullptr;
     QPushButton * refresh_ = nullptr;
+    QPushButton * change_folder_ = nullptr;
 };
 
 }  // namespace utts::reader

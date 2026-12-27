@@ -1,6 +1,8 @@
 #include "models_dialog.h"
 
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -63,6 +65,9 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
         box.exec();
         return box.clickedButton() == agree;
     };
+    choose_folder_ = [this](const QString & current) {
+        return QFileDialog::getExistingDirectory(this, tr("Folder for the models"), current);
+    };
 
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("models_list"));
@@ -109,6 +114,9 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     folder_->setTextFormat(Qt::PlainText);
     folder_->setWordWrap(true);
     folder_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    change_folder_ = new QPushButton(tr("Change &folder..."), this);
+    change_folder_->setObjectName(QStringLiteral("models_change_folder"));
+    change_folder_->setToolTip(tr("Keep the models in another folder, on any drive. The ones that are installed are moved there."));
     auto * const close = new QDialogButtonBox(QDialogButtonBox::Close, this);
     close->addButton(refresh_, QDialogButtonBox::ActionRole);
 
@@ -137,7 +145,10 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
 
     auto * const layout = new QVBoxLayout(this);
     layout->addWidget(splitter, 1);
-    layout->addWidget(folder_);
+    auto * const folder_row = new QHBoxLayout;
+    folder_row->addWidget(folder_, 1);
+    folder_row->addWidget(change_folder_, 0, Qt::AlignTop);
+    layout->addLayout(folder_row);
     layout->addWidget(close);
 
     connect(list_, &QListWidget::currentRowChanged, this, &ModelsDialog::showSelected);
@@ -146,15 +157,32 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
         if (const QString id = selectedId(); !id.isEmpty()) store_.cancel(id);
     });
     connect(remove_, &QPushButton::clicked, this, &ModelsDialog::askRemove);
+    connect(change_folder_, &QPushButton::clicked, this, &ModelsDialog::askFolder);
     connect(refresh_, &QPushButton::clicked, this, [this] {
         problem_->hide();
         store_.refresh();
     });
     connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(&store_, &ModelStore::changed, this, &ModelsDialog::reload);
-    connect(&store_, &ModelStore::failed, this, [this](const QString & message) {
-        problem_->setText(message);
-        problem_->show();
+    connect(&store_, &ModelStore::failed, this, &ModelsDialog::say);
+    connect(&store_, &ModelStore::folderRefused, this,
+            [this](const QString & message) { say(tr("The folder was not changed: %1").arg(message)); });
+    connect(&store_, &ModelStore::folderMoved, this, [this](const FolderMove & move) {
+        if (!move.changed) return;
+        const auto name_of = [this](const QString & id) {
+            const ModelEntry * const model = store_.find(id);
+            return model ? model->name : id;
+        };
+        QStringList lines;
+        if (move.moved.isEmpty()) {
+            lines << tr("Models are installed in %1 from now on.").arg(move.to);
+        } else {
+            QStringList names;
+            for (const QString & id : move.moved) names << name_of(id);
+            lines << tr("Moved to %1: %2 (%3).").arg(move.to, names.join(tr(", ")), dataSize(move.bytes));
+        }
+        for (const auto & [id, reason] : move.left) lines << tr("%1 stayed in %2: %3").arg(name_of(id), move.from, reason);
+        say(lines.join(QLatin1Char('\n')));
     });
 
     reload();
@@ -217,8 +245,16 @@ void ModelsDialog::reload() {
     }
 }
 
+void ModelsDialog::say(const QString & message) {
+    problem_->setText(message);
+    problem_->show();
+}
+
 void ModelsDialog::showSelected() {
     const ModelEntry * const model = store_.find(selectedId());
+    // Nothing is downloaded or deleted, nor the folder changed again, while the models move.
+    const bool moving = store_.moving();
+    change_folder_->setEnabled(store_.loaded() && !moving && !store_.downloading());
     if (!model) {
         title_->setText(store_.loaded() ? tr("The service has no models in its catalog.") : tr("Asking the speech service..."));
         details_->clear();
@@ -252,9 +288,13 @@ void ModelsDialog::showSelected() {
     if (QListWidgetItem * const item = list_->currentItem()) item->setData(Qt::AccessibleDescriptionRole, details);
 
     const bool downloading = model->downloading();
-    progress_->setVisible(downloading);
-    progress_text_->setVisible(downloading);
-    if (downloading) {
+    progress_->setVisible(downloading || moving);
+    progress_text_->setVisible(downloading || moving);
+    // How far a move is cannot be told: the bar only shows that it is under way.
+    if (moving != (progress_->maximum() == 0)) progress_->setRange(0, moving ? 0 : 1000);
+    if (moving) {
+        progress_text_->setText(tr("Moving the models to their new folder..."));
+    } else if (downloading) {
         progress_->setValue(model->bytes_total == 0 ? 0 : static_cast<int>(model->bytes_done * 1000 / model->bytes_total));
         QString text = tr("%1 of %2 MB").arg(megabytes(model->bytes_done), megabytes(model->bytes_total));
         if (model->download == QLatin1String("queued")) {
@@ -266,10 +306,42 @@ void ModelsDialog::showSelected() {
         }
         progress_text_->setText(text);
     }
-    download_->setEnabled(!model->installed && !downloading && !model->source.isEmpty());
+    download_->setEnabled(!moving && !model->installed && !downloading && !model->source.isEmpty());
     download_->setText(has_leftovers(*model) ? tr("Continue the &download...") : tr("&Download..."));
     cancel_->setEnabled(downloading);
-    remove_->setEnabled(!downloading && (model->installed || has_leftovers(*model)));
+    remove_->setEnabled(!moving && !downloading && (model->installed || has_leftovers(*model)));
+}
+
+void ModelsDialog::askFolder() {
+    if (!store_.loaded() || store_.moving() || store_.downloading()) return;
+    const QString current = store_.folder();
+    const QString chosen = choose_folder_ ? choose_folder_(current) : QString();
+    if (chosen.isEmpty()) return;
+    const QString folder = QDir::toNativeSeparators(QDir(chosen).absolutePath());
+    if (QDir(folder) == QDir(current)) return;
+
+    QStringList names;
+    quint64 bytes = 0;
+    for (const ModelEntry & model : store_.models()) {
+        if (!model.installed) continue;
+        names << model.name;
+        bytes += model.bytes;
+    }
+    QStringList lines;
+    lines << tr("Keep the models in %1?").arg(folder) << QString();
+    if (names.isEmpty()) {
+        lines << tr("Models that are downloaded from now on are installed there.");
+    } else {
+        lines << tr("The installed models (%1, %2) are moved there from %3. On another drive that takes as long as copying "
+                    "them, and nothing can be read until it is done.")
+                     .arg(names.join(tr(", ")), dataSize(bytes), current);
+    }
+    lines << tr("Every program that speaks through the speech service finds them there.");
+    if (!confirm_(tr("Folder for the models"), lines.join(QLatin1Char('\n')), names.isEmpty() ? tr("Use this folder") : tr("Move"))) {
+        return;
+    }
+    problem_->hide();
+    store_.moveFolder(folder);
 }
 
 void ModelsDialog::askDownload() {

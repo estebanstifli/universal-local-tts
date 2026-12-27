@@ -87,7 +87,8 @@ ModelStore::~ModelStore() {
     worker_.join();
 }
 
-void ModelStore::post(Command command, const QString & started, bool everything, bool settings) {
+void ModelStore::post(Command command, const QString & started, bool everything, Kind kind) {
+    if (!command) kind = Kind::Refresh;
     {
         std::lock_guard lock(mutex_);
         if (everything) everything_wanted_ = true;
@@ -96,7 +97,7 @@ void ModelStore::post(Command command, const QString & started, bool everything,
             if (refresh_waiting_) return;
             refresh_waiting_ = true;
         }
-        commands_.push_back(Task{std::move(command), started, settings});
+        commands_.push_back(Task{std::move(command), started, kind});
     }
     wake_.notify_one();
 }
@@ -104,22 +105,41 @@ void ModelStore::post(Command command, const QString & started, bool everything,
 void ModelStore::refresh() { post({}); }
 
 void ModelStore::download(const QString & id) {
-    post([argument = model_argument(id)](sdk::Client & client) { client.call("download", argument); }, id);
+    post([argument = model_argument(id)](sdk::Client & client, Snapshot &) { client.call("download", argument); }, id);
 }
 
 void ModelStore::cancel(const QString & id) {
-    post([argument = model_argument(id)](sdk::Client & client) { client.call("cancel_download", argument); });
+    post([argument = model_argument(id)](sdk::Client & client, Snapshot &) { client.call("cancel_download", argument); });
 }
 
 void ModelStore::remove(const QString & id) {
-    post([argument = model_argument(id)](sdk::Client & client) { client.call("remove", argument); });
+    post([argument = model_argument(id)](sdk::Client & client, Snapshot &) { client.call("remove", argument); });
 }
 
 void ModelStore::changeSettings(const QJsonObject & changes) {
     if (changes.isEmpty()) return;
-    post([argument = QJsonDocument(changes).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client) {
+    post([argument = QJsonDocument(changes).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client, Snapshot &) {
         client.call("set_config", argument);
-    }, QString(), true, true);
+    }, QString(), true, Kind::Settings);
+}
+
+void ModelStore::moveFolder(const QString & folder) {
+    if (folder.isEmpty() || moving_) return;
+    const QJsonObject change{{QStringLiteral("models_dir"), QDir::toNativeSeparators(QDir(folder).absolutePath())}};
+    moving_ = true;
+    post([argument = QJsonDocument(change).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client, Snapshot & snapshot) {
+        const QJsonObject moved = object_of(client.call("set_config", argument)).value(QLatin1String("models_moved")).toObject();
+        snapshot.move.changed = moved.value(QLatin1String("changed")).toBool();
+        snapshot.move.from = QDir::toNativeSeparators(moved.value(QLatin1String("from")).toString());
+        snapshot.move.to = QDir::toNativeSeparators(moved.value(QLatin1String("to")).toString());
+        snapshot.move.moved = strings_of(moved.value(QLatin1String("moved")));
+        for (const QJsonValue & value : moved.value(QLatin1String("left")).toArray()) {
+            const QJsonObject left = value.toObject();
+            snapshot.move.left.append({left.value(QLatin1String("model")).toString(), left.value(QLatin1String("reason")).toString()});
+        }
+        snapshot.move.bytes = bytes_of(moved.value(QLatin1String("bytes")));
+    }, QString(), true, Kind::Folder);
+    emit changed();
 }
 
 void ModelStore::run() {
@@ -133,7 +153,7 @@ void ModelStore::run() {
             if (stopping_) return;
             command = std::move(commands_.front().command);
             snapshot.started = commands_.front().started;
-            snapshot.settings_command = commands_.front().settings;
+            snapshot.kind = commands_.front().kind;
             commands_.pop_front();
             if (!command) refresh_waiting_ = false;
             snapshot.has_settings = std::exchange(everything_wanted_, false);
@@ -148,7 +168,7 @@ void ModelStore::run() {
             }
             if (command) {
                 try {
-                    command(*client);
+                    command(*client, snapshot);
                 } catch (const sdk::Error & e) {
                     // The service said no; it is still there to say how things stand.
                     command_error = QString::fromUtf8(e.what());
@@ -217,15 +237,24 @@ void ModelStore::run() {
 }
 
 void ModelStore::apply(const Snapshot & snapshot, const QString & command_error, const QString & error) {
+    const bool folder_answer = snapshot.kind == Kind::Folder;
+    if (folder_answer) moving_ = false;
     if (!error.isEmpty()) {
         // Not asked again and again while the service cannot be reached.
         poll_.stop();
+        if (folder_answer) {
+            // Whether the models moved is not known: the service has to be asked again.
+            emit folderRefused(error);
+            emit changed();
+        }
         emit failed(error);
         return;
     }
     if (!command_error.isEmpty()) {
-        if (snapshot.settings_command) {
+        if (snapshot.kind == Kind::Settings) {
             emit settingsRefused(command_error);
+        } else if (folder_answer) {
+            emit folderRefused(command_error);
         } else {
             emit failed(command_error);
         }
@@ -259,6 +288,7 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
         poll_.stop();
     }
     emit changed();
+    if (folder_answer && command_error.isEmpty()) emit folderMoved(snapshot.move);
     if (was_loaded && installed_now != installed_before) emit installedChanged();
     if (was_loaded && !default_before.isEmpty() && settings_.default_model != default_before) emit defaultModelChanged();
     // The end of a download is announced once: of one that was asked for here, even when it

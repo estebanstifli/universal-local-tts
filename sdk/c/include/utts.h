@@ -239,8 +239,11 @@ UTTS_API void UTTS_CALL utts_cancel(utts_client * client);
 /* ---- Everything else ------------------------------------------------------------------------ */
 
 /* Calls a service method by name with JSON parameters and returns its JSON result. Methods:
- * status, models, voices, languages, devices, memory, metrics, load, unload, cancel, refresh.
- * `params_json` may be NULL. Release *result_json with utts_string_free(). */
+ * status, models, voices, languages, devices, memory, metrics, load, unload, cancel, refresh,
+ * download, downloads, cancel_download, remove, config, set_config.
+ * `params_json` may be NULL. Release *result_json with utts_string_free().
+ * The call waits half a minute for its answer; ten minutes for `load`, and as long as it takes
+ * for a `set_config` that moves the models to another folder. */
 UTTS_API utts_status UTTS_CALL utts_call_json(utts_client * client, const char * method, const char * params_json,
                                               char ** result_json);
 UTTS_API void UTTS_CALL utts_string_free(char * text);
