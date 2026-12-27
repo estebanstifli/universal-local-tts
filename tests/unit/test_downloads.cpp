@@ -738,6 +738,13 @@ TEST_CASE("models folder: the service keeps it while something is read, and take
         job->cancel();
         f.state->open_gate();
 
+        // A folder that cannot be made is found out before the models are let go of.
+        drain(*f.say("One."));
+        REQUIRE(f.service->loaded_models().size() == 1);
+        std::ofstream(f.root / "a-file") << "x";
+        refused(platform::utf8_from_path(f.root / "a-file" / "models"), ErrorCode::IoError);
+        CHECK(f.service->loaded_models().size() == 1);
+
         CHECK(f.service->config().model_dirs == std::vector<std::filesystem::path>{f.root});
         CHECK(f.service->config().idle_unload_seconds == 300);
         CHECK(std::filesystem::exists(f.root / "alpha.bin"));

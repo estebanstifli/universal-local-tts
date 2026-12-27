@@ -115,9 +115,8 @@ public:
     // a move that it stops leaves each model whole in one of the two folders.
     //
     // `about_to_move` is called once all of that is known to be in order and before the first
-    // file moves; what it throws stops the move there.
-    //
-    // No model of the old folder may be open: the caller unloads them first.
+    // file moves; what it throws stops the move there. It is where the caller closes the models
+    // it has open: a file that is in use cannot be moved.
     Relocation relocate(const std::filesystem::path & folder, const std::function<bool()> & interrupted = {},
                         const std::function<void()> & about_to_move = {});
     // True when `folder` is the one downloads are installed into already.

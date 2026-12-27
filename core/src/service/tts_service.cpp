@@ -562,8 +562,6 @@ Relocation TtsService::move_models(const std::filesystem::path & folder) {
         }
         std::vector<std::filesystem::path> both{folder};
         for (const auto & root : catalog_->model_roots()) both.push_back(root);
-        // The engine keeps the file of a loaded model open.
-        while (!loaded_.empty()) unload_now(loaded_.begin()->first);
         result = downloader_->relocate(
             folder,
             [this] {
@@ -571,9 +569,12 @@ Relocation TtsService::move_models(const std::filesystem::path & folder) {
                 return stopping_;
             },
             [&] {
-                // Before a file moves the configuration names both folders, so that a service
-                // that is stopped half way finds every model when it starts again.
+                // The new folder is known to be good, and nothing has moved yet. First the
+                // configuration names both folders, so that a service that is stopped half way
+                // finds every model when it starts again.
                 if (!file.empty()) save_model_dirs(file, both);
+                // Then the models are let go of: the engine keeps the file of a loaded one open.
+                while (!loaded_.empty()) unload_now(loaded_.begin()->first);
             });
         if (!file.empty()) {
             try {
