@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -86,6 +87,11 @@ void print_usage() {
         "\n"
         "Service control\n"
         "  load [model] | unload [model] | cancel | refresh | start | stop\n"
+        "  config              Show the settings that can change while the service runs\n"
+        "  config <setting> <value> ...\n"
+        "                      Change them, and keep the change for the next start. Settings:\n"
+        "                      default_model, backend, device, threads (0: automatic),\n"
+        "                      max_loaded_models, idle_unload_seconds, min_free_memory_mb\n"
         "\n"
         "Global options\n"
         "  --endpoint <name>   Talk to a service on a non-default endpoint\n"
@@ -440,10 +446,86 @@ int pull(const Options & options) {
     return kExitFailure;
 }
 
+void print_config(const json & settings) {
+    const std::string backend = settings.value("backend", "");
+    const json engine_backends = settings.value("engine_backends", json::array());
+    std::printf("default_model        %s\n", settings.value("default_model", "").c_str());
+    std::printf("backend              %s\n", backend.c_str());
+    // Asking for a backend the engine library was not built with is not an error: models are
+    // then loaded on the CPU. Say so here, where the setting is read.
+    if (backend != "best" && std::find(engine_backends.begin(), engine_backends.end(), backend) == engine_backends.end()) {
+        std::printf("                     this engine library has %s only: models are loaded on the cpu\n", join(engine_backends).c_str());
+    }
+    std::printf("device               %d\n", settings.value("device", 0));
+    if (settings.value("threads", 0) == 0) {
+        std::printf("threads              0 (automatic: %d)\n", settings.value("effective_threads", 0));
+    } else {
+        std::printf("threads              %d\n", settings.value("threads", 0));
+    }
+    std::printf("max_loaded_models    %d%s\n", settings.value("max_loaded_models", 0),
+                settings.value("max_loaded_models", 0) == 0 ? " (no limit)" : "");
+    std::printf("idle_unload_seconds  %d%s\n", settings.value("idle_unload_seconds", 0),
+                settings.value("idle_unload_seconds", 0) == 0 ? " (models stay loaded)" : "");
+    std::printf("min_free_memory_mb   %d\n", settings.value("min_free_memory_mb", 0));
+    const std::string file = settings.value("file", "");
+    std::printf("\nKept in %s\n", file.empty() ? "no file: changes last until the service stops" : file.c_str());
+}
+
+// utts config [<setting> <value> | <setting>=<value>]...
+int config(const Options & options) {
+    static const std::pair<const char *, bool> kSettings[] = {  // name, is a number
+        {"default_model", false},    {"backend", false},            {"device", true},           {"threads", true},
+        {"max_loaded_models", true}, {"idle_unload_seconds", true}, {"min_free_memory_mb", true},
+    };
+    json changes = json::object();
+    const std::vector<std::string> & words = options.positional;
+    for (size_t i = 0; i < words.size(); ++i) {
+        std::string key = words[i];
+        std::string value;
+        if (const size_t equals = key.find('='); equals != std::string::npos) {
+            value = key.substr(equals + 1);
+            key.resize(equals);
+        } else if (i + 1 < words.size()) {
+            value = words[++i];
+        } else {
+            std::fprintf(stderr, "utts config: %s needs a value\n", key.c_str());
+            return kExitUsage;
+        }
+        std::replace(key.begin(), key.end(), '-', '_');
+        const auto setting = std::find_if(std::begin(kSettings), std::end(kSettings), [&](const auto & known) { return key == known.first; });
+        if (setting == std::end(kSettings)) {
+            std::string names;
+            for (const auto & known : kSettings) names += std::string(names.empty() ? "" : ", ") + known.first;
+            std::fprintf(stderr, "utts config: there is no setting '%s'. The settings are: %s\n", key.c_str(), names.c_str());
+            return kExitUsage;
+        }
+        if (setting->second) {
+            int number = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size()) {
+                std::fprintf(stderr, "utts config: %s needs a whole number, not '%s'\n", key.c_str(), value.c_str());
+                return kExitUsage;
+            }
+            changes[key] = number;
+        } else {
+            changes[key] = value;
+        }
+    }
+    auto client = connect(options);
+    const json settings = changes.empty() ? client->call("config") : client->call("set_config", changes);
+    if (options.as_json) {
+        std::puts(settings.dump(2).c_str());
+    } else {
+        print_config(settings);
+    }
+    return kExitOk;
+}
+
 int run(const Options & options) {
     const std::string & command = options.command;
     if (command == "speak" || command == "say") return speak(options);
     if (command == "pull") return pull(options);
+    if (command == "config") return config(options);
 
     if (command == "start") {
         auto client = connect(options);

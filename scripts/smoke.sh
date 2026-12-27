@@ -1,7 +1,9 @@
 #!/bin/sh
 # End-to-end smoke test on Linux and macOS: starts the real utts-service, speaks through the
 # command line and through the REST API, checks the access rules and the single-instance rule,
-# and stops the service. It needs a built tree and an installed model.
+# changes a setting and starts the service again to see it kept, and stops the service. It needs
+# a built tree and an installed model. The service reads and writes a configuration file of the
+# test's own, never the user's.
 #
 #   sh scripts/smoke.sh --models-dir <dir> [--bin-dir build/release/bin] [--port 7701]
 #                       [--endpoint <name>]
@@ -47,10 +49,31 @@ cli() {
 # service itself and not a shell waiting for it.
 service() {
     if [ -n "$ENDPOINT" ]; then
-        exec "$BIN/utts-service" --endpoint "$ENDPOINT" --models-dir "$MODELS" "$@"
+        exec "$BIN/utts-service" --endpoint "$ENDPOINT" --config "$WORK/config.json" --models-dir "$MODELS" "$@"
     else
-        exec "$BIN/utts-service" --models-dir "$MODELS" "$@"
+        exec "$BIN/utts-service" --config "$WORK/config.json" --models-dir "$MODELS" "$@"
     fi
+}
+
+# Starts the service in the background and waits until it answers.
+start_service() {
+    service --port "$PORT" --log-file "$WORK/service.log" >"$WORK/service.out" 2>&1 &
+    SERVICE_PID=$!
+    tries=30
+    until curl -s -o /dev/null "$URL/health"; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || fail "the service did not answer on $URL within 30 s"
+        kill -0 "$SERVICE_PID" 2>/dev/null || fail "the service exited while starting: $(cat "$WORK/service.out")"
+        sleep 1
+    done
+}
+
+stop_service() {
+    cli stop >"$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
+    wait_for_exit "$SERVICE_PID" 20
+    code=$?
+    [ "$code" = 0 ] || fail "the service exited with $code after utts stop"
+    SERVICE_PID=""
 }
 
 cleanup() {
@@ -93,16 +116,8 @@ if cli status >/dev/null 2>&1; then
     exit 2
 fi
 
-service --port "$PORT" --log-file "$WORK/service.log" >"$WORK/service.out" 2>&1 &
-SERVICE_PID=$!
-
-tries=30
-until curl -s -o /dev/null "$URL/health"; do
-    tries=$((tries - 1))
-    [ "$tries" -gt 0 ] || fail "the service did not answer on $URL within 30 s"
-    kill -0 "$SERVICE_PID" 2>/dev/null || fail "the service exited while starting: $(cat "$WORK/service.out")"
-    sleep 1
-done
+echo '{}' >"$WORK/config.json"
+start_service
 ok "service started and answers on $URL"
 
 cli status >"$WORK/status.txt" 2>&1 || fail "utts status: $(cat "$WORK/status.txt")"
@@ -146,12 +161,28 @@ ok "a second instance refuses to start (exit code 3)"
 cli unload >"$WORK/unload.txt" 2>&1 || fail "utts unload: $(cat "$WORK/unload.txt")"
 ok "the model unloads on request"
 
-cli stop >"$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
-wait_for_exit "$SERVICE_PID" 20
-code=$?
-[ "$code" = 0 ] || fail "the service exited with $code after utts stop"
-SERVICE_PID=""
+cli config threads 3 idle-unload-seconds=120 >"$WORK/config.txt" 2>&1 || fail "utts config: $(cat "$WORK/config.txt")"
+grep -q '^threads  *3$' "$WORK/config.txt" || fail "utts config did not set the threads: $(cat "$WORK/config.txt")"
+cli config rest_port 80 >"$WORK/config.txt" 2>&1 && fail "utts config changed a setting that needs a restart"
+cli load >"$WORK/load.txt" 2>&1 || fail "utts load after the change: $(cat "$WORK/load.txt")"
+cli devices --json >"$WORK/devices.json" 2>&1 || fail "utts devices: $(cat "$WORK/devices.json")"
+python3 -I - "$WORK/devices.json" <<'PY' || fail "the model was not loaded with 3 threads: $(cat "$WORK/devices.json")"
+import json, sys
+with open(sys.argv[1]) as f:
+    in_use = json.load(f)['in_use']
+sys.exit(0 if len(in_use) == 1 and in_use[0]['threads'] == 3 else 1)
+PY
+ok "settings change while the service runs, and the next model is loaded with them"
+
+stop_service
 ok "the service stops cleanly"
+
+start_service
+cli config --json >"$WORK/config.txt" 2>&1 || fail "utts config: $(cat "$WORK/config.txt")"
+grep -q '"threads": 3' "$WORK/config.txt" && grep -q '"idle_unload_seconds": 120' "$WORK/config.txt" ||
+    fail "the changed settings were not there after a restart: $(cat "$WORK/config.txt")"
+stop_service
+ok "a service started again has the changed settings"
 
 cleanup
 echo "smoke test passed"

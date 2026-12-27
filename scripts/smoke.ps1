@@ -1,7 +1,8 @@
 # End-to-end smoke test on Windows: starts the real utts-service, speaks through the command line
-# and through the REST API, checks the access rules and the single-instance rule, and stops the
-# service. It needs a built tree and an installed model. Works in Windows PowerShell 5.1 and in
-# PowerShell 7.
+# and through the REST API, checks the access rules and the single-instance rule, changes a
+# setting and starts the service again to see it kept, and stops the service. It needs a built
+# tree and an installed model. The service reads and writes a configuration file of the test's
+# own, never the user's. Works in Windows PowerShell 5.1 and in PowerShell 7.
 #
 #   .\scripts\smoke.ps1 -ModelsDir <dir> [-BinDir build\release\bin] [-Port 7701] [-Endpoint <name>]
 #
@@ -73,6 +74,32 @@ function Fail([string]$Message) {
     throw "FAILED: $Message"
 }
 
+# Starts the service and waits until it answers.
+function Start-TestService {
+    $serviceArgs = $endpointArgs + @('--config', $configFile, '--models-dir', $ModelsDir, '--port', "$Port", '--log-file', $serviceLog)
+    $started = Start-Process -FilePath $serviceExe -ArgumentList (Join-Arguments $serviceArgs) -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $work 'service.out') -RedirectStandardError (Join-Path $work 'service.err')
+    $null = $started.Handle
+    $script:service = $started
+    $up = $false
+    for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+        if ($started.HasExited) { Fail "the service exited while starting with code $($started.ExitCode)" }
+        $up = (Get-Status @{ Uri = "$url/health" }) -eq 200
+        if (-not $up) { Start-Sleep -Milliseconds 500 }
+    }
+    if (-not $up) { Fail "the service did not answer on $url within 30 s" }
+}
+
+function Stop-TestService {
+    $stop = Invoke-Cli @('stop')
+    if ($stop.Code -ne 0) { Fail "utts stop: $($stop.Text)" }
+    if (-not $script:service.WaitForExit(20000)) { Fail 'the service was still running 20 s after utts stop' }
+    if ($script:service.ExitCode -ne 0) { Fail "the service exited with $($script:service.ExitCode) after utts stop" }
+}
+
+$serviceLog = Join-Path $work 'service.log'
+$configFile = Join-Path $work 'config.json'
+
 if ((Invoke-Cli @('status')).Code -eq 0) {
     [Console]::Error.WriteLine('a service is already running on this endpoint; stop it or pass -Endpoint')
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
@@ -81,19 +108,8 @@ if ((Invoke-Cli @('status')).Code -eq 0) {
 
 $exitCode = 1
 try {
-    $serviceLog = Join-Path $work 'service.log'
-    $serviceArgs = $endpointArgs + @('--models-dir', $ModelsDir, '--port', "$Port", '--log-file', $serviceLog)
-    $service = Start-Process -FilePath $serviceExe -ArgumentList (Join-Arguments $serviceArgs) -NoNewWindow -PassThru `
-        -RedirectStandardOutput (Join-Path $work 'service.out') -RedirectStandardError (Join-Path $work 'service.err')
-    $null = $service.Handle
-
-    $up = $false
-    for ($i = 0; $i -lt 60 -and -not $up; $i++) {
-        if ($service.HasExited) { Fail "the service exited while starting with code $($service.ExitCode)" }
-        $up = (Get-Status @{ Uri = "$url/health" }) -eq 200
-        if (-not $up) { Start-Sleep -Milliseconds 500 }
-    }
-    if (-not $up) { Fail "the service did not answer on $url within 30 s" }
+    [IO.File]::WriteAllText($configFile, '{}')
+    Start-TestService
     Pass "service started and answers on $url"
 
     $status = Invoke-Cli @('status')
@@ -143,7 +159,7 @@ try {
     if ($code -ne 401) { Fail "a shutdown without the token answered $code, not 401" }
     Pass 'a management call without the token is refused (401)'
 
-    $second = Invoke-Tool $serviceExe ($endpointArgs + @('--models-dir', $ModelsDir, '--port', "$($Port + 1)")) 15
+    $second = Invoke-Tool $serviceExe ($endpointArgs + @('--config', $configFile, '--models-dir', $ModelsDir, '--port', "$($Port + 1)")) 15
     if ($second.Code -ne 3) { Fail "a second instance exited with $($second.Code), not 3: $($second.Text)" }
     Pass 'a second instance refuses to start (exit code 3)'
 
@@ -151,11 +167,28 @@ try {
     if ($unload.Code -ne 0) { Fail "utts unload: $($unload.Text)" }
     Pass 'the model unloads on request'
 
-    $stop = Invoke-Cli @('stop')
-    if ($stop.Code -ne 0) { Fail "utts stop: $($stop.Text)" }
-    if (-not $service.WaitForExit(20000)) { Fail 'the service was still running 20 s after utts stop' }
-    if ($service.ExitCode -ne 0) { Fail "the service exited with $($service.ExitCode) after utts stop" }
+    $config = Invoke-Cli @('config', 'threads', '3', 'idle-unload-seconds=120')
+    if ($config.Code -ne 0) { Fail "utts config: $($config.Text)" }
+    if ($config.Text -notmatch '(?m)^threads +3\s*$') { Fail "utts config did not set the threads: $($config.Text)" }
+    if ((Invoke-Cli @('config', 'rest_port', '80')).Code -eq 0) { Fail 'utts config changed a setting that needs a restart' }
+    $load = Invoke-Cli @('load')
+    if ($load.Code -ne 0) { Fail "utts load after the change: $($load.Text)" }
+    $devices = Invoke-Cli @('devices', '--json')
+    if ($devices.Code -ne 0) { Fail "utts devices: $($devices.Text)" }
+    $inUse = @((ConvertFrom-Json $devices.Text).in_use)
+    if ($inUse.Count -ne 1 -or $inUse[0].threads -ne 3) { Fail "the model was not loaded with 3 threads: $($devices.Text)" }
+    Pass 'settings change while the service runs, and the next model is loaded with them'
+
+    Stop-TestService
     Pass 'the service stops cleanly'
+
+    Start-TestService
+    $config = Invoke-Cli @('config', '--json')
+    if ($config.Code -ne 0) { Fail "utts config: $($config.Text)" }
+    $kept = ConvertFrom-Json $config.Text
+    if ($kept.threads -ne 3 -or $kept.idle_unload_seconds -ne 120) { Fail "the changed settings were not there after a restart: $($config.Text)" }
+    Stop-TestService
+    Pass 'a service started again has the changed settings'
 
     Write-Host 'smoke test passed'
     $exitCode = 0
