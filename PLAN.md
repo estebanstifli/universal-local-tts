@@ -60,7 +60,7 @@ Depends on: phase 1 (SDK). Requires Qt 6.
 | Floating player | Window that does not steal focus (`WS_EX_NOACTIVATE`); pause, resume, stop, speed, voice. |
 | Reading the clipboard and text files | Works from the system tray menu. |
 | Configurable history | SQLite; configurable retention; can be disabled. |
-| WAV and MP3 export | WAV always. MP3 only if the encoder's license allows it; if not, documented. |
+| WAV and MP3 export | Both. The MP3 encoder is LAME (LGPL), linked under the terms described in LICENSES.md; the file is read back with another decoder in the tests. |
 | Autostart, light and dark theme | `HKCU\...\Run`; follows the system theme. |
 | Accessibility of the interface itself | Keyboard navigable; accessible names checked with NVDA and Narrator. |
 

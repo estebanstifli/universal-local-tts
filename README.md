@@ -8,12 +8,13 @@ models only once and offers them to the whole machine over local IPC, over an Op
 REST API, to a reader for the text selected in any application and as native operating system
 voices. No telemetry, no accounts, and offline once the models are installed.
 
-> **Status: phases 1 to 3 of 7 finished.** What exists and is tested today is the service, the
-> command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
-> selected-text reader and the SAPI 5 voices. On macOS the service builds and passes the tests in
-> CI, but nobody has used it on a Mac. **These do not exist yet:** the installer, model downloads
-> from the application, the Speech Dispatcher module, the reader for Linux and macOS and the
-> macOS extension. **Nobody has listened to the result yet, and no screen reader has been tried.**
+> **Status: phases 1 to 3 of 7 finished, phase 4 under way.** What exists and is tested today is
+> the service, the command line, the REST API and the SDK, on Windows and on Linux, and on
+> Windows also the selected-text reader and the SAPI 5 voices. On macOS the service builds and
+> passes the tests in CI, but nobody has used it on a Mac. **These do not exist yet:** the
+> installer, models other than Kokoro, the Speech Dispatcher module, the reader for Linux and
+> macOS and the macOS extension. **Nobody has listened to the result yet, and no screen reader
+> has been tried.**
 > The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
 > with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
@@ -26,15 +27,18 @@ voices. No telemetry, no accounts, and offline once the models are installed.
   and the rest is synthesized while the earlier part plays.
 - **Immediate cancellation** for the listener, priorities (interactive, normal, batch) and
   round-robin scheduling among simultaneous requests.
-- **`utts`**: a command-line tool that speaks, saves WAV files, lists voices and models and
-  manages the service.
+- **`utts`**: a command-line tool that speaks, saves MP3 and WAV files, downloads and deletes
+  models, lists voices and models and manages the service.
+- **Model downloads** from the program itself: `utts pull`, or the Download button of the
+  reader, fetches a model of the catalog from Hugging Face. A download can be stopped and
+  continued, and every file is checked against its SHA-256 before it is installed.
 - **REST API** on `127.0.0.1:7701`, compatible with OpenAI's `POST /v1/audio/speech`, with
   checks against requests forged from the browser. See [docs/api/](docs/api/README.md).
 - **Native SDK** in C, with a header-only C++ wrapper. See [sdk/](sdk/).
 - **`utts-reader`** (Windows): select text in any application, press a shortcut and hear it.
   It lives in the notification area, follows the reading sentence by sentence in a small
   floating player that never takes the keyboard, and also reads the clipboard and text files
-  and saves them as WAV. See [The reader](#the-reader-windows).
+  and saves them as MP3 or WAV. See [The reader](#the-reader-windows).
 - **SAPI 5 voices** (Windows): every installed voice of the service can be registered as a
   system voice for programs that use SAPI 5 or `System.Speech`, 64-bit and 32-bit. See
   [System voices](#system-voices-sapi-5-windows).
@@ -44,34 +48,39 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 ## Try it on Windows
 
 Requirements: 64-bit Windows 10 or 11, Visual Studio 2022 Build Tools with the C++ workload,
-CMake 3.21 or later, Git and Python 3 (only to download the model and, for the reader, Qt).
+CMake 3.21 or later and Git. Python 3 is needed only for the reader, to download Qt.
 
 ```powershell
 # 1. The engine. audio.cpp is built separately as a C library, without modifying it.
 git clone https://github.com/0xShug0/audio.cpp ..\audio.cpp
 .\scripts\build-audiocpp.ps1 -Source ..\audio.cpp
 
-# 2. The default model (190 MB, its SHA-256 is checked).
-python scripts\fetch_model.py
+# 2. The project.
+.\scripts\build.ps1
 
-# 3. The project and its tests.
-.\scripts\build.ps1 -Test
-
-# 4. Speak. The service starts on its own.
+# 3. The default model: Kokoro, 190 MB from Hugging Face, checked against its SHA-256.
+#    The service starts on its own. Ctrl+C stops the download and the next pull continues it.
 cd build\release\bin
+.\utts pull
+
+# 4. Speak.
 .\utts speak "Hola, esto es una prueba." -l es
-.\utts speak "Saved to a file instead." --no-play -o prueba.wav
+.\utts speak "Saved to a file instead." --no-play -o prueba.mp3
 .\utts voices --language es
 .\utts status
 .\utts stop
 ```
 
+`utts models` lists the catalog with what is installed, `utts rm <model>` deletes a model, and
+`-o` writes MP3 or WAV depending on the name of the file.
+
 The build in step 1 uses the instruction set of this machine's CPU by default
 (`-CpuArch native`): it is the fastest one here and **is not suitable for taking to another
 machine**; for that, use `-CpuArch avx2` or `baseline`.
 
-The integration tests need the model; if they do not find it they are skipped and say so. To
-point them at another directory: `.\scripts\build.ps1 -Test -ModelsDir D:\modelos`.
+`.\scripts\build.ps1 -Test` also runs the tests. The ones with real audio need the model; if
+they do not find it they are skipped and say so. To point them at another directory:
+`.\scripts\build.ps1 -Test -ModelsDir D:\modelos`.
 
 ### The reader (Windows)
 
@@ -81,9 +90,10 @@ point them at another directory: `.\scripts\build.ps1 -Test -ModelsDir D:\modelo
 .\build\release\bin\utts-reader.exe
 ```
 
-The reader speaks with the model of step 2 above (`python scripts\fetch_model.py`). Without
-one it has no voices to offer: its window says so, and finds the model as soon as it is
-installed.
+The reader speaks with the models of the service. When none is installed its window says so and
+offers to download the default one; *Tools > Models* (Ctrl+M) shows every model of the catalog
+with its license, its size and where it comes from, and downloads, stops, continues and deletes
+them.
 
 Select text in any application and press **Ctrl+Alt+R**. While a text is being read,
 **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
@@ -150,16 +160,16 @@ $speaker.Speak('Hello from a local neural voice.')
 
 ```powershell
 Invoke-WebRequest http://127.0.0.1:7701/v1/audio/speech -Method Post -ContentType 'application/json' `
-  -Body '{"model":"kokoro","input":"Hello from a local model.","voice":"af_heart"}' -OutFile hello.wav
+  -Body '{"model":"kokoro","input":"Hello from a local model.","voice":"af_heart"}' -OutFile hello.mp3
 ```
 
 ```python
 from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:7701/v1", api_key="unused")
 with client.audio.speech.with_streaming_response.create(
-    model="kokoro", voice="af_heart", input="Hello!", response_format="wav"
+    model="kokoro", voice="af_heart", input="Hello!"
 ) as response:
-    response.stream_to_file("hello.wav")
+    response.stream_to_file("hello.mp3")
 ```
 
 There are complete examples in curl, Python, JavaScript, PowerShell and C++ in
@@ -168,19 +178,20 @@ There are complete examples in curl, Python, JavaScript, PowerShell and C++ in
 ## Try it on Linux
 
 Tested on Ubuntu 24.04 under WSL2 with g++ 13.3 and CMake 3.31, without installing any other
-package. Requirements: a compiler with C++20, CMake 3.21 or later, make or Ninja, and Python 3 to
-download the model.
+package. Requirements: a compiler with C++20, CMake 3.21 or later, and make or Ninja. Downloading
+a model uses the system's libcurl (`libcurl.so.4`), which nearly every distribution installs.
 
 ```sh
 git clone https://github.com/0xShug0/audio.cpp ../audio.cpp
 sh scripts/build-audiocpp.sh --source ../audio.cpp
-python3 scripts/fetch_model.py
-sh scripts/build.sh --test
+sh scripts/build.sh
 cd build/release/bin
-./utts speak "Hola desde Linux." -l es --no-play -o prueba.wav
+./utts pull
+./utts speak "Hola desde Linux." -l es --no-play -o prueba.mp3
 ```
 
-Playback through speakers has not been tested on Linux; `--no-play -o` writes a WAV file.
+Playback through speakers has not been tested on Linux; `--no-play -o` writes an MP3 or a WAV
+file. `sh scripts/build.sh --test` runs the tests as well.
 
 `sh scripts/build.sh --no-service --test` builds and tests everything that does not need the
 engine (core, IPC and REST servers, SDK, CLI) without audio.cpp having been built.
@@ -254,5 +265,6 @@ Without any configuration it works with conservative values. The file is `config
 The code of this project is under the **Apache License 2.0** ([LICENSE](LICENSE); the reasons
 are in [LICENSES.md](LICENSES.md)). The binaries
 that include eSpeak-ng, which is required for Kokoro's phonemization, are distributed under
-**GPL-3.0-or-later**. Each model has its own license, which the catalog shows before the model is
-downloaded.
+**GPL-3.0-or-later**. MP3 is written with the LAME encoder (LGPL). Each model has its own
+license, which is shown before the model is downloaded. The license texts are staged next to the
+programs, in `licenses/`.

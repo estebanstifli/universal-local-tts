@@ -12,7 +12,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | Started: part of the work was done ahead of schedule in phase 1 |
+| 4 Advanced management | **In progress**: model downloads and MP3 are done; the catalog still has one model and there is no window for devices and memory |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
 | 7 Distribution | Started: CI on the three platforms and API documentation; no installer and no packages |
@@ -21,15 +21,16 @@ and their criteria are in [PLAN.md](PLAN.md).
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio, catalog, configuration and the scheduler with a test engine | 74 test cases, 1245 assertions | same |
-| `api` | Real IPC and REST servers, access rules, SDK | 81 test cases, 1019 assertions | same |
+| `unit` | Text, audio (WAV and MP3), catalog, configuration, model downloads from a test server, and the scheduler with a test engine | 96 test cases, 1866 assertions | same |
+| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 92 test cases, 1223 assertions | same |
 | `integration` | Real audio.cpp and Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory | 11 test cases, 409 assertions | same |
-| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, and reading and exporting with the real service | 75 test cases, 901 assertions | — (Windows only) |
+| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 79 test cases, 2102 assertions | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
 `macos-15` (arm64), with the engine built there and the model downloaded by
-`scripts/fetch_model.py`; `desktop` and `sapi` run there on `windows-2022`. After that an
+`scripts/fetch_model.py`; `desktop` and `sapi` run there on `windows-2022`. The `sapi` figures are
+from its last run; its code has not changed since. After that an
 end-to-end test is run with the real service: `scripts/smoke.ps1` and `scripts/smoke.sh`, and on
 Windows `scripts/smoke-sapi.ps1`, which registers the voices in the system's list and speaks
 through them ([workflow](.github/workflows/ci.yml)).
@@ -57,7 +58,7 @@ through them ([workflow](.github/workflows/ci.yml)).
 | Local IPC | Done | `api` suite: streaming, cancellation, limits, access for the owning user only |
 | REST API | Done | `api` suite and five real clients, among them the Python `openai` library |
 | C and C++ SDK | Done | The C example compiles as C and synthesizes; the DLL exports only the 23 `utts_*` functions |
-| `utts` CLI | Done with one caveat | It speaks, saves WAV and manages the service. **Caveat 1:** playback through speakers was run against the real device but nobody has listened to it |
+| `utts` CLI | Done with one caveat | It speaks, saves MP3 and WAV, downloads and deletes models and manages the service. **Caveat 1:** playback through speakers was run against the real device but nobody has listened to it |
 | Real audio | Done | `integration` suite: non-silent audio of plausible duration in the eight languages |
 | Shared model | Done | Two simultaneous clients, a single load in the metrics |
 | Initial benchmarks | Done | [BENCHMARKS.md](BENCHMARKS.md): load, first audio, RTF, stalls, memory and cancellation with 1 to 12 threads |
@@ -97,9 +98,9 @@ run on Windows 10 22H2; in CI the same tests run on `windows-2022`.
 | Floating player | Done | Shown without activation (`WS_EX_NOACTIVATE`, the window in front does not change, a click is answered with "do not activate"). Pause, resume, stop, previous and next sentence, speed, voice |
 | Reading the clipboard and text files | Done | UTF-8, UTF-16 and the system's encoding; Markdown is read without its markup |
 | History | Done | SQLite in the user's data folder, on by default with 30 days of retention, can be turned off; deleted texts are overwritten in the file (checked by reading the file) |
-| WAV export | Done | The file is checked: header, duration, level. **MP3 is not included**: it would need an encoder under another license (LAME, LGPL) |
+| MP3 and WAV export | Done | The save dialog offers both and remembers the last one. The WAV file is checked: header, duration, level. The MP3 file, written with LAME, is checked frame by frame and has the duration of the WAV: 5.14 s take 41 088 bytes instead of 243 424 |
 | Autostart, light and dark appearance | Done | The `HKCU\…\Run` entry is written and removed (tested with an entry of the test's own). Light and dark are tested by setting them; following a change of the *system's* setting is left to Qt and was not tested |
-| Accessibility of the interface | **Partly** | The 43 controls of the five windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
+| Accessibility of the interface | **Partly** | The 51 controls of the six windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
 
 Capture of the selection in real applications, Windows 10 22H2, measured with the script:
 
@@ -135,7 +136,7 @@ What came out of testing and was not in the plan:
   was an empty list of voices. It now says that no model is installed, which one to install and
   how, and where the service looks for models; and it finds a model that is installed while it is
   running, without restarting anything. Tested with a service started over an empty folder.
-  Downloading the model from the reader itself is still missing (phase 4).
+  Since phase 4 that window has a Download button.
 - The history refused every reading made with the default voice (an unset string was stored as
   NULL). Found by its test before the application ever ran.
 - An open audio device keeps Windows from going to sleep, so the reader closes it twenty seconds
@@ -173,13 +174,13 @@ Caveats of phase 3:
 | Real audio through audio.cpp | ✅ |
 | Streaming playback | 🟡 the audio arrives and is delivered to the device chunk by chunk; listening to it is still pending |
 | Reading text selected in another application | ✅ capture checked in Notepad, the console and Edge; the chain from the shortcut to the reading, with a window of the test program |
-| OpenAI-compatible REST API | ✅ with the documented differences (no MP3) |
+| OpenAI-compatible REST API | ✅ with the documented differences (`opus`, `aac` and `flac` are answered as WAV) |
 | One voice registered in SAPI 5 | ✅ in CI, in the system's list (49 voices); on the development machine only for the user |
 | Audio from PowerShell with that voice | ✅ `System.Speech` in 64 and 32 bits in CI; `SAPI.SpVoice` locally |
 | One shared instance of the model | ✅ |
 | Cancellation | ✅ immediate for the client; the engine finishes the chunk in progress |
 | Unloading and releasing models | ✅ from 1.8 GiB committed to less than 100 MiB |
-| Offline operation | 🟡 the service code makes no network requests and only listens on loopback; no test has been done with the network disconnected |
+| Offline operation | 🟡 the service only listens on loopback and makes a network request only when a download is asked for; no test has been done with the network disconnected |
 | Automated tests | ✅ |
 | Reproducible documentation | 🟡 the README steps were run separately; nobody has followed them from start to finish on a clean machine |
 
@@ -187,7 +188,7 @@ Caveats of phase 3:
 has listened to the result, nobody has followed the README on a clean machine, and no
 third-party SAPI application has been tried.
 
-## Phase 4 — Advanced management (work done ahead of schedule)
+## Phase 4 — Advanced management
 
 | Task | Status |
 |---|---|
@@ -196,9 +197,44 @@ third-party SAPI application has been tried.
 | Speed change for models without native support | Done (WSOLA), tested with the test engine; Kokoro uses its native speed |
 | Metrics | Done: `utts metrics`, `/api/metrics` |
 | GPU enumeration | Done on Windows (DXGI); on Linux and macOS it returns an empty list |
-| Downloads from the service | **No.** There is a development script, `scripts/fetch_model.py`, that downloads and verifies the catalog model |
+| Downloads from the service | **Done** on Windows and on Linux; on macOS only what CI runs. See below |
+| Models window in the reader | **Done**: every model of the catalog with its license, size and source; download, stop, continue, delete |
+| MP3 | **Done**: the REST API (its default, as in OpenAI), `utts speak -o file.mp3` and the reader's export |
 | More models in the catalog | **No.** Only Kokoro |
+| Choosing the backend, the device and the memory limits from the reader | **No.** They are in `config.json` only |
 | Weights in RAM with upload to VRAM | Only the proposal: [docs/proposals/](docs/proposals/audio-cpp-upstream.md) |
+
+Downloads, as they were checked:
+
+| Check | Result |
+|---|---|
+| Kokoro from Hugging Face, Windows 10 (WinHTTP) | 190 MB in 7 s with `utts pull`; SHA-256 verified; the model synthesizes afterwards; `utts rm` frees the 190 MB |
+| The same on Ubuntu 24.04 under WSL2 (the system's libcurl) | Downloaded, verified, synthesizes |
+| Interrupting and continuing | Windows: the service was stopped at 46 % and the next `pull` went on from there. Linux: stopped at byte 59 109 827, continued from that byte. Both verified afterwards |
+| The system's HTTP client against a server on the same machine | Whole file, rest of a file, redirect, error status, a receiver that stops, and a connection that goes quiet. In CI on Windows, Linux **and macOS** |
+| What can go wrong, with a test server | Wrong size, wrong SHA-256, a server that ignores ranges, no room on the disk, a path that leaves the models folder, an address that is not `https`, a server that keeps failing, cancelling in the middle (`unit` suite) |
+| From the reader | A model is downloaded with the button, stopped, continued and deleted, against a server on the same machine (`desktop` suite, also in CI) |
+
+What came out of testing downloads:
+
+- **Stopping a download whose connection had gone quiet took 30 s**, the network timeout:
+  closing the request from another thread does not wake up a blocked read in WinHTTP. The
+  Windows client now works asynchronously and the libcurl one asks through its progress
+  callback, so a cancellation takes effect in a fraction of a second. It has a test.
+- **A download that failed at once was never reported as finished** to the reader, which only
+  noticed downloads it had seen in progress. It now follows every download it asked for.
+
+MP3, as it was checked:
+
+- LAME 3.100 is built from source with the project (its encoder library only), with MSVC, GCC
+  and, in CI, Clang.
+- A tone is encoded and read back **with another decoder** (miniaudio's): same duration, same
+  pitch, same level; the stream is walked frame by frame to its last byte (`unit` suite).
+- With Kokoro at 24 kHz the files are MPEG-2 Layer III, 64 kbit/s, mono: 4.3 s of speech take
+  34 KB against 202 KB in WAV. Streaming responses are MP3 as well, encoded chunk by chunk.
+- The examples of the API documentation were run again with MP3 as the default: curl, Python
+  with and without the `openai` library, Node.js, PowerShell and C++.
+- **Nobody has listened to an MP3 file either.**
 
 ## Phase 5 — Linux (work done ahead of schedule)
 
@@ -229,22 +265,23 @@ third-party SAPI application has been tried.
 
 1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
    machine cannot do.
-2. Downloading models from the reader (phase 4). Today the model is installed with a script
-   from the source tree, which is no way to install anything for someone who only has the
-   program.
+2. More lightweight models in the catalog, and the settings for devices and memory in the
+   reader (the rest of phase 4).
 3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
    reader's windows with NVDA and Narrator, and the capture in Word.
 4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
    the user chooses the models.
-5. More lightweight models in the catalog (phase 4).
-6. A build with CUDA to measure the RTX 3070.
-7. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
+5. A build with CUDA to measure the RTX 3070.
+6. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
 
 ## Known limitations
 
-- Models are not downloaded by the program: `scripts/fetch_model.py`, from the source tree,
-  installs the one in the catalog. The reader says so when it finds none.
-- No MP3 or other compressed formats, in the REST API or in the reader's export.
+- The catalog has one model. Others that the engine can run are not offered until each has
+  been tried here.
+- Downloads come from Hugging Face, one file at a time, and only for models of the catalog that
+  ships with the program. On Linux and macOS they need the system's libcurl.
+- MP3 is the only compressed format: constant bit rate, no tags. `opus`, `aac` and `flac` are
+  answered as WAV.
 - The reader exists for Windows only: the shortcuts and the capture of the selection have no
   Linux or macOS code yet.
 - The reader's history is a plain SQLite file in the user's data folder. It is on by default.

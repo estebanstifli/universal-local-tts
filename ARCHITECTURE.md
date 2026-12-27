@@ -115,14 +115,40 @@ and their tests, is built and tested without the engine (`-DUTTS_BUILD_SERVICE=O
 |---|---|
 | `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, in `utts_engine_audiocpp`, is the real implementation on top of the C API. |
 | `text/` | Normalization (whitespace, control characters, Markdown) and segmentation into sentences and chunks with a "speech cost" budget. |
-| `audio/` | float→PCM16 conversion, gain, downmix to mono, WAV, trimming of the padding silence, and speed change without altering the pitch (WSOLA) for models that do not do it natively. |
-| `models/` | Catalog of models and voices, aliases, detection of installed models. Downloads with SHA-256 verification arrive in phase 4. |
+| `audio/` | float→PCM16 conversion, gain, downmix to mono, WAV, trimming of the padding silence, and speed change without altering the pitch (WSOLA) for models that do not do it natively. MP3 output is a library of its own, `utts_mp3`, the only one that links LAME: the service, the CLI and the reader link it; the SDK and the SAPI engine do not. |
+| `models/` | Catalog of models and voices, aliases, detection of installed models, and `ModelDownloader` (see [Model downloads](#model-downloads)). |
 | `service/` | `TtsService`: scheduler and residency manager in a single piece. Queue with priorities, cancellation, bounded output queues, on-demand loading, LRU, idle unload, memory guard and metrics. It is the single facade used by IPC and REST. |
-| `platform/` | Per-user paths, system and process memory, visible GPUs, single instance. |
+| `platform/` | Per-user paths, system and process memory, visible GPUs, single instance, and the system's HTTP client behind `HttpFetcher`. |
 
 In the diagrams that follow, "Scheduler" and "ModelManager" are the two roles of `TtsService`, not
 separate classes: which chunk is synthesized and which model is resident are decided under the
 same lock.
+
+#### Model downloads
+
+The service downloads a model only when a client asks for it (`utts pull`, the reader's Models
+window, `POST /api/models/download`); nothing is fetched on its own. `ModelDownloader` has one
+worker thread and a queue, so one file travels at a time.
+
+- **Where from.** Each catalog file names a repository, a commit and a path; the address is
+  `<download_base_url>/<repository>/resolve/<commit>/<path>`, Hugging Face by default. The base
+  must be `https`; plain `http` is accepted only for a loopback address, which is what the tests
+  use. A redirect from an `https` address may only lead to another `https` address.
+- **What is trusted.** Only the catalog, which ships with the program: it gives the size and the
+  SHA-256 of every file. The bytes are written to `<file>.part`, checked against both, and only
+  then renamed into place, so a model directory never holds a file that was not verified. A file
+  whose path would leave the models directory is refused.
+- **Interruptions.** A download that stops, because of the network, a cancellation or the end of
+  the service, leaves its `.part` file; the next request goes on from that byte with a `Range`
+  header. If the server ignores the range the file starts again. A cancellation takes effect in
+  a fraction of a second even when the connection has gone quiet.
+- **The HTTP client is the system's.** WinHTTP on Windows; on Linux and macOS, the system's
+  libcurl, loaded at run time the first time a download is asked for, so the service starts and
+  speaks on a machine without it. No HTTP or TLS library is added to the program, and the
+  certificates are the system's.
+- **Deleting.** `remove` deletes a model's files from the directory downloads go to (the first of
+  `model_dirs`), and from nowhere else. A model in the middle of a reading is not deleted; one
+  that is only loaded is unloaded first.
 
 ### Flow of a synthesis
 
@@ -288,7 +314,8 @@ Security controls, applied in this order before the request body is read
    `<audio>` or links.
 5. **`Content-Type: application/json`** mandatory when there is a body: a form or a `fetch`
    without preflight cannot send it.
-6. **Token.** Calls that change state (load, unload, cancel, refresh, shut down) require
+6. **Token.** Calls that change state (load, unload, cancel, refresh, download, delete, shut
+   down) require
    `Authorization: Bearer <token>`. The token (256 random bits) is stored in a file readable only
    by the user. Reading the status and synthesizing do not require it by default, so that the
    OpenAI client libraries work without configuration; `rest_require_token` extends it to
@@ -435,7 +462,7 @@ it open.
 
 ```
 apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (utts-reader), sapi-tool/ (utts-sapi)
-core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform) and utts_engine_audiocpp
+core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform), utts_mp3 and utts_engine_audiocpp
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
 platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine)
@@ -443,7 +470,7 @@ tests/       unit/, api/, integration/, desktop/, sapi/, benchmarks/
 catalog/     catalog of models and voices
 scripts/     engine build and utilities
 docs/        research, API, proposals
-third_party/ single-header dependencies, with their licenses
+third_party/ single-header dependencies and the LAME encoder, with their licenses
 ```
 
 Changes with respect to the structure initially proposed:
@@ -477,6 +504,8 @@ Changes with respect to the structure initially proposed:
 | cpp-httplib | REST server | MIT |
 | nlohmann/json | JSON | MIT |
 | miniaudio | Playback in the CLI and in the reader | MIT-0 or public domain |
+| LAME 3.100 (encoder library only) | MP3 output in the service, the CLI and the reader | LGPL-2.0-or-later, linked statically; see [LICENSES.md](LICENSES.md) |
+| The system's HTTP client: WinHTTP, or libcurl loaded at run time | Model downloads | Part of the system; not distributed |
 | Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only) | Graphical interface, history | LGPL-3.0, linked dynamically |
 
 There is no Electron, Tauri, Rust, Python, Node.js or WebView at runtime. The license analysis is

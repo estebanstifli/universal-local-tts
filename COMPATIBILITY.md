@@ -76,8 +76,8 @@ plausible duration; **nobody has evaluated the quality or the pronunciation by e
 
 | Client | Status |
 |---|---|
-| `curl` (Windows and Linux) | ✅ WAV, streaming PCM, calls with token |
-| Python `openai` library 2.41 | ✅ `models.list()`, `audio.speech.create()` with `tts-1`/`alloy`, streaming response to a file |
+| `curl` (Windows and Linux) | ✅ MP3, WAV, streaming PCM, calls with token |
+| Python `openai` library 2.41 | ✅ `models.list()`, `audio.speech.create()` with `tts-1`/`alloy`, streaming response to a file: MP3 by default, WAV when asked for |
 | Python 3.13, standard library | ✅ |
 | Node.js 22 (`fetch`) | ✅ |
 | Windows PowerShell 5.1 | ✅ including a request with ñ characters and accents, sent as UTF-8 |
@@ -86,9 +86,10 @@ plausible duration; **nobody has evaluated the quality or the pronunciation by e
 | The project's own SDK in C and C++ | ✅ on Windows and on Linux/WSL2; on macOS only its tests in CI |
 | A web browser | 🟡 the `Origin`, `Sec-Fetch-Site` and preflight rules are tested with hand-built requests, not with a real browser |
 
-Known difference from OpenAI: `mp3`, `opus`, `aac` and `flac` are answered in WAV (with the
-`X-UTTS-Format-Fallback` header), and without `response_format` the response is WAV, not MP3. A
-client that expects MP3 without looking at the content type will not work.
+As with OpenAI, the response is MP3 unless `response_format` says otherwise; `wav` and `pcm` are
+also real. Known difference: `opus`, `aac` and `flac` are answered in WAV (with the
+`X-UTTS-Format-Fallback` header), so a client that asks for one of those without looking at the
+content type will not work.
 
 ## Native system voices
 
