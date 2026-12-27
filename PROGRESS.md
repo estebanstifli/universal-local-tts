@@ -63,9 +63,12 @@ through them ([workflow](.github/workflows/ci.yml)).
 | Initial benchmarks | Done | [BENCHMARKS.md](BENCHMARKS.md): load, first audio, RTF, stalls, memory and cancellation with 1 to 12 threads |
 | API documentation | Done ahead of schedule (from phase 7) | [docs/api/](docs/api/README.md): OpenAPI and examples in five programming languages, all of them run |
 
-**Caveat 2:** nobody has judged the quality of the voice by ear. The tests measure that there is
-audio, how long it lasts, its level and where the silences are; not whether it sounds good or
-whether it pronounces correctly.
+**Caveat 2:** the tests do not judge the voice by ear. They measure that there is audio, how
+long it lasts, its level and where the silences are; not whether it sounds good or whether it
+pronounces correctly. On 27 December 2026 the author of the project tried it on the Windows 10
+machine and reported that it sounds very good. What was tried was not written down (which
+program, which models, voices and languages, on the processor or on the graphics card), so the
+notes below that say that a particular thing has not been listened to still stand.
 
 Phase 1 work that was not in the plan and came out of measuring:
 
@@ -347,17 +350,47 @@ MP3, as it was checked:
 | API documentation | Done in phase 1 |
 | Windows installer, Linux and macOS packages | Not started |
 
-## What comes next
+## What is left to do
 
-1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
-   machine cannot do.
-2. Report the crash with CUDA graphs to audio.cpp, with the trace; try the card on Linux, and
-   another card or driver if one is at hand.
-3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
-   reader's windows with NVDA and Narrator, and the capture in Word.
-4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
-   the user chooses the models.
-5. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
+Written down on 27 December 2026, with the author of the project, so that none of it is lost.
+Under way now: the Windows installer (phase 7), and a models folder that the user chooses.
+
+**Listening.** The author has heard it once and found it good. Still to be listened to, one by
+one and with a note of what was heard: each of the four models and a sample of their voices; the
+languages, by people who speak them (Supertonic lists 31); an MP3 file; a SAPI voice in another
+program; what the graphics card produces against what the processor does.
+
+**Graphics cards.**
+- The crash with ggml's CUDA graphs has not been reported to audio.cpp. The author will open the
+  issue and may try to fix it; the trace and the figures are in
+  [BENCHMARKS.md](BENCHMARKS.md#ggmls-cuda-graphs-are-turned-off).
+- CUDA has been run on one card (RTX 3070), one driver, one version of CUDA, on Windows. Not on
+  Linux, not on another card, and not in CI, which has none.
+- Vulkan and Metal have not been built. This machine has no Vulkan SDK.
+- Why Kokoro keeps half a second before its first audio on the card has not been looked into.
+- The CUDA libraries are not shipped: whether they may go into an installer is not established.
+
+**Windows voices (SAPI 5).**
+- `utts-sapi register` for the whole machine has not been run on the author's computer, by the
+  author's decision; only the registration for one user and CI's throwaway machine.
+- No third-party program has been tried: NVDA, Narrator, Balabolka, Word and the rest of Office.
+
+**The reader.**
+- Its windows have not been used with a screen reader (NVDA, Narrator).
+- The capture of the selection has not been tried in Word, Windows Terminal, Chrome, Firefox,
+  VS Code or a PDF reader.
+- The settings window has not been seen on a small screen.
+
+**Systems.** Windows 11 has not been tried, nor a clean machine following the README from start
+to finish, nor a real Mac, nor a Linux desktop with real hardware.
+
+**Later phases.** Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
+macOS: the speech synthesis extension, signing and notarization (phase 6). Packages for Linux
+and macOS, and releases made from tags (phase 7).
+
+**Models.** Pocket TTS, once the license of each of its voices is established; smaller graph
+arenas for KittenTTS and Phonon, as was done for Kokoro; keeping weights in RAM and uploading
+them to the card on demand, which audio.cpp does not do and remains a proposal.
 
 ## Known limitations
 

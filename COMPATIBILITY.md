@@ -10,7 +10,7 @@ Legend: ✅ tested · 🟡 partial, with the stated caveat · ⬜ not tested · 
 
 | System | Builds | Unit and API tests | Real audio (the four models) | End-to-end service | Playback through speakers |
 |---|---|---|---|---|---|
-| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ | ✅ | ✅ CLI, REST, SDK | 🟡 audio was sent to the WASAPI device; nobody has listened to it yet |
+| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ | ✅ | ✅ CLI, REST, SDK | ✅ heard by the author of the project on 27 December 2026, who found that it sounds very good; which models and voices was not written down |
 | Windows 11 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Windows x86 (32-bit) | ⬜ | ⬜ | — | — | — |
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |

@@ -8,12 +8,13 @@ models only once and offers them to the whole machine over local IPC, over an Op
 REST API, to a reader for the text selected in any application and as native operating system
 voices. No telemetry, no accounts, and offline once the models are installed.
 
-> **Status: phases 1 to 3 of 7 finished, phase 4 under way.** What exists and is tested today is
-> the service, the command line, the REST API and the SDK, on Windows and on Linux, and on
-> Windows also the selected-text reader and the SAPI 5 voices. On macOS the service builds and
-> passes the tests in CI, but nobody has used it on a Mac. **These do not exist yet:** the
-> installer, the Speech Dispatcher module, the reader for Linux and macOS and the macOS
-> extension. **Nobody has listened to the result yet, and no screen reader has been tried.**
+> **Status: phases 1 to 4 of 7 finished.** What exists and is tested today is the service, the
+> command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
+> selected-text reader and the SAPI 5 voices. On macOS the service builds and passes the tests
+> in CI, but nobody has used it on a Mac. **These do not exist yet:** the installer, the Speech
+> Dispatcher module, the reader for Linux and macOS and the macOS extension. **It has been
+> listened to once, by its author, who found that it sounds very good; nobody else has, and no
+> screen reader has been tried.**
 > The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
 > with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
@@ -52,8 +53,8 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 | `phonon-31m-en` Phonon 31m | 86 MB | 1 voice, English | Apache-2.0 | 4.2× |
 
 ¹ Times faster than real time on a Ryzen 9 3900XT, CPU only, 8 threads; the measurements are in
-[BENCHMARKS.md](BENCHMARKS.md). They say how fast a model is, not how good it sounds: nobody has
-listened to them yet.
+[BENCHMARKS.md](BENCHMARKS.md). They say how fast a model is, not how good it sounds: the models have
+not been listened to one by one.
 
 ## Try it on Windows
 
