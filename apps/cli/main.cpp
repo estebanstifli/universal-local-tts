@@ -27,6 +27,8 @@
 #define UTTS_ISATTY _isatty
 #define UTTS_FILENO _fileno
 #else
+#include <cerrno>
+#include <csignal>
 #include <unistd.h>
 #define UTTS_ISATTY isatty
 #define UTTS_FILENO fileno
@@ -53,6 +55,7 @@ struct Options {
     bool no_play = false;
     bool markdown = false;
     bool stats = false;
+    bool own = false;
 };
 
 void print_usage() {
@@ -86,12 +89,16 @@ void print_usage() {
         "  rm <model>          Delete an installed model, or what an interrupted download left\n"
         "\n"
         "Service control\n"
-        "  load [model] | unload [model] | cancel | refresh | start | stop\n"
+        "  load [model] | unload [model] | cancel | refresh | start\n"
+        "  stop [--own]        Stop the service and wait until it is gone. With --own, only when\n"
+        "                      it is the one of this copy of the program\n"
         "  config              Show the settings that can change while the service runs\n"
         "  config <setting> <value> ...\n"
         "                      Change them, and keep the change for the next start. Settings:\n"
         "                      default_model, backend, device, threads (0: automatic),\n"
-        "                      max_loaded_models, idle_unload_seconds, min_free_memory_mb\n"
+        "                      max_loaded_models, idle_unload_seconds, min_free_memory_mb,\n"
+        "                      models_dir (the folder models are installed in, on any drive;\n"
+        "                      the models that are installed move to it)\n"
         "\n"
         "Global options\n"
         "  --endpoint <name>   Talk to a service on a non-default endpoint\n"
@@ -110,6 +117,59 @@ std::filesystem::path executable_directory() {
     return ec ? std::filesystem::current_path() : self.parent_path();
 #endif
 }
+
+std::string utf8_of(const std::filesystem::path & path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+bool same_folder(const std::filesystem::path & a, const std::filesystem::path & b) {
+    std::error_code ec;
+    if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
+    return a.lexically_normal() == b.lexically_normal();
+}
+
+// Tells when a process is gone. It is taken hold of while it runs, so that another process that
+// is later given the same number is not mistaken for it.
+class ProcessWatch {
+public:
+    explicit ProcessWatch(int pid) : pid_(pid) {
+#ifdef _WIN32
+        if (pid > 0) handle_ = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+#endif
+    }
+    ~ProcessWatch() {
+#ifdef _WIN32
+        if (handle_) CloseHandle(handle_);
+#endif
+    }
+    ProcessWatch(const ProcessWatch &) = delete;
+    ProcessWatch & operator=(const ProcessWatch &) = delete;
+
+    bool gone_within(int timeout_ms) {
+#ifdef _WIN32
+        if (!handle_) {
+            // It could not be watched: give it the time a service takes to stop.
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeout_ms, 1500)));
+            return true;
+        }
+        return WaitForSingleObject(handle_, static_cast<DWORD>(timeout_ms)) == WAIT_OBJECT_0;
+#else
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (pid_ > 0 && !(kill(pid_, 0) == -1 && errno == ESRCH)) {
+            if (std::chrono::steady_clock::now() >= until) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return true;
+#endif
+    }
+
+private:
+    int pid_ = 0;
+#ifdef _WIN32
+    HANDLE handle_ = nullptr;
+#endif
+};
 
 std::filesystem::path service_executable() {
     if (const char * override_path = std::getenv("UTTS_SERVICE_PATH"); override_path && *override_path) {
@@ -450,6 +510,10 @@ void print_config(const json & settings) {
     const std::string backend = settings.value("backend", "");
     const json engine_backends = settings.value("engine_backends", json::array());
     std::printf("default_model        %s\n", settings.value("default_model", "").c_str());
+    std::printf("models_dir           %s\n", settings.value("models_dir", "").c_str());
+    // Other folders models are looked for in; nothing is installed into those.
+    const json dirs = settings.value("model_dirs", json::array());
+    for (size_t i = 1; i < dirs.size(); ++i) std::printf("                     also looked for in %s\n", dirs[i].get<std::string>().c_str());
     std::printf("backend              %s\n", backend.c_str());
     // Asking for a backend the engine library was not built with is not an error: models are
     // then loaded on the CPU. Say so here, where the setting is read.
@@ -469,14 +533,36 @@ void print_config(const json & settings) {
     std::printf("min_free_memory_mb   %d\n", settings.value("min_free_memory_mb", 0));
     const std::string file = settings.value("file", "");
     std::printf("\nKept in %s\n", file.empty() ? "no file: changes last until the service stops" : file.c_str());
+
+    // What a change of the models folder did with the models.
+    if (!settings.contains("models_moved")) return;
+    const json & moved = settings["models_moved"];
+    if (!moved.value("changed", false)) {
+        std::puts("\nThat was the models folder already.");
+        return;
+    }
+    const json ids = moved.value("moved", json::array());
+    if (ids.empty()) {
+        std::printf("\nModels are installed in %s from now on.\n", moved.value("to", "").c_str());
+    } else {
+        std::printf("\nMoved to %s: %s (%s)\n", moved.value("to", "").c_str(), join(ids).c_str(),
+                    megabytes(moved.value("bytes", 0.0) / 1e6).c_str());
+    }
+    for (const auto & left : moved.value("left", json::array())) {
+        std::printf("Left in %s: %s (%s)\n", moved.value("from", "").c_str(), left.value("model", "").c_str(),
+                    left.value("reason", "").c_str());
+    }
 }
 
 // utts config [<setting> <value> | <setting>=<value>]...
 int config(const Options & options) {
-    static const std::pair<const char *, bool> kSettings[] = {  // name, is a number
-        {"default_model", false},    {"backend", false},            {"device", true},           {"threads", true},
-        {"max_loaded_models", true}, {"idle_unload_seconds", true}, {"min_free_memory_mb", true},
+    enum Kind { Text, Number, Folder };
+    static const std::pair<const char *, Kind> kSettings[] = {
+        {"default_model", Text},       {"backend", Text},               {"device", Number},
+        {"threads", Number},           {"max_loaded_models", Number},   {"idle_unload_seconds", Number},
+        {"min_free_memory_mb", Number}, {"models_dir", Folder},
     };
+    bool moves_models = false;
     json changes = json::object();
     const std::vector<std::string> & words = options.positional;
     for (size_t i = 0; i < words.size(); ++i) {
@@ -499,7 +585,18 @@ int config(const Options & options) {
             std::fprintf(stderr, "utts config: there is no setting '%s'. The settings are: %s\n", key.c_str(), names.c_str());
             return kExitUsage;
         }
-        if (setting->second) {
+        if (setting->second == Folder) {
+            // A folder named from where this command was typed means that folder, not one the
+            // service would have to guess at.
+            std::error_code ec;
+            const std::filesystem::path folder = std::filesystem::absolute(apps::utf8_path(value), ec);
+            if (ec || value.empty()) {
+                std::fprintf(stderr, "utts config: %s needs a folder, not '%s'\n", key.c_str(), value.c_str());
+                return kExitUsage;
+            }
+            changes[key] = utf8_of(folder.lexically_normal());
+            moves_models = true;
+        } else if (setting->second == Number) {
             int number = 0;
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
             if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size()) {
@@ -512,7 +609,9 @@ int config(const Options & options) {
         }
     }
     auto client = connect(options);
-    const json settings = changes.empty() ? client->call("config") : client->call("set_config", changes);
+    // Moving the models to another drive lasts as long as copying them.
+    const json settings =
+        changes.empty() ? client->call("config") : client->call("set_config", changes, moves_models ? 4 * 3600 * 1000 : 30000);
     if (options.as_json) {
         std::puts(settings.dump(2).c_str());
     } else {
@@ -536,7 +635,25 @@ int run(const Options & options) {
         Options no_start = options;
         no_start.autostart = false;
         try {
-            connect(no_start)->call("shutdown");
+            auto client = connect(no_start);
+            const json status = client->call("status");
+            if (options.own) {
+                // An installer that replaces or removes this copy of the program stops its
+                // service, and leaves alone one that somebody runs from another folder.
+                const std::string folder = status.value("program_dir", "");
+                if (folder.empty() || !same_folder(apps::utf8_path(folder), executable_directory())) {
+                    std::printf("the service that is running belongs to another copy of the program%s%s; it was left alone\n",
+                                folder.empty() ? "" : ", in ", folder.c_str());
+                    return kExitOk;
+                }
+            }
+            ProcessWatch process(status.value("pid", 0));
+            client->call("shutdown");
+            client.reset();
+            if (!process.gone_within(20000)) {
+                std::fprintf(stderr, "utts: the service was told to stop and is still running\n");
+                return kExitFailure;
+            }
             std::puts("service stopped");
         } catch (const Error & e) {
             if (e.code() != ErrorCode::NotConnected) throw;
@@ -632,6 +749,7 @@ int main(int argc, char ** argv) {
         else if (arg == "--no-play") options.no_play = true;
         else if (arg == "--markdown") options.markdown = true;
         else if (arg == "--stats") options.stats = true;
+        else if (arg == "--own") options.own = true;
         else if (arg.size() > 1 && arg[0] == '-' && arg != "-") {
             std::fprintf(stderr, "unknown option: %s\n", arg.c_str());
             ok = false;
