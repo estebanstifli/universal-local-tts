@@ -4,12 +4,16 @@
 //
 //   utts_bench --models-dir <dir> [--model kokoro-82m] [--voice af_heart] [--backend cpu]
 //              [--threads 1,2,4,8] [--runs 3] [--catalog <models.json>]
-//              [--session-option key=value]...
+//              [--session-option key=value]... [--trace]
+//
+// --trace says on stderr what is being done, with the memory of the process after each step. If
+// the engine brings the process down, that and the report of the crash (Windows) are what is left.
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <fstream>
 #include <string>
@@ -26,6 +30,13 @@
 #include "utts/core/platform/platform.h"
 #include "utts/core/service/tts_service.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace utts;
 using Clock = std::chrono::steady_clock;
 
@@ -40,7 +51,66 @@ struct Options {
     std::vector<int> threads;
     int runs = 3;
     std::map<std::string, std::string> session_options;  // override the catalog's, for tuning
+    bool trace = false;
 };
+
+bool g_trace = false;
+double mib(uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); }
+
+void trace(const char * step, int run = -1) {
+    if (!g_trace) return;
+    const platform::ProcessMemory memory = platform::process_memory();
+    if (run >= 0) std::fprintf(stderr, "trace: run %d, %s; %.0f MiB private\n", run + 1, step, mib(memory.private_bytes));
+    else std::fprintf(stderr, "trace: %s; %.0f MiB private\n", step, mib(memory.private_bytes));
+}
+
+#if defined(_WIN32) && defined(_M_X64)
+// Where the process died: the module and the offset in it of every frame of the faulting thread.
+// No symbols are needed for that, and it tells the engine library from the driver and from us.
+void print_frame(DWORD64 address) {
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(address), &module) &&
+        module) {
+        GetModuleFileNameA(module, name, sizeof(name));
+        const char * base = std::strrchr(name, '\\');
+        std::fprintf(stderr, "  %s + 0x%llx\n", base ? base + 1 : name,
+                     static_cast<unsigned long long>(address - reinterpret_cast<DWORD64>(module)));
+    } else {
+        std::fprintf(stderr, "  0x%llx (no module)\n", static_cast<unsigned long long>(address));
+    }
+}
+
+LONG WINAPI report_crash(EXCEPTION_POINTERS * info) {
+    std::fprintf(stderr, "utts_bench: the process crashed, exception 0x%08lx", info->ExceptionRecord->ExceptionCode);
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
+        info->ExceptionRecord->NumberParameters >= 2) {
+        std::fprintf(stderr, " %s address 0x%llx", info->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
+                     static_cast<unsigned long long>(info->ExceptionRecord->ExceptionInformation[1]));
+    }
+    std::fprintf(stderr, ", thread %lu. Frames:\n", GetCurrentThreadId());
+    CONTEXT context = *info->ContextRecord;
+    for (int frame = 0; frame < 40 && context.Rip != 0; ++frame) {
+        print_frame(context.Rip);
+        DWORD64 image_base = 0;
+        const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+        if (!function) {
+            // A leaf function: the return address is on top of the stack.
+            if (IsBadReadPtr(reinterpret_cast<void *>(context.Rsp), sizeof(DWORD64))) break;
+            context.Rip = *reinterpret_cast<DWORD64 *>(context.Rsp);
+            context.Rsp += sizeof(DWORD64);
+        } else {
+            void * handler_data = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context, &handler_data, &establisher,
+                             nullptr);
+        }
+    }
+    std::fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
 
 const char * kShort = "The meeting starts at nine tomorrow.";
 const char * kLong =
@@ -140,6 +210,7 @@ bool parse(int argc, char ** argv, Options & options) {
         else if (arg == "--backend") options.backend = value();
         else if (arg == "--threads") options.threads = parse_int_list(value());
         else if (arg == "--runs") options.runs = std::max(1, std::atoi(value().c_str()));
+        else if (arg == "--trace") options.trace = true;
         else if (arg == "--session-option") {
             const std::string pair = value();
             const size_t equals = pair.find('=');
@@ -157,8 +228,6 @@ bool parse(int argc, char ** argv, Options & options) {
     return !options.models_dir.empty();
 }
 
-double mib(uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); }
-
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -166,10 +235,16 @@ int main(int argc, char ** argv) {
     if (!parse(argc, argv, options)) {
         std::fprintf(stderr, "usage: utts_bench --models-dir <dir> [--model id] [--voice id] [--backend cpu] "
                              "[--threads 1,2,4,8] [--runs 3] [--catalog models.json] "
-                             "[--session-option key=value]...\n");
+                             "[--session-option key=value]... [--trace]\n");
         return 2;
     }
     log::set_level(log::Level::Error);
+    g_trace = options.trace;
+    // Whatever was measured before a crash should be on the page.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if defined(_WIN32) && defined(_M_X64)
+    SetUnhandledExceptionFilter(report_crash);
+#endif
 
     const auto catalog_path = options.catalog.empty() ? platform::executable_dir() / "catalog" / "models.json"
                                                       : platform::path_from_utf8(options.catalog);
@@ -233,13 +308,18 @@ int main(int argc, char ** argv) {
             return 1;
         }
         const platform::ProcessMemory loaded = platform::process_memory();
+        trace("model loaded and the first sentence spoken");
 
         std::vector<double> first_short, first_paragraph, stall, segments, rtf_streamed, rtf_short, rtf_long;
         for (int run = 0; run < options.runs; ++run) {
             const Run a = speak(service, options, kShort, true);
+            trace("short text streamed", run);
             const Run b = speak(service, options, paragraph, true);
+            trace("paragraph streamed", run);
             const Run c = speak(service, options, kShort, false);
+            trace("short text whole", run);
             const Run d = speak(service, options, kLong, false);
+            trace("long text whole", run);
             if (!a.ok || !b.ok || !c.ok || !d.ok) {
                 std::fprintf(stderr, "synthesis failed\n");
                 return 1;
@@ -268,13 +348,16 @@ int main(int argc, char ** argv) {
             job->cancel();
             while (job->next(item) && item.kind != SynthesisJob::Kind::End) {}
             cancel_ms.push_back(ms_since(start));
+            trace("paragraph cancelled after its first audio", run);
         }
         // Let the discarded in-flight segment finish before measuring memory.
         while (service.metrics().active_jobs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
         const platform::ProcessMemory peak = platform::process_memory();
+        trace("every request finished");
         service.unload_all();
         const platform::ProcessMemory unloaded = platform::process_memory();
+        trace("model unloaded");
 
         std::printf("| %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.3f | %.3f | %.3f | %.0f | %.0f | %.2f |\n", threads,
                     cold.load_ms, cold.first_audio_ms, median(first_short), median(first_paragraph), median(stall),
@@ -289,5 +372,6 @@ int main(int argc, char ** argv) {
                 "would sit through after playback of the paragraph started, because the next audio was not ready. "
                 "Medians of the runs.\n",
                 std::string(kShort).size(), std::string(kLong).size(), paragraph.size());
+    trace("leaving");
     return 0;
 }
