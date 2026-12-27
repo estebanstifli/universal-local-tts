@@ -118,14 +118,24 @@ jobs:
       # Includes utts-reader and its tests: the reader against the service built here, with the
       # audio going to a silent device, and the shortcuts, the clipboard and the capture of the
       # selected text on the runner's own desktop.
+      # UTTS_TEST_OTHER_DRIVE names a folder on another drive than the temporary one, where the
+      # machine has such a drive: the tests then move models between drives for real.
       - name: Build and test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/build.ps1 -Test -Desktop -AudioCppRoot build/engine -ModelsDir models
+        run: |
+          $temporary = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+          $other = 'C:\', 'D:\' | Where-Object { $_ -ne $temporary -and (Test-Path $_) } | Select-Object -First 1
+          if ($other) { $env:UTTS_TEST_OTHER_DRIVE = (New-Item -ItemType Directory -Force (Join-Path $other 'utts-other-drive')).FullName }
+          ./scripts/build.ps1 -Test -Desktop -AudioCppRoot build/engine -ModelsDir models
 
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
-        run: sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
+        run: |
+          if [ -d /dev/shm ] && [ "$(df -P /dev/shm | tail -1 | cut -d' ' -f1)" != "$(df -P "${TMPDIR:-/tmp}" | tail -1 | cut -d' ' -f1)" ]; then
+            export UTTS_TEST_OTHER_DRIVE=/dev/shm
+          fi
+          sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
 
       # The SAPI 5 engine, built for 64-bit and for 32-bit applications. Its tests drive it
       # through the system's own voice object, with the service built above doing the speaking.
@@ -152,6 +162,60 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/smoke-sapi.ps1 -ModelsDir (Join-Path $PWD models) -System
+
+      # The installer. Building it checks that every DLL the programs ask for is in the package
+      # or a part of Windows. It is then installed, used and removed on this throwaway machine:
+      # unattended, with the models moved to another drive and an installation for all users
+      # (the job already runs as administrator), and through its wizard, page by page, on a
+      # desktop of its own. The installer and the pictures of the wizard are kept with the run.
+      - name: Restore Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        id: innosetup
+        uses: actions/cache@v6
+        with:
+          path: build/tools/innosetup
+          key: innosetup-${{ runner.os }}-${{ hashFiles('scripts/install-innosetup.ps1') }}
+
+      - name: Download Inno Setup (Windows)
+        if: runner.os == 'Windows' && steps.innosetup.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/install-innosetup.ps1
+
+      - name: Build the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Install, use and remove, unattended (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-Item build/package/UniversalLocalTTS-*-setup.exe).FullName
+          $work = Join-Path $env:RUNNER_TEMP 'utts-install'
+          $other = 'C:\', 'D:\' | Where-Object { $_ -ne [IO.Path]::GetPathRoot($work) -and (Test-Path $_) } | Select-Object -First 1
+          if ($other) {
+            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -OtherDrive $other -AllUsers
+          } else {
+            ./tests/packaging/install-silently.ps1 -Installer $installer -WorkDir $work -AllUsers
+          }
+
+      - name: Install and remove through the wizard (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-Item build/package/UniversalLocalTTS-*-setup.exe).FullName
+          ./tests/packaging/drive-installer.ps1 -Installer $installer -WorkDir (Join-Path $env:RUNNER_TEMP 'utts-wizard') -Pictures build/package/wizard
+
+      - name: Keep the installer and the pictures of its wizard (Windows)
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: |
+            build/package/UniversalLocalTTS-*-setup.exe
+            build/package/wizard
+          if-no-files-found: warn
+          retention-days: 14
 
       # The integration tests report what they measured (load time, first audio, speed, memory).
       # ctest only shows it when a test fails, and these runners are the only macOS machine.
