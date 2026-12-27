@@ -284,8 +284,8 @@ QWidget * SettingsDialog::enginePage() {
     engine_model_ = new QComboBox(model_box);
     engine_model_->setObjectName(QStringLiteral("engine_model"));
     engine_model_->setAccessibleName(tr("Model that speaks when a program names none"));
-    engine_model_->setToolTip(tr("The model that speaks when a program asks for speech without naming one.\n"
-                                 "The voice chosen in the reader decides the model for what the reader reads."));
+    engine_model_->setToolTip(tr("The model that speaks when a program asks for speech without naming a model or a voice.\n"
+                                 "The reader does that while its voice is \"Default voice\"; any other voice brings its own model."));
     model_form->addRow(tr("&Default model:"), engine_model_);
     engine_backend_ = new QComboBox(model_box);
     engine_backend_->setObjectName(QStringLiteral("engine_backend"));
