@@ -368,7 +368,7 @@ MP3, as it was checked:
 | `AVSpeechSynthesisProviderAudioUnit` extension | Not started |
 | Signing and notarization | Not started |
 
-## Phase 7 — Distribution (work done ahead of schedule)
+## Phase 7 — Distribution
 
 | Task | Status |
 |---|---|
@@ -381,7 +381,10 @@ MP3, as it was checked:
 The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 [scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
 checked. Everything below was run on Windows 10 22H2 with an installer of another name and
-identity, into folders of the test's own, with no administrator rights. The same two test scripts then passed on GitHub's `windows-2022` runner with the real installer, built there with the portable engine; that job is already administrator, and the installation for all users was run there as well.
+identity, into folders of the test's own, with no administrator rights. The same two test
+scripts then passed on GitHub's `windows-2022` runner with the real installer, built there with
+the portable engine; that job is already administrator, and the installation for all users was
+run there as well.
 
 | Task | Status | Evidence |
 |---|---|---|
