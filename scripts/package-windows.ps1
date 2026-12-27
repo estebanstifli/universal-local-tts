@@ -26,6 +26,9 @@ param(
     # The x64 folder of the Visual C++ redistributable files, to take the runtime from. Looked
     # for in the Visual Studio that is installed.
     [string]$VcRedistDir = '',
+    # The Qt the reader was built with, to take from it Qt's list of the third-party code in its
+    # libraries. The build folder remembers which one it was.
+    [string]$QtDir = '',
     # An engine built for the processor of this machine does not run on others: packaging one is
     # refused, unless the installer is only for trying the installer itself.
     [switch]$AllowNativeEngine,
@@ -119,6 +122,27 @@ foreach ($needed in @('universal-local-tts\LICENSE', 'espeak-ng\COPYING', 'audio
 if (-not (Get-ChildItem (Join-Path $stage 'licenses\espeak-ng') -Filter '*.tar.gz')) {
     throw 'The source of eSpeak NG is missing from licenses\espeak-ng: the GPL asks for it to go with the program.'
 }
+
+# Qt's libraries have code of other projects inside. The Qt Project lists it, library by library
+# and with the copyright and the license of each piece, in a document that comes with every Qt
+# installation: that document goes with the libraries, from the Qt they were taken from.
+$qtCore = (Get-Item (Join-Path $stage 'Qt6Core.dll')).VersionInfo
+$qtVersion = '{0}.{1}.{2}' -f $qtCore.FileMajorPart, $qtCore.FileMinorPart, $qtCore.FileBuildPart
+if ((Get-Content (Join-Path $stage 'licenses\qt\README.txt') -Raw) -notmatch "Qt $([regex]::Escape($qtVersion))\b") {
+    throw "The reader was built with Qt $qtVersion, and the notice in packaging\licenses\qt\README.txt names another version. Bring the notice up to date."
+}
+if (-not $QtDir) {
+    $cache = Join-Path (Split-Path -Parent $BinDir) 'CMakeCache.txt'
+    if (Test-Path $cache) {
+        $remembered = Select-String -LiteralPath $cache -Pattern '^Qt6_DIR:[A-Z]+=(.+)$' | Select-Object -First 1
+        if ($remembered) { $QtDir = [IO.Path]::GetFullPath((Join-Path $remembered.Matches[0].Groups[1].Value.Trim() '..\..\..')) }
+    }
+}
+$qtContents = if ($QtDir) { Join-Path $QtDir "sbom\qtbase-$qtVersion.spdx" } else { '' }
+if (-not $qtContents -or -not (Test-Path $qtContents)) {
+    throw "Qt's list of the third-party code in its libraries, sbom\qtbase-$qtVersion.spdx, was not found$(if ($QtDir) { " in $QtDir" }). Pass -QtDir <the folder of the Qt $qtVersion that the reader was built with>."
+}
+Copy-Item -LiteralPath $qtContents -Destination (Join-Path $stage 'licenses\qt')
 
 # ---- What the programs ask of the system ---------------------------------------------------------
 

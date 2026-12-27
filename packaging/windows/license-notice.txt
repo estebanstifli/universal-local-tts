@@ -32,6 +32,7 @@ OTHER COMPONENTS
     LAME (MP3 encoding)                          LGPL-2.0-or-later
     Qt 6 (the reader's windows)                  LGPL-3.0
     Microsoft Visual C++ runtime                 Microsoft's redistribution terms
+    Inno Setup (this installer)                  Inno Setup License
 
 The full text of every license is installed in the "licenses" folder, with a
 note for each component that says what it is and where its source is.
