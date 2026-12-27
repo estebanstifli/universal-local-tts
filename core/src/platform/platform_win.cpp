@@ -93,6 +93,37 @@ std::filesystem::path executable_dir() {
 std::string utf8_from_path(const std::filesystem::path & path) { return narrow(path.wstring()); }
 std::filesystem::path path_from_utf8(const std::string & utf8) { return std::filesystem::path(widen(utf8)); }
 
+std::string path_for_narrow_api(const std::filesystem::path & path) {
+    const UINT code_page = GetACP();
+    if (code_page == CP_UTF8) return utf8_from_path(path);
+    // The text in the code page, or nothing when a letter of it does not exist there.
+    const auto in_code_page = [code_page](const std::wstring & text, std::string & out) {
+        out.clear();
+        if (text.empty()) return true;
+        BOOL lost = FALSE;
+        const int size =
+            WideCharToMultiByte(code_page, WC_NO_BEST_FIT_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, &lost);
+        if (size <= 0 || lost) return false;
+        out.resize(static_cast<size_t>(size));
+        WideCharToMultiByte(code_page, WC_NO_BEST_FIT_CHARS, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, &lost);
+        return lost == FALSE;
+    };
+    const std::wstring wide = path.wstring();
+    std::string text;
+    if (in_code_page(wide, text)) return text;
+    // Where the drive keeps short names, the short name of a file is made of plain letters.
+    std::wstring brief(32768, L'\0');
+    const DWORD length = GetShortPathNameW(wide.c_str(), brief.data(), static_cast<DWORD>(brief.size()));
+    if (length > 0 && length < brief.size()) {
+        brief.resize(length);
+        if (in_code_page(brief, text)) return text;
+    }
+    throw Error(ErrorCode::IoError, "'" + utf8_from_path(path) +
+                                        "' has letters in its name that this version of Windows cannot hand to the speech "
+                                        "engine. Keep the models in a folder named with plain letters, or use Windows 10 "
+                                        "version 1903 or later");
+}
+
 MemoryInfo system_memory() {
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);

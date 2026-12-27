@@ -254,10 +254,13 @@ public:
         audiocpp_model_config config{};
         config.family_hint = spec.family.empty() ? nullptr : spec.family.c_str();
         const auto options = make_options(spec.load_options);
-        const std::string path = platform::utf8_from_path(spec.path);
+        // The engine reads the path in the code page of the process, which is not UTF-8 everywhere.
+        const std::string path = platform::path_for_narrow_api(spec.path);
         audiocpp_model * model = nullptr;
         const audiocpp_status status = audiocpp_model_load(registry_, path.c_str(), &config, options.get(), &model);
-        if (status != AUDIOCPP_OK) throw_engine(ErrorCode::ModelLoadFailed, "cannot load model '" + path + "'", status);
+        if (status != AUDIOCPP_OK) {
+            throw_engine(ErrorCode::ModelLoadFailed, "cannot load model '" + platform::utf8_from_path(spec.path) + "'", status);
+        }
         return std::make_unique<AudioCppModel>(model);
     }
 

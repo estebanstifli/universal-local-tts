@@ -65,6 +65,34 @@ TEST_CASE("a missing model file fails cleanly") {
     }
 }
 
+TEST_CASE("a model kept in a folder named in any script loads and speaks" * doctest::skip(!test::models_available())) {
+    // "modelos niño 日本": where the models are by default for a user whose name has such letters.
+    const auto source = test::load_catalog();
+    const auto model = source->find_model(source->default_model());
+    REQUIRE(model);
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() /
+        platform::path_from_utf8("utts modelos ni\xC3\xB1o \xE6\x97\xA5\xE6\x9C\xAC " + platform::random_hex(6));
+    for (const ModelFile & file : model->files) {
+        const std::filesystem::path from = test::models_dir() / platform::path_from_utf8(file.path);
+        const std::filesystem::path to = folder / platform::path_from_utf8(file.path);
+        std::filesystem::create_directories(to.parent_path());
+        // The weights are large: another name for the same file, where the drive is the same one.
+        std::error_code ec;
+        std::filesystem::create_hard_link(from, to, ec);
+        if (ec) std::filesystem::copy_file(from, to);
+    }
+    {
+        auto catalog = test::load_catalog();
+        catalog->set_model_roots({folder});
+        REQUIRE(catalog->find_model(model->id)->installed);
+        TtsService service(make_audiocpp_engine(), catalog, test_config());
+        check_is_speech(say(service, "The models can be kept in any folder, on any drive."), 1.5, 8.0);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 TEST_CASE("Kokoro speaks English" * doctest::skip(!test::models_available())) {
     auto service = make_service();
     const test::Spoken spoken = say(*service, "Hello! This is a real voice, generated on this computer.");

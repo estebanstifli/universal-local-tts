@@ -47,4 +47,11 @@ if(UTTS_BUILD_SERVICE)
         PUBLIC utts_core
         PRIVATE utts_build_flags utts_json audiocpp)
     add_dependencies(utts_engine_audiocpp utts_engine_runtime)
+    # audio.cpp reads the paths it is given in the code page of the process. Every program that
+    # embeds the engine gets a manifest that makes that UTF-8, so that a model kept in a folder
+    # named in any script loads; platform::path_for_narrow_api sees to the Windows versions
+    # that ignore the manifest.
+    if(MSVC)
+        target_sources(utts_engine_audiocpp INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/resources/utf8-code-page.manifest)
+    endif()
 endif()

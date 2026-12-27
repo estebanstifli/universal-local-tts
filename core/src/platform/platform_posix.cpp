@@ -89,6 +89,7 @@ std::filesystem::path executable_dir() {
 
 std::string utf8_from_path(const std::filesystem::path & path) { return path.string(); }
 std::filesystem::path path_from_utf8(const std::string & utf8) { return std::filesystem::path(utf8); }
+std::string path_for_narrow_api(const std::filesystem::path & path) { return path.string(); }
 
 MemoryInfo system_memory() {
     MemoryInfo info;

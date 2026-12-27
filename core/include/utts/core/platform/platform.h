@@ -25,6 +25,12 @@ std::filesystem::path executable_dir();
 
 std::string utf8_from_path(const std::filesystem::path & path);
 std::filesystem::path path_from_utf8(const std::string & utf8);
+// The path of an existing file, for a library that takes paths as narrow text and reads them in
+// the code page of the process, as audio.cpp does. On Windows that code page is UTF-8 where the
+// program's manifest could make it so (Windows 10 version 1903 and later). On an older Windows
+// the path is written in the system's code page when its letters exist there, and with the
+// file's short name when they do not. Throws Error(IoError) when there is no way to write it.
+std::string path_for_narrow_api(const std::filesystem::path & path);
 
 // ---- System information ----------------------------------------------------
 

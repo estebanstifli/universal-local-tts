@@ -259,3 +259,31 @@ TEST_CASE("UTTS_DATA_DIR takes the place of the per-user folders, when it is a f
     CHECK(default_config_path() == usual_config);
     CHECK(default_models_dir() == usual_models);
 }
+
+TEST_CASE("a path handed to a library that reads narrow text names the same file, whatever letters it has") {
+    const std::filesystem::path plain = std::filesystem::temp_directory_path() / ("utts-plain-" + platform::random_hex(6));
+    std::ofstream(plain) << "x";
+    CHECK(platform::path_for_narrow_api(plain) == platform::utf8_from_path(plain));
+
+    // "utts-niño-日本": the folder of a user whose name is not written in plain letters.
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() /
+        platform::path_from_utf8("utts-ni\xC3\xB1o-\xE6\x97\xA5\xE6\x9C\xAC-" + platform::random_hex(6));
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path file = folder / "model.gguf";
+    std::ofstream(file) << "x";
+    try {
+        const std::string narrow = platform::path_for_narrow_api(file);
+        // What such a library makes of the text: a path, read in the code page of the process.
+        std::error_code ec;
+        CHECK(std::filesystem::equivalent(std::filesystem::path(narrow), file, ec));
+        CHECK_FALSE(ec);
+    } catch (const Error & e) {
+        // Only a Windows where the code page is not UTF-8 and the drive keeps no short names.
+        CHECK(e.code() == ErrorCode::IoError);
+        MESSAGE("this machine cannot hand that path to a library that reads narrow text: " << std::string(e.what()));
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::remove(plain, ec);
+}
