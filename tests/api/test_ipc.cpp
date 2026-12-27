@@ -392,6 +392,76 @@ TEST_CASE("ipc: stopping the server releases clients that are waiting") {
     t.reset();
 }
 
+TEST_CASE("ipc: a model is downloaded on request, followed while it comes, and removed again") {
+    IpcFixture t;
+    const auto client = t.connect();
+    CHECK(client->call("downloads")["downloads"].empty());
+    CHECK(code_of([&] { client->call("download", {{"model", "no-such-model"}}); }) == ErrorCode::NotFound);
+    CHECK(code_of([&] { client->call("download", {{"model", "alpha"}, {"url", "https://evil.example/x"}}); }) == ErrorCode::InvalidArgument);
+    CHECK(t.f.downloads->seen().empty());  // a model without a source, whatever else the request carries
+
+    // Held half way, so that there is something to watch.
+    t.f.downloads->piece = 5;
+    t.f.downloads->gate_closed = true;
+    const json started = client->call("download", {{"model", "ghost"}});
+    CHECK(started.value("model", "") == "ghost");
+    CHECK(started.value("bytes_total", 0) == 13);
+    REQUIRE(t.f.downloads->wait_until_waiting());
+    json downloads = client->call("downloads")["downloads"];
+    REQUIRE(downloads.size() == 1);
+    CHECK(downloads[0].value("state", "") == "downloading");
+    CHECK(downloads[0].value("bytes_done", 0) == 5);
+    CHECK_FALSE(downloads[0].contains("error"));
+    CHECK(code_of([&] { client->call("load", {{"model", "ghost"}}); }) == ErrorCode::ModelNotInstalled);
+    CHECK(code_of([&] { client->call("remove", {{"model", "ghost"}}); }) == ErrorCode::Busy);
+
+    t.f.downloads->open_gate();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        downloads = client->call("downloads")["downloads"];
+        if (downloads[0].value("state", "") == "done") break;
+        std::this_thread::sleep_for(5ms);
+    }
+    CHECK(downloads[0].value("state", "") == "done");
+    CHECK(downloads[0].value("bytes_done", 0) == 13);
+
+    // Installed means usable: listed as such, and loaded like any other model.
+    bool listed = false;
+    const json models = client->call("models");
+    for (const json & model : models["models"]) {
+        if (model.value("id", "") != "ghost") continue;
+        listed = model.value("installed", false);
+        CHECK(model.value("source", "") == "https://models.test/org/ghost");
+    }
+    CHECK(listed);
+    CHECK(client->call("load", {{"model", "ghost"}}).value("loaded", "") == "ghost");
+
+    // Removing says what is removed: there is no "default" for that.
+    CHECK(code_of([&] { client->call("remove"); }) == ErrorCode::InvalidArgument);
+    const json removed = client->call("remove", {{"model", "ghost"}});
+    CHECK(removed.value("model", "") == "ghost");
+    CHECK(removed.value("bytes_freed", 0) == 13);
+    CHECK(code_of([&] { client->call("load", {{"model", "ghost"}}); }) == ErrorCode::ModelNotInstalled);
+    CHECK(client->call("cancel_download").value("cancelled", 1) == 0);
+}
+
+TEST_CASE("ipc: a download that fails says why") {
+    IpcFixture t;
+    const auto client = t.connect();
+    t.f.downloads->status = 403;
+    client->call("download", {{"model", "ghost"}});
+    json downloads;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        downloads = client->call("downloads")["downloads"];
+        if (downloads[0].value("state", "") == "failed") break;
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(downloads[0].value("state", "") == "failed");
+    CHECK(downloads[0]["error"].value("name", "") == "io_error");
+    CHECK(downloads[0]["error"].value("message", "").find("403") != std::string::npos);
+}
+
 TEST_CASE("ipc: a client with another protocol version is told so") {
     IpcFixture t;
     auto stream = ipc::connect(t.endpoint, 2000);

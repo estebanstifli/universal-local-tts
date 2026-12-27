@@ -436,6 +436,102 @@ paths:
                 properties:
                   installed: {type: integer}
         '401': {$ref: '#/components/responses/Error'}
+  /api/models/download:
+    post:
+      tags: [Extensions]
+      summary: Download and install a model of the catalog
+      description: |
+        Starts the download and answers at once; `GET /api/downloads` says how it is going.
+        One download runs at a time, the others wait their turn. Asking again for a model that
+        is already being downloaded answers with the download in progress.
+
+        The request names a model of the catalog and nothing else: where the files come from,
+        their sizes and their SHA-256 checksums are those of the catalog shipped with the
+        service (`source` in `GET /api/models`). A file is installed only when its size and
+        checksum match. A download that is interrupted leaves a `.part` file, and the next
+        request for the same model continues it.
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200':
+          description: The download, queued or already running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Download'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/models/remove:
+    post:
+      tags: [Extensions]
+      summary: Delete an installed model
+      description: |
+        Unloads the model and deletes its files, and what an interrupted download left of them.
+        Only models in the folder the service installs into (the first of `model_dirs` in
+        `GET /api/status`) can be deleted; one that the user keeps elsewhere is left alone
+        (400). A model that is speaking or being downloaded is not deleted (429).
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: {type: string, description: Model id. There is no default for deleting.}
+      responses:
+        '200':
+          description: What was deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model: {type: string}
+                  bytes_freed: {type: integer}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /api/downloads:
+    get:
+      tags: [Extensions]
+      summary: Downloads since the service started, the latest of each model
+      responses:
+        '200':
+          description: Downloads in the order they were asked for.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  downloads:
+                    type: array
+                    items: {$ref: '#/components/schemas/Download'}
+  /api/downloads/cancel:
+    post:
+      tags: [Extensions]
+      summary: Cancel one download, or all of them
+      description: What was already received stays on disk and is continued by the next download.
+      security: [{token: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model: {type: string, description: Model id. Every download when omitted.}
+      responses:
+        '200':
+          description: Number of downloads cancelled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cancelled: {type: integer}
+        '401': {$ref: '#/components/responses/Error'}
   /api/cancel:
     post:
       tags: [Extensions]
@@ -632,6 +728,7 @@ components:
             streaming: {type: boolean}
             voice_cloning: {type: boolean}
         download_bytes: {type: integer}
+        source: {type: string, description: Where a download of this model comes from. Empty when the catalog names no source.}
         memory:
           type: object
           properties:
@@ -639,6 +736,23 @@ components:
             vram_mb: {type: integer, description: 0 when not measured.}
         default_voice: {type: string}
         voice_count: {type: integer}
+    Download:
+      type: object
+      properties:
+        model: {type: string}
+        state:
+          type: string
+          enum: [queued, downloading, verifying, done, failed, cancelled]
+        bytes_done: {type: integer}
+        bytes_total: {type: integer}
+        bytes_per_second: {type: number}
+        error:
+          type: object
+          description: Only when `state` is `failed`.
+          properties:
+            code: {type: integer}
+            name: {type: string}
+            message: {type: string}
     Voice:
       type: object
       properties:

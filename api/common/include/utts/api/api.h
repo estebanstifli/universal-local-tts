@@ -19,7 +19,8 @@ public:
 
     // Dispatches a control method by name:
     //   status, models, voices {model?, language?}, languages, devices, memory, metrics,
-    //   load {model?}, unload {model?}, cancel {id? | client?}, refresh
+    //   load {model?}, unload {model?}, cancel {id? | client?}, refresh,
+    //   download {model?}, downloads, cancel_download {model?}, remove {model}
     // Throws Error(NotFound) for an unknown method and whatever the operation itself throws.
     json call(const std::string & method, const json & params);
 
@@ -34,6 +35,12 @@ public:
     json unload(const std::string & model);  // empty: every loaded model
     json cancel(const json & params);
     json refresh();
+    // Installing and removing models. `download` answers at once with where the download stands;
+    // `downloads` is asked for the progress.
+    json download(const std::string & model);  // empty: the default model
+    json downloads();
+    json cancel_download(const std::string & model);  // empty: every download
+    json remove(const std::string & model);
 
     TtsService & service() noexcept { return service_; }
 
@@ -54,6 +61,7 @@ SynthesisRequest parse_synthesis(const json & params, const std::string & defaul
 
 json to_json(const SynthesisStats & stats);
 json to_json(const SegmentInfo & segment);
+json to_json(const DownloadStatus & status);
 // {code, name, message}
 json error_body(ErrorCode code, const std::string & message);
 

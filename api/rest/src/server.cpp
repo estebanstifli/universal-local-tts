@@ -353,6 +353,20 @@ void Server::Impl::configure() {
     http.Post("/api/models/refresh", [this](const httplib::Request &, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.refresh()); });
     });
+    // Installing and removing models. Like everything that changes the service, these need the
+    // token: a page in a browser must not be able to make this machine download anything.
+    http.Post("/api/models/download", [this](const httplib::Request & request, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.download(parse_body(request).value("model", std::string()))); });
+    });
+    http.Post("/api/models/remove", [this](const httplib::Request & request, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.remove(parse_body(request).value("model", std::string()))); });
+    });
+    http.Get("/api/downloads", [this](const httplib::Request &, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.downloads()); });
+    });
+    http.Post("/api/downloads/cancel", [this](const httplib::Request & request, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.cancel_download(parse_body(request).value("model", std::string()))); });
+    });
     http.Post("/api/cancel", [this](const httplib::Request & request, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.cancel(parse_body(request))); });
     });

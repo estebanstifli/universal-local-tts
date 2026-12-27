@@ -26,13 +26,26 @@ REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other 
 | `/api/metrics` | GET | extension | no |
 | `/api/models/load`, `/api/models/unload` | POST | extension | yes |
 | `/api/models/refresh` | POST | extension | yes |
+| `/api/models/download`, `/api/models/remove` | POST | extension | yes |
+| `/api/downloads` | GET | extension | no |
+| `/api/downloads/cancel` | POST | extension | yes |
 | `/api/cancel` | POST | extension | yes |
 | `/api/shutdown` | POST | extension | yes |
 | `/api/openapi.yaml` | GET | extension | no |
 
-There is no path for **downloading models** yet: it will arrive with phase 4 (see
-[PLAN.md](../../PLAN.md)). Today models are installed by copying them into the models directory
-and calling `/api/models/refresh`.
+**Downloading a model** takes the name of a model of the catalog and nothing else: the address,
+the sizes and the SHA-256 checksums are those of the catalog shipped with the service, so the API
+cannot be used to make the service fetch an arbitrary URL or write an arbitrary file. A file is
+installed only when size and checksum match; an interrupted download is continued by the next
+request. `utts pull` and `utts rm` do the same from the command line. Models can still be
+installed by copying them into the models directory and calling `/api/models/refresh`.
+
+```sh
+# TOKEN: the contents of the api-token file whose path `utts status` shows
+curl -X POST http://127.0.0.1:7701/api/models/download \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"model": "kokoro-82m"}'
+curl http://127.0.0.1:7701/api/downloads
+```
 
 ### `POST /v1/audio/speech` compared with OpenAI
 

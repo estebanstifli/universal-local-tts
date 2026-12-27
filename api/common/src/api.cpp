@@ -132,6 +132,10 @@ json Api::call(const std::string & method, const json & params) {
     if (method == "unload") return unload(string_field(args, "model"));
     if (method == "cancel") return cancel(args);
     if (method == "refresh") return refresh();
+    if (method == "download") return download(string_field(args, "model"));
+    if (method == "downloads") return downloads();
+    if (method == "cancel_download") return cancel_download(string_field(args, "model"));
+    if (method == "remove") return remove(string_field(args, "model"));
     throw Error(ErrorCode::NotFound, "unknown method '" + method + "'");
 }
 
@@ -178,6 +182,8 @@ json Api::models() {
             {"backends", model->backends},
             {"capabilities", {{"streaming", model->streaming}, {"voice_cloning", model->voice_cloning}}},
             {"download_bytes", model->download_bytes},
+            // Where a download comes from, to show before asking for one.
+            {"source", model->repo.empty() ? std::string() : service_.config().download_base_url + "/" + model->repo},
             {"memory", {{"ram_mb", model->ram_mb}, {"vram_mb", model->vram_mb}}},
             {"default_voice", model->default_voice},
             {"voice_count", model->voices.size()},
@@ -357,6 +363,35 @@ json Api::refresh() {
     size_t installed = 0;
     for (const auto & model : service_.catalog().models()) installed += model->installed ? 1 : 0;
     return {{"installed", installed}};
+}
+
+json to_json(const DownloadStatus & status) {
+    json result = {
+        {"model", status.model},
+        {"state", to_string(status.state)},
+        {"bytes_done", status.bytes_done},
+        {"bytes_total", status.bytes_total},
+        {"bytes_per_second", std::round(status.bytes_per_second)},
+    };
+    if (status.state == DownloadStatus::State::Failed) result["error"] = error_body(status.code, status.error);
+    return result;
+}
+
+json Api::download(const std::string & model) { return to_json(service_.downloads().start(model)); }
+
+json Api::downloads() {
+    json list = json::array();
+    for (const DownloadStatus & status : service_.downloads().list()) list.push_back(to_json(status));
+    return {{"downloads", list}};
+}
+
+json Api::cancel_download(const std::string & model) { return {{"cancelled", service_.downloads().cancel(model)}}; }
+
+json Api::remove(const std::string & model) {
+    // Never "the default model": what is deleted is named.
+    if (model.empty()) throw Error(ErrorCode::InvalidArgument, "'model' is required");
+    const std::string id = service_.catalog().named_model(model)->id;
+    return {{"model", id}, {"bytes_freed", service_.remove_model(id)}};
 }
 
 }  // namespace utts::api

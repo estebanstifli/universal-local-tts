@@ -579,6 +579,59 @@ TEST_CASE("rest: management calls need the API token") {
     CHECK(result->status == 200);
 }
 
+TEST_CASE("rest: downloading and removing models need the token; watching a download does not") {
+    RestFixture t;
+    Http http(t);
+
+    // Without the token nothing is fetched and nothing is deleted.
+    for (const char * path : {"/api/models/download", "/api/models/remove", "/api/downloads/cancel"}) {
+        CAPTURE(path);
+        const auto refused = http.post(path, {{"model", "ghost"}});
+        REQUIRE(refused);
+        CHECK(refused->status == 401);
+    }
+    CHECK(t.f.downloads->seen().empty());
+    auto result = http.post("/api/models/remove", {{"model", "alpha"}});
+    REQUIRE(result);
+    CHECK(result->status == 401);
+    CHECK(std::filesystem::exists(t.f.root / "alpha.bin"));
+
+    result = http.post("/api/models/download", {{"model", "ghost"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK(json::parse(result->body).value("model", "") == "ghost");
+
+    json downloads;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        result = http.get("/api/downloads");
+        REQUIRE(result);
+        REQUIRE(result->status == 200);
+        downloads = json::parse(result->body)["downloads"];
+        if (downloads.size() == 1 && downloads[0].value("state", "") == "done") break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(downloads.size() == 1);
+    CHECK(downloads[0].value("state", "") == "done");
+    CHECK(std::filesystem::exists(t.f.root / "ghost.bin"));
+
+    result = http.post("/api/models/remove", json::object(), bearer());
+    REQUIRE(result);
+    CHECK(result->status == 400);
+    result = http.post("/api/models/remove", {{"model", "ghost"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK(json::parse(result->body).value("bytes_freed", 0) == 13);
+    CHECK_FALSE(std::filesystem::exists(t.f.root / "ghost.bin"));
+
+    result = http.post("/api/models/download", {{"model", "no-such-model"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 404);
+    result = http.post("/api/downloads/cancel", json::object(), bearer());
+    REQUIRE(result);
+    CHECK(json::parse(result->body).value("cancelled", 1) == 0);
+}
+
 TEST_CASE("rest: require_token extends the token to every call") {
     rest::ServerOptions options;
     options.require_token = true;
