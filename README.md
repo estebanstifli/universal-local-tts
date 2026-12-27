@@ -5,15 +5,17 @@
 A local, free-software, cross-platform speech service built on
 [audio.cpp](https://github.com/0xShug0/audio.cpp): a single process per user loads the neural
 models only once and offers them to the whole machine over local IPC, over an OpenAI-compatible
-REST API and, later on, as native operating system voices. No telemetry, no accounts, and offline
-once the models are installed.
+REST API, to a reader for the text selected in any application and as native operating system
+voices. No telemetry, no accounts, and offline once the models are installed.
 
-> **Status: phase 1 of 7 finished.** What exists and is tested today is the service, the command
-> line, the REST API and the SDK, on Windows and on Linux; on macOS it builds and passes the tests
-> in CI, but nobody has used it on a Mac. **These do not exist yet:** the desktop application, the
-> selected-text reader, the SAPI 5 voices, the Speech Dispatcher module, the macOS extension and
-> the installer. The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each
-> platform is in [COMPATIBILITY.md](COMPATIBILITY.md).
+> **Status: phases 1 to 3 of 7 finished.** What exists and is tested today is the service, the
+> command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
+> selected-text reader and the SAPI 5 voices. On macOS the service builds and passes the tests in
+> CI, but nobody has used it on a Mac. **These do not exist yet:** the installer, model downloads
+> from the application, the Speech Dispatcher module, the reader for Linux and macOS and the
+> macOS extension. **Nobody has listened to the result yet, and no screen reader has been tried.**
+> The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
+> with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## What it does today
 
@@ -29,13 +31,20 @@ once the models are installed.
 - **REST API** on `127.0.0.1:7701`, compatible with OpenAI's `POST /v1/audio/speech`, with
   checks against requests forged from the browser. See [docs/api/](docs/api/README.md).
 - **Native SDK** in C, with a header-only C++ wrapper. See [sdk/](sdk/).
+- **`utts-reader`** (Windows): select text in any application, press a shortcut and hear it.
+  It lives in the notification area, follows the reading sentence by sentence in a small
+  floating player that never takes the keyboard, and also reads the clipboard and text files
+  and saves them as WAV. See [The reader](#the-reader-windows).
+- **SAPI 5 voices** (Windows): every installed voice of the service can be registered as a
+  system voice for programs that use SAPI 5 or `System.Speech`, 64-bit and 32-bit. See
+  [System voices](#system-voices-sapi-5-windows).
 - **Default model: Kokoro-82M** (Apache-2.0, 190 MB): 49 voices in English (US and UK), Spanish,
   French, Italian, Brazilian Portuguese, Hindi and Mandarin Chinese.
 
 ## Try it on Windows
 
 Requirements: 64-bit Windows 10 or 11, Visual Studio 2022 Build Tools with the C++ workload,
-CMake 3.21 or later, Git and Python 3 (only to download the model).
+CMake 3.21 or later, Git and Python 3 (only to download the model and, for the reader, Qt).
 
 ```powershell
 # 1. The engine. audio.cpp is built separately as a C library, without modifying it.
@@ -63,6 +72,75 @@ machine**; for that, use `-CpuArch avx2` or `baseline`.
 
 The integration tests need the model; if they do not find it they are skipped and say so. To
 point them at another directory: `.\scripts\build.ps1 -Test -ModelsDir D:\modelos`.
+
+### The reader (Windows)
+
+```powershell
+.\scripts\install-qt.ps1            # Qt 6.8.3 (275 MB) into build\tools\qt, once
+.\scripts\build.ps1 -Desktop -Test
+.\build\release\bin\utts-reader.exe
+```
+
+Select text in any application and press **Ctrl+Alt+R**. While a text is being read,
+**Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
+the rest of the time. The shortcuts, the voice, the speed and everything else are in *Settings*,
+from the icon in the notification area or from the window.
+
+- The selection is read through the system's accessibility interface, which changes nothing in
+  the application. Only when an application exposes no text at all does the reader send it
+  Ctrl+Insert and put the clipboard back, format by format; that fallback can be turned off, and
+  it is never used in a terminal. Password fields are never read.
+- The texts that were read are kept for 30 days in a history, in
+  `%LOCALAPPDATA%\UniversalTTS\Reader\history.sqlite`, a plain SQLite file. *Settings* turns
+  the history off, changes how long it keeps things and clears it.
+- Closing the reader does not stop the service, and the reader starts it when it is not running.
+
+A second `utts-reader` hands its command line to the one that is running:
+
+| Option | What it does |
+|---|---|
+| `--minimized` | Start in the notification area without opening the window |
+| `--show` | Open the window (also what starting it again does) |
+| `--read-selection`, `--read-clipboard`, `--read-file <path>` | Read that |
+| `--pause`, `--stop`, `--quit` | Pause or resume, stop, close the reader |
+| `--data-dir <dir>` | Keep the settings and the history somewhere else; a copy per folder |
+
+### System voices, SAPI 5 (Windows)
+
+```powershell
+.\scripts\build.ps1 -Sapi           # utts-sapi64.dll and utts-sapi32.dll, next to the service
+cd build\release\bin
+.\utts-sapi register                # asks for administrator rights once
+.\utts-sapi list
+.\utts-sapi unregister
+```
+
+`register` adds one system voice for each installed voice of the service (`--language es,en-GB`
+or `--voice af_heart,ef_dora` to add only some). They are then available to programs that use
+SAPI 5:
+
+```powershell
+Add-Type -AssemblyName System.Speech
+$speaker = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$speaker.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name } | Where-Object { $_ -like 'UTTS*' }
+$speaker.SelectVoice('<one of those names>')
+$speaker.Speak('Hello from a local neural voice.')
+```
+
+- **Where the files are when you register matters.** The registration makes a system-wide COM
+  class point at the DLLs where they sit. In a folder that ordinary users can write to, such as a
+  build folder, anyone who can replace those files gets to run code in every program that loads
+  the voice, including programs running as administrator. `utts-sapi` warns about it before it
+  asks for administrator rights. Register from a folder only administrators can write to.
+- The engine DLLs contain no model: they ask the service, which they start when it is not
+  running. The first sentence after a while waits for the model to load.
+- These voices are for SAPI 5 programs. The newer Windows speech system (OneCore), which is
+  where Chrome and Edge take their voices from, only accepts voices signed by Microsoft. NVDA,
+  Narrator, Balabolka and Office have not been tried yet.
+- `utts-sapi register --dev` registers for the current user without administrator rights and
+  outside the system's list: only for programs that open a voice by its token name, and for
+  tests. The engine reports its failures to a debugger; with `UTTS_SAPI_DEBUG=1` it also writes
+  them to the standard error of the program that is speaking.
 
 ### From other programs
 
@@ -117,7 +195,14 @@ been tested. The engine is built without Metal.
 Linux and macOS: on one hand everything that does not need the engine, and on the other the full
 service, which builds audio.cpp, downloads Kokoro, runs the real-audio tests and finishes with an
 end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, which also work
-locally).
+locally). On Windows it also builds the reader and the SAPI 5 engine, runs their tests, registers
+the voices in the system's list of the runner and speaks through them (`scripts/smoke-sapi.ps1`).
+
+The tests of the reader open small windows, type a key combination no keyboard has
+(Ctrl+Alt+F22) and borrow the clipboard for an instant, putting it back. They play into a silent
+audio device: setting `UTTS_AUDIO_BACKEND=null` does the same for `utts` and `utts-reader`.
+[scripts/check-selection.ps1](scripts/check-selection.ps1) checks the capture of the selection
+against Notepad, the console and Edge; it opens those applications, so it is run by hand.
 
 ## Configuration
 
