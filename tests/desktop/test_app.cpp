@@ -820,6 +820,44 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
     }
 }
 
+// A page that has never been shown is not laid out by Qt until it is, and a list that was filled
+// after it was made keeps the width of an empty one until then: left at that, the window changed
+// its size the first time such a page was opened. Whichever page the window opens on, the others
+// must already ask for the room they will need.
+TEST_CASE("app: the settings window has one size, whichever page it opens on and whichever is opened next") {
+    NEEDS_SERVICE();
+    TestApp app;
+    app->voices().refresh();
+    REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+    app->models().refresh();
+    REQUIRE(wait_until([&] { return app->models().hasSettings(); }, kPatience));
+
+    for (int first = 0; first < 4; ++first) {
+        SettingsDialog settings(app->settings(), app->voices(), app->models());
+        auto * const pages = settings.findChild<QTabWidget *>(QStringLiteral("settings_pages"));
+        REQUIRE(pages != nullptr);
+        REQUIRE(pages->count() == 4);
+        pages->setCurrentIndex(first);
+        settings.setAttribute(Qt::WA_DontShowOnScreen);
+        settings.show();
+        desktoptest::wait(100);
+
+        const QSize size = settings.size();
+        QList<QSize> asked;
+        for (int page = 0; page < pages->count(); ++page) asked.append(pages->widget(page)->sizeHint());
+        for (int page = 0; page < pages->count(); ++page) {
+            pages->setCurrentIndex(page);
+            desktoptest::wait(50);
+            const QSize now = pages->widget(page)->sizeHint();
+            INFO("opened on page ", first, ", now on page ", page, ": the window is ", settings.width(), "x", settings.height(),
+                 " and was ", size.width(), "x", size.height(), "; the page asks for ", now.width(), "x", now.height(),
+                 " and asked for ", asked.at(page).width(), "x", asked.at(page).height());
+            CHECK(now == asked.at(page));
+            CHECK(settings.size() == size);
+        }
+    }
+}
+
 TEST_CASE("app: the settings say which model is in memory and what it runs on, and move it to the graphics card") {
     NEEDS_SERVICE();
     TestApp app;

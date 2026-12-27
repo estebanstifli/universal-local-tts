@@ -105,6 +105,15 @@ void lay_out(QWidget * widget) {
     if (QLayout * const layout = widget->layout()) layout->activate();
 }
 
+// A list that is as wide as what it holds now. Left to itself a list keeps the width it first
+// reported, which is the one of an empty list when it is filled later, and only looks again the
+// first time it is shown: the window would grow the first time its page was opened.
+QComboBox * list_box(QWidget * parent) {
+    auto * const box = new QComboBox(parent);
+    box->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    return box;
+}
+
 // A line or more of explanation. It takes the width its page has and never asks for more, so a
 // long text makes the window taller and not wider.
 QLabel * note_label(QWidget * parent) {
@@ -124,7 +133,7 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     // ---- Voice
     auto * const voice_box = new QGroupBox(tr("Voice"), this);
     auto * const voice_form = new QFormLayout(voice_box);
-    voice_ = new QComboBox(voice_box);
+    voice_ = list_box(voice_box);
     voice_->setAccessibleName(tr("Voice"));
     auto * const test = new QPushButton(tr("&Listen"), voice_box);
     test->setToolTip(tr("Read a short sentence with this voice and speed"));
@@ -214,7 +223,7 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     auto * const app_form = new QFormLayout(app_box);
     autostart_ = new QCheckBox(tr("Start when I sign in to &Windows"), app_box);
     app_form->addRow(autostart_);
-    theme_ = new QComboBox(app_box);
+    theme_ = list_box(app_box);
     theme_->setAccessibleName(tr("Appearance"));
     theme_->addItem(tr("Same as the system"), QStringLiteral("system"));
     theme_->addItem(tr("Light"), QStringLiteral("light"));
@@ -267,7 +276,10 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, &SettingsDialog::apply);
-    connect(&voices_, &VoiceCatalog::changed, this, [this] { voices_.fill(voice_, voice_->currentData().toString()); });
+    connect(&voices_, &VoiceCatalog::changed, this, [this] {
+        voices_.fill(voice_, voice_->currentData().toString());
+        pagesChanged();
+    });
     connect(&models_, &ModelStore::changed, this, &SettingsDialog::engineChanged);
     connect(&models_, &ModelStore::failed, this, [this](const QString & message) {
         if (!models_.hasSettings()) engine_state_->setText(tr("The speech service could not be reached: %1").arg(message));
@@ -279,6 +291,7 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
 
     load();
     engineChanged();
+    pagesChanged();
 }
 
 // ---- The service's settings -------------------------------------------------------------------
@@ -291,13 +304,13 @@ QWidget * SettingsDialog::enginePage() {
 
     auto * const model_box = new QGroupBox(tr("Models"), engine_controls_);
     auto * const model_form = new QFormLayout(model_box);
-    engine_model_ = new QComboBox(model_box);
+    engine_model_ = list_box(model_box);
     engine_model_->setObjectName(QStringLiteral("engine_model"));
     engine_model_->setAccessibleName(tr("Model that speaks when a program names none"));
     engine_model_->setToolTip(tr("The model that speaks when a program asks for speech without naming a model or a voice.\n"
                                  "The reader does that while its voice is \"Default voice\"; any other voice brings its own model."));
     model_form->addRow(tr("&Default model:"), engine_model_);
-    engine_backend_ = new QComboBox(model_box);
+    engine_backend_ = list_box(model_box);
     engine_backend_->setObjectName(QStringLiteral("engine_backend"));
     engine_backend_->setAccessibleName(tr("What the models run on"));
     model_form->addRow(tr("&Run the models on:"), engine_backend_);
@@ -372,9 +385,10 @@ QWidget * SettingsDialog::enginePage() {
 }
 
 // What a page shows needs another amount of room: the window takes the size its pages ask for
-// now. A page that is not showing does not tell anybody by itself.
-void SettingsDialog::pageChanged(QWidget * page) {
-    lay_out(page);
+// now. A page that is not showing does not tell anybody by itself, and one that has never been
+// shown still goes by what its rows needed when they were put together.
+void SettingsDialog::pagesChanged() {
+    for (int i = 0; i < pages_->count(); ++i) lay_out(pages_->widget(i));
     pages_->updateGeometry();
 }
 
@@ -420,7 +434,7 @@ void SettingsDialog::engineChanged() {
     engine_computer_->setText(text.trimmed());
     engine_file_->setText(now.file.isEmpty() ? tr("The service was started without a settings file: changes last until it stops.")
                                              : tr("Changes are kept in %1").arg(now.file));
-    pageChanged(engine_page_);
+    pagesChanged();
 }
 
 void SettingsDialog::showEngine(const EngineSettings & values) {
@@ -477,7 +491,7 @@ void SettingsDialog::updateBackendNote() {
     engine_backend_note_->setText(note);
     engine_backend_note_->setVisible(!note.isEmpty());
     engine_device_->setEnabled(!on_processor);
-    if (engine_page_) pageChanged(engine_page_);
+    if (engine_page_) pagesChanged();
 }
 
 EngineSettings SettingsDialog::engineValues() const {
@@ -518,7 +532,7 @@ void SettingsDialog::setEngineProblem(const QString & problem) {
     engine_problem_->setVisible(!problem.isEmpty());
     // Said where it can be read, whichever page was open when the answer came.
     if (!problem.isEmpty()) pages_->setCurrentWidget(engine_page_);
-    pageChanged(engine_page_);
+    pagesChanged();
 }
 
 // ---- The reader's settings --------------------------------------------------------------------
@@ -572,11 +586,12 @@ void SettingsDialog::setShortcutProblem(Shortcut shortcut, const QString & probl
     if (!problem.isEmpty() && problem != label->text()) pages_->setCurrentWidget(shortcut_page_);
     label->setText(problem);
     label->setVisible(!problem.isEmpty());
-    pageChanged(shortcut_page_);
+    pagesChanged();
 }
 
 void SettingsDialog::setHistoryCount(int entries) {
     history_count_->setText(entries == 1 ? tr("1 text stored") : tr("%1 texts stored").arg(entries));
+    pagesChanged();
 }
 
 }  // namespace utts::reader

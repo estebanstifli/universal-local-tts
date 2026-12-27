@@ -44,7 +44,7 @@ private:
     void load();
     void apply();
 
-    void pageChanged(QWidget * page);
+    void pagesChanged();
     QWidget * enginePage();
     // The service has news: its settings, its models, or that it cannot be reached.
     void engineChanged();
