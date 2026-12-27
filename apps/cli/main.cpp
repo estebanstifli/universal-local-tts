@@ -1,6 +1,7 @@
 // utts: command-line client of the TTS service.
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../common/args.h"
@@ -73,6 +75,10 @@ void print_usage() {
         "Information (add --json for machine-readable output)\n"
         "  voices [--model <id>] [--language <tag>]\n"
         "  models | languages | devices | memory | metrics | status\n"
+        "\n"
+        "Models\n"
+        "  pull [model]        Download and install a model of the catalog (default: the default model)\n"
+        "  rm <model>          Delete an installed model, or what an interrupted download left\n"
         "\n"
         "Service control\n"
         "  load [model] | unload [model] | cancel | refresh | start | stop\n"
@@ -340,9 +346,69 @@ int speak(const Options & options) {
     return kExitOk;
 }
 
+// Asks the service to download a model and follows it to the end. Ctrl+C stops the download;
+// what was received is kept, and the next pull goes on from there.
+int pull(const Options & options) {
+    json params = json::object();
+    const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
+    if (!model.empty()) params["model"] = model;
+    auto client = connect(options);
+    json status = client->call("download", params);
+    const std::string id = status.value("model", "");
+    if (status.value("state", "") == "done") {
+        if (options.as_json) {
+            std::puts(status.dump(2).c_str());
+        } else {
+            std::printf("%s is already installed\n", id.c_str());
+        }
+        return kExitOk;
+    }
+
+    std::atomic<bool> interrupted{false};
+    apps::on_interrupt([&] { interrupted.store(true); });
+    const bool show = !options.as_json;
+    if (show) std::printf("downloading %s (%s)\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str());
+    bool cancel_sent = false;
+    for (;;) {
+        const std::string state = status.value("state", "");
+        const double done = status.value("bytes_done", 0.0);
+        const double total = status.value("bytes_total", 0.0);
+        if (show) {
+            std::fprintf(stderr, "\r  %3.0f %%  %7.1f / %.1f MB  %5.1f MB/s  %-12s", total > 0 ? 100.0 * done / total : 0.0, done / 1e6,
+                         total / 1e6, status.value("bytes_per_second", 0.0) / 1e6, state.c_str());
+            std::fflush(stderr);
+        }
+        if (state != "queued" && state != "downloading" && state != "verifying") break;
+        if (interrupted.load() && !cancel_sent) {
+            client->call("cancel_download", {{"model", id}});
+            cancel_sent = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        status = json();
+        for (const json & entry : client->call("downloads").value("downloads", json::array())) {
+            if (entry.value("model", "") == id) status = entry;
+        }
+        if (status.is_null()) throw Error(ErrorCode::Internal, "the service lost track of the download");
+    }
+    if (show) std::fputc('\n', stderr);
+    if (options.as_json) std::puts(status.dump(2).c_str());
+    const std::string state = status.value("state", "");
+    if (state == "done") {
+        if (show) std::printf("%s is installed\n", id.c_str());
+        return kExitOk;
+    }
+    if (state == "cancelled") {
+        if (show) std::puts("cancelled; 'utts pull' goes on from where it stopped");
+        return kExitInterrupted;
+    }
+    std::fprintf(stderr, "utts: %s\n", status.value("error", json::object()).value("message", "the download failed").c_str());
+    return kExitFailure;
+}
+
 int run(const Options & options) {
     const std::string & command = options.command;
     if (command == "speak" || command == "say") return speak(options);
+    if (command == "pull") return pull(options);
 
     if (command == "start") {
         auto client = connect(options);
@@ -370,6 +436,14 @@ int run(const Options & options) {
     } else if (command == "load" || command == "unload") {
         const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
         if (!model.empty()) params["model"] = model;
+    } else if (command == "rm") {
+        const std::string model = !options.positional.empty() ? options.positional.front() : options.model;
+        if (model.empty()) {
+            std::fprintf(stderr, "utts rm needs the model to delete; 'utts models' lists them\n");
+            return kExitUsage;
+        }
+        method = "remove";
+        params["model"] = model;
     } else if (command != "models" && command != "languages" && command != "devices" && command != "memory" &&
                command != "metrics" && command != "status" && command != "cancel" && command != "refresh") {
         std::fprintf(stderr, "unknown command: %s\n\n", command.c_str());
@@ -405,6 +479,9 @@ int run(const Options & options) {
         std::printf("cancelled %d request(s)\n", result.value("cancelled", 0));
     } else if (command == "refresh") {
         std::printf("%d model(s) installed\n", result.value("installed", 0));
+    } else if (command == "rm") {
+        std::printf("deleted %s (%s freed)\n", result.value("model", "").c_str(),
+                    megabytes(result.value("bytes_freed", 0.0) / 1e6).c_str());
     }
     return kExitOk;
 }
