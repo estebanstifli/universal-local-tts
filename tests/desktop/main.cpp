@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -39,6 +40,7 @@ std::vector<std::unique_ptr<QTemporaryDir>> g_directories;
 std::wstring g_program;
 std::wstring g_endpoint;
 std::wstring g_models;
+std::wstring g_config;
 
 // The service goes away with this process even when a test crashes: both are in a job that ends
 // its processes when the last handle to it is closed.
@@ -60,6 +62,8 @@ bool launch(const std::wstring & models, const QStringList & arguments = {}) {
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command = L"\"" + g_program + L"\" --endpoint " + g_endpoint + L" --no-rest --models-dir \"" + models + L"\"";
+    // Never the configuration of the user: a test that changes settings would write into it.
+    if (!arguments.contains(QStringLiteral("--config"))) command += L" --config \"" + g_config + L"\"";
     for (const QString & option : arguments) {
         command += option.startsWith(QLatin1String("--")) ? L" " + option.toStdWString() : L" \"" + option.toStdWString() + L"\"";
     }
@@ -121,6 +125,14 @@ void set_up() {
     g_program = QString::fromLocal8Bit(service).toStdWString();
     g_endpoint = endpoint;
     g_models = QString::fromLocal8Bit(models).toStdWString();
+    const QString config = QDir(temp_dir()).filePath(QStringLiteral("config.json"));
+    QFile config_file(config);
+    if (!config_file.open(QIODevice::WriteOnly) || config_file.write("{}") != 2) {
+        g_environment.reason = "cannot write a configuration file for the service";
+        return;
+    }
+    config_file.close();
+    g_config = QDir::toNativeSeparators(config).toStdWString();
     g_environment.available = launch(g_models);
 }
 
