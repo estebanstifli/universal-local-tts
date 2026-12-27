@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -11,6 +12,7 @@
 
 #include "fake_fetcher.h"
 #include "service_fixture.h"
+#include "utts/core/config.h"
 #include "utts/core/models/downloader.h"
 #include "utts/core/models/sha256.h"
 #include "utts/core/platform/platform.h"
@@ -428,4 +430,322 @@ TEST_CASE("downloads: the service unloads a model before deleting it, and refuse
     CHECK(std::filesystem::exists(f.root / "beta.bin"));
     job->cancel();
     f.state->open_gate();
+}
+
+// ---- The models folder ----------------------------------------------------------------------
+
+namespace {
+
+// A folder for one test, gone with it.
+struct Elsewhere {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("utts-dl-" + platform::random_hex(6));
+    ~Elsewhere() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+// Nothing is left in a folder of what a move writes while it is under way.
+bool nothing_half_moved(const std::filesystem::path & folder) {
+    std::error_code ec;
+    if (!std::filesystem::exists(folder, ec)) return true;
+    for (const auto & entry : std::filesystem::recursive_directory_iterator(folder, ec)) {
+        if (entry.path().extension() == ".moving" || entry.path().extension() == ".tmp") return false;
+    }
+    return true;
+}
+
+void installed_models_follow_the_folder(Downloads & t, const std::filesystem::path & there) {
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+    std::ofstream(t.root / "keep.txt") << "somebody else's";
+
+    const Relocation moved = t.downloader->relocate(there);
+    CHECK(moved.changed);
+    CHECK(moved.from == t.root);
+    CHECK(moved.to == there);
+    CHECK(moved.moved == std::vector<std::string>{"delta"});
+    CHECK(moved.left.empty());
+    CHECK(moved.bytes_moved == 1300);
+    REQUIRE(moved.roots.size() == 1);
+    CHECK(moved.roots[0] == there);
+    CHECK(t.downloader->install_root() == there);
+    CHECK(t.downloader->installs_into(there));
+    CHECK(contents(there / "Delta" / "delta.bin") == t.weights);
+    CHECK(contents(there / "Delta" / "voices" / "all.bin") == t.voices);
+    CHECK(nothing_half_moved(there));
+    // The old folder loses the folders the model brought and keeps what is not a model.
+    CHECK_FALSE(std::filesystem::exists(t.root / "Delta"));
+    CHECK(std::filesystem::exists(t.root / "keep.txt"));
+    REQUIRE(t.installed());
+    CHECK(std::filesystem::equivalent(t.catalog->find_model("delta")->entry_path, there / "Delta" / "delta.bin"));
+
+    // The model is the service's to delete there as it was here, and the next download lands there.
+    CHECK(t.downloader->remove("delta") == 1300);
+    CHECK_FALSE(std::filesystem::exists(there / "Delta"));
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+    CHECK(contents(there / "Delta" / "delta.bin") == t.weights);
+    CHECK_FALSE(std::filesystem::exists(t.root / "Delta"));
+}
+
+}  // namespace
+
+TEST_CASE("models folder: the installed models move to the new one, and downloads go there from then on") {
+    Downloads t;
+    Elsewhere other;
+    installed_models_follow_the_folder(t, other.path / "not" / "there" / "yet");
+}
+
+TEST_CASE("models folder: to another drive the models are copied, and end up the same") {
+    // One drive is all a test can count on, so the downloader is told to move as it would to
+    // another one. The case after this one does it for real where there is a second drive.
+    ModelDownloader::Options options;
+    options.move_by_copying = true;
+    Downloads t({}, options);
+    Elsewhere other;
+    installed_models_follow_the_folder(t, other.path);
+}
+
+TEST_CASE("models folder: on a second drive, when the machine has one") {
+    const char * const elsewhere = std::getenv("UTTS_TEST_OTHER_DRIVE");
+    if (!elsewhere || !*elsewhere) {
+        MESSAGE("UTTS_TEST_OTHER_DRIVE names no folder: the move to another drive was only tried as a copy on this one");
+        return;
+    }
+    Downloads t;
+    Elsewhere other;
+    other.path = platform::path_from_utf8(elsewhere) / ("utts-dl-" + platform::random_hex(6));
+    // It has to be another drive, or this would test what the first case already did.
+    std::filesystem::create_directories(other.path);
+    std::ofstream(t.root / "probe") << "x";
+    REQUIRE_MESSAGE(!platform::rename_on_same_drive(t.root / "probe", other.path / "probe"),
+                    "UTTS_TEST_OTHER_DRIVE is on the drive of the temporary folder");
+    std::error_code ec;
+    std::filesystem::remove(t.root / "probe", ec);
+    installed_models_follow_the_folder(t, other.path / "models");
+}
+
+TEST_CASE("models folder: what an interrupted download left moves too, and the download goes on from it") {
+    Downloads t;
+    Elsewhere other;
+    t.server->gate_closed = true;
+    t.downloader->start("delta");
+    REQUIRE(t.server->wait_until_waiting());
+    // Not while it runs.
+    try {
+        t.downloader->relocate(other.path);
+        FAIL("moved the models from under a download");
+    } catch (const Error & e) {
+        CHECK(e.code() == ErrorCode::Busy);
+    }
+    CHECK(t.downloader->install_root() == t.root);
+    CHECK_FALSE(std::filesystem::exists(other.path));
+
+    t.downloader->cancel("");
+    REQUIRE(t.finished(3000).state == State::Cancelled);
+    t.server->open_gate();
+    const uint64_t kept = std::filesystem::file_size(t.weights_path().string() + ".part");
+    REQUIRE(kept >= 64);
+
+    const Relocation moved = t.downloader->relocate(other.path);
+    CHECK(moved.changed);
+    CHECK(moved.moved.empty());  // nothing was installed yet
+    CHECK(moved.left.empty());
+    REQUIRE(moved.roots.size() == 1);
+    CHECK(std::filesystem::file_size(other.path / "Delta" / "delta.bin.part") == kept);
+    CHECK_FALSE(std::filesystem::exists(t.root / "Delta"));
+
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+    CHECK(contents(other.path / "Delta" / "delta.bin") == t.weights);
+    const auto requests = t.server->seen();
+    REQUIRE(requests.size() >= 2);
+    CHECK(requests[1].offset == kept);
+}
+
+TEST_CASE("models folder: nothing in the new one is written over, and a model that stays is still found") {
+    Downloads t;
+    Elsewhere other;
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+    std::filesystem::create_directories(other.path / "Delta");
+    std::ofstream(other.path / "Delta" / "delta.bin", std::ios::binary) << "somebody's own file";
+
+    const Relocation moved = t.downloader->relocate(other.path);
+    CHECK(moved.changed);
+    CHECK(moved.moved.empty());
+    REQUIRE(moved.left.size() == 1);
+    CHECK(moved.left[0].model == "delta");
+    CHECK_FALSE(moved.left[0].reason.empty());
+    CHECK(contents(other.path / "Delta" / "delta.bin") == "somebody's own file");
+    CHECK_FALSE(std::filesystem::exists(other.path / "Delta" / "voices"));  // not half of it either
+    CHECK(contents(t.weights_path()) == t.weights);
+    CHECK(contents(t.voices_path()) == t.voices);
+    // The folder it stayed in is still looked into, after the new one.
+    REQUIRE(moved.roots.size() == 2);
+    CHECK(moved.roots[0] == other.path);
+    CHECK(moved.roots[1] == t.root);
+    CHECK(t.catalog->model_roots() == moved.roots);
+    CHECK(t.installed());
+    CHECK(t.downloader->install_root() == other.path);
+}
+
+TEST_CASE("models folder: a copy that is cut short leaves the model whole where it was") {
+    ModelDownloader::Options options;
+    options.move_by_copying = true;
+    Downloads t({}, options);
+    Elsewhere other;
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+
+    // Asked before the model and after each piece copied: stopped in the second of its two
+    // files, when the first is already a whole copy.
+    int asked = 0;
+    const Relocation moved = t.downloader->relocate(other.path, [&asked] { return ++asked >= 3; });
+    CHECK(asked == 3);
+    CHECK(moved.moved.empty());
+    REQUIRE(moved.left.size() == 1);
+    CHECK(moved.left[0].model == "delta");
+    CHECK(contents(t.weights_path()) == t.weights);
+    CHECK(contents(t.voices_path()) == t.voices);
+    CHECK_FALSE(std::filesystem::exists(other.path / "Delta" / "delta.bin"));
+    CHECK_FALSE(std::filesystem::exists(other.path / "Delta" / "voices" / "all.bin"));
+    CHECK(nothing_half_moved(other.path));
+    REQUIRE(moved.roots.size() == 2);
+    CHECK(moved.roots[1] == t.root);
+    CHECK(t.installed());
+    CHECK(std::filesystem::equivalent(t.catalog->find_model("delta")->entry_path, t.weights_path()));
+}
+
+TEST_CASE("models folder: one that cannot be made is refused, and nothing has changed") {
+    Downloads t;
+    Elsewhere other;
+    t.downloader->start("delta");
+    REQUIRE(t.finished().state == State::Done);
+    std::ofstream(t.root / "a-file") << "x";
+    bool told = false;
+    try {
+        t.downloader->relocate(t.root / "a-file" / "models", {}, [&told] { told = true; });
+        FAIL("made a folder inside a file");
+    } catch (const Error & e) {
+        CHECK(e.code() == ErrorCode::IoError);
+    }
+    CHECK_FALSE(told);
+    CHECK(t.downloader->install_root() == t.root);
+    CHECK(contents(t.weights_path()) == t.weights);
+
+    // The folder it has already, however it is spelt, is no change at all.
+    const Relocation same = t.downloader->relocate(t.root / "Delta" / "..", {}, [&told] { told = true; });
+    CHECK_FALSE(same.changed);
+    CHECK_FALSE(told);
+    CHECK(same.roots == std::vector<std::filesystem::path>{t.root});
+
+    // What the caller does before the first file moves can still call the move off.
+    CHECK_THROWS_AS(t.downloader->relocate(other.path, {}, [] { throw Error(ErrorCode::IoError, "the configuration cannot be written"); }),
+                    Error);
+    CHECK(t.downloader->install_root() == t.root);
+    CHECK(contents(t.weights_path()) == t.weights);
+    CHECK(t.installed());
+    // And the downloader is not left thinking that a move is under way.
+    CHECK(t.downloader->remove("delta") == 1300);
+}
+
+TEST_CASE("models folder: the service unloads the models, moves them and writes down where they are") {
+    const auto file = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(6) + ".json");
+    std::ofstream(file, std::ios::binary) << R"({"rest_port": 7799, "note": "kept"})";
+    Elsewhere other;
+    const std::filesystem::path there = other.path / "models";
+    {
+        ServiceConfig config = load_config(file);
+        config.file = file;
+        Fixture f(config);
+        drain(*f.say("One."));
+        REQUIRE(f.service->loaded_models().size() == 1);
+
+        SettingsChange change;
+        change.models_dir = platform::utf8_from_path(there);
+        change.idle_unload_seconds = 45;
+        Relocation moved;
+        const ServiceConfig now = f.service->change_settings(change, &moved);
+        CHECK(moved.changed);
+        CHECK(moved.moved == std::vector<std::string>{"alpha", "beta"});
+        CHECK(moved.left.empty());
+        REQUIRE(now.model_dirs.size() == 1);
+        CHECK(now.model_dirs[0] == there);
+        CHECK(now.idle_unload_seconds == 45);
+        // The engine holds the file of a loaded model open: it was let go of first.
+        CHECK(f.service->loaded_models().empty());
+        CHECK(std::filesystem::exists(there / "alpha.bin"));
+        CHECK(std::filesystem::exists(there / "beta.bin"));
+        CHECK_FALSE(std::filesystem::exists(f.root / "alpha.bin"));
+
+        // Reading goes on from the new folder, and so does installing.
+        const Drained again = drain(*f.say("Two."));
+        CHECK(again.error == ErrorCode::Ok);
+        CHECK(f.service->loaded_models().size() == 1);
+        f.service->downloads().start("ghost");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!f.catalog->find_model("ghost")->installed && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(std::filesystem::exists(there / "ghost.bin"));
+
+        // The same folder again changes nothing and unloads nothing.
+        change = {};
+        change.models_dir = platform::utf8_from_path(there / "." / "");
+        f.service->change_settings(change, &moved);
+        CHECK_FALSE(moved.changed);
+        CHECK(f.service->loaded_models().size() == 1);
+    }
+    const ServiceConfig kept = load_config(file);
+    REQUIRE(kept.model_dirs.size() == 1);
+    CHECK(kept.model_dirs[0] == there);
+    CHECK(kept.idle_unload_seconds == 45);
+    CHECK(kept.rest_port == 7799);
+    CHECK(contents(file).find("\"note\"") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+
+TEST_CASE("models folder: the service keeps it while something is read, and takes a full path only") {
+    const auto file = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(6) + ".json");
+    std::ofstream(file, std::ios::binary) << R"({"rest_port": 7799})";
+    Elsewhere other;
+    {
+        ServiceConfig config = load_config(file);
+        config.file = file;
+        Fixture f(config);
+        const auto refused = [&](const std::string & folder, ErrorCode expected) {
+            SettingsChange change;
+            change.models_dir = folder;
+            change.idle_unload_seconds = 45;  // fine on its own, and not applied either
+            try {
+                f.service->change_settings(change);
+                FAIL("the models folder changed");
+            } catch (const Error & e) {
+                CHECK(e.code() == expected);
+            }
+        };
+        refused("", ErrorCode::InvalidArgument);
+        refused("models", ErrorCode::InvalidArgument);
+        refused("../models", ErrorCode::InvalidArgument);
+
+        f.state->close_gate();
+        const auto job = f.say("Something long enough to keep the engine busy for a while.");
+        REQUIRE(f.state->wait_until_blocked());
+        refused(platform::utf8_from_path(other.path), ErrorCode::Busy);
+        job->cancel();
+        f.state->open_gate();
+
+        CHECK(f.service->config().model_dirs == std::vector<std::filesystem::path>{f.root});
+        CHECK(f.service->config().idle_unload_seconds == 300);
+        CHECK(std::filesystem::exists(f.root / "alpha.bin"));
+        CHECK_FALSE(std::filesystem::exists(other.path));
+    }
+    // The file was not touched: no folder was written into it.
+    CHECK(load_config(file).model_dirs.empty());
+    CHECK(load_config(file).idle_unload_seconds == 300);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
 }

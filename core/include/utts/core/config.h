@@ -77,9 +77,13 @@ struct SettingsChange {
     std::optional<int> max_loaded_models;
     std::optional<int> idle_unload_seconds;
     std::optional<int> min_free_memory_mb;
+    // The folder models are installed into, as an absolute path: any drive, any directory. What
+    // the folder it replaces holds of the catalog is moved there.
+    std::optional<std::string> models_dir;
 
     bool empty() const noexcept {
-        return !default_model && !backend && !device && !threads && !max_loaded_models && !idle_unload_seconds && !min_free_memory_mb;
+        return !default_model && !backend && !device && !threads && !max_loaded_models && !idle_unload_seconds &&
+               !min_free_memory_mb && !models_dir;
     }
 };
 
@@ -89,8 +93,14 @@ const std::vector<std::string> & known_backends();
 // Throws Error(InvalidArgument) naming the setting that is out of range.
 void validate(const SettingsChange & change);
 // Writes those settings into a config file and leaves every other key of it as it was. The file
-// is created when it does not exist, and replaced in one step.
+// is created when it does not exist, and replaced in one step. `models_dir` is not among them:
+// the folders are written by save_model_dirs(), once the models are where they say.
 void save_settings(const std::filesystem::path & path, const SettingsChange & change);
+// Writes the model folders into a config file, the same way.
+void save_model_dirs(const std::filesystem::path & path, const std::vector<std::filesystem::path> & dirs);
+// The folder a `models_dir` setting names. Throws Error(InvalidArgument) for a path that is not
+// absolute: a service has no folder of its own that a relative one could start from.
+std::filesystem::path models_dir_from_setting(const std::string & text);
 
 // Loads a JSON config file. Missing keys keep their defaults. Throws Error on malformed input.
 ServiceConfig load_config(const std::filesystem::path & path);
@@ -106,5 +116,18 @@ void apply_profile(ServiceConfig & config, const std::string & name);
 std::filesystem::path default_config_path();
 std::filesystem::path default_models_dir();
 std::filesystem::path default_token_path();
+
+// What an installer leaves next to the executables, as "install.json": the choices of whoever
+// installed the program. They hold for every user of that copy until a user's own configuration
+// says otherwise.
+//
+//   { "models_dir": "D:/Speech/models" }
+//
+// A relative folder starts at the program's: "models" keeps them next to a portable copy.
+struct InstallDefaults {
+    std::filesystem::path models_dir;  // empty: the per-user default
+    std::string problem;               // why the file was not used, when it is there and was not
+};
+InstallDefaults load_install_defaults(const std::filesystem::path & program_dir);
 
 }  // namespace utts

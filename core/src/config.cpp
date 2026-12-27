@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 #include "utts/core/error.h"
@@ -183,9 +184,26 @@ void validate(const SettingsChange & change) {
     in_range(change.max_loaded_models, 0, 16, "max_loaded_models");
     in_range(change.idle_unload_seconds, 0, 7 * 24 * 3600, "idle_unload_seconds");
     in_range(change.min_free_memory_mb, 0, 1024 * 1024, "min_free_memory_mb");
+    if (change.models_dir) models_dir_from_setting(*change.models_dir);
 }
 
-void save_settings(const std::filesystem::path & path, const SettingsChange & change) {
+std::filesystem::path models_dir_from_setting(const std::string & text) {
+    if (text.empty()) throw Error(ErrorCode::InvalidArgument, "models_dir must name a folder");
+    if (text.find('\0') != std::string::npos) throw Error(ErrorCode::InvalidArgument, "models_dir is not a path");
+    const std::filesystem::path folder = platform::path_from_utf8(text);
+    if (!folder.is_absolute()) {
+        throw Error(ErrorCode::InvalidArgument, "models_dir must be a full path, with its drive or root: " + text);
+    }
+    std::filesystem::path tidy = folder.lexically_normal();
+    // "D:/models/" names the same folder as "D:/models".
+    if (!tidy.has_filename() && tidy.has_relative_path()) tidy = tidy.parent_path();
+    return tidy;
+}
+
+namespace {
+
+// Reads a config file, lets `change` edit its keys, and puts the result in its place in one step.
+void rewrite(const std::filesystem::path & path, const std::function<void(json &)> & change) {
     json root = json::object();
     std::error_code ec;
     if (std::filesystem::exists(path, ec)) {
@@ -201,13 +219,7 @@ void save_settings(const std::filesystem::path & path, const SettingsChange & ch
         }
         if (!root.is_object()) throw Error(ErrorCode::InvalidArgument, "config must be a JSON object; it was left alone");
     }
-    if (change.default_model) root["default_model"] = *change.default_model;
-    if (change.backend) root["backend"] = *change.backend;
-    if (change.device) root["device"] = *change.device;
-    if (change.threads) root["threads"] = *change.threads;
-    if (change.max_loaded_models) root["max_loaded_models"] = *change.max_loaded_models;
-    if (change.idle_unload_seconds) root["idle_unload_seconds"] = *change.idle_unload_seconds;
-    if (change.min_free_memory_mb) root["min_free_memory_mb"] = *change.min_free_memory_mb;
+    change(root);
 
     std::filesystem::create_directories(path.parent_path(), ec);
     std::filesystem::path partial = path;
@@ -224,6 +236,71 @@ void save_settings(const std::filesystem::path & path, const SettingsChange & ch
         std::filesystem::remove(partial, ec);
         throw Error(ErrorCode::IoError, "cannot replace config " + platform::utf8_from_path(path));
     }
+}
+
+}  // namespace
+
+void save_settings(const std::filesystem::path & path, const SettingsChange & change) {
+    rewrite(path, [&change](json & root) {
+        if (change.default_model) root["default_model"] = *change.default_model;
+        if (change.backend) root["backend"] = *change.backend;
+        if (change.device) root["device"] = *change.device;
+        if (change.threads) root["threads"] = *change.threads;
+        if (change.max_loaded_models) root["max_loaded_models"] = *change.max_loaded_models;
+        if (change.idle_unload_seconds) root["idle_unload_seconds"] = *change.idle_unload_seconds;
+        if (change.min_free_memory_mb) root["min_free_memory_mb"] = *change.min_free_memory_mb;
+    });
+}
+
+void save_model_dirs(const std::filesystem::path & path, const std::vector<std::filesystem::path> & dirs) {
+    rewrite(path, [&dirs](json & root) {
+        json list = json::array();
+        for (const auto & dir : dirs) list.push_back(platform::utf8_from_path(dir));
+        root["model_dirs"] = std::move(list);
+    });
+}
+
+InstallDefaults load_install_defaults(const std::filesystem::path & program_dir) {
+    InstallDefaults defaults;
+    const std::filesystem::path path = program_dir / "install.json";
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return defaults;
+    // A file that cannot be used does not keep the service from starting: it says so and the
+    // per-user defaults hold.
+    const std::string name = platform::utf8_from_path(path);
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        defaults.problem = "cannot open " + name;
+        return defaults;
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    const json root = json::parse(buffer.str(), nullptr, false, true);
+    if (!root.is_object()) {
+        defaults.problem = name + " is not a JSON object";
+        return defaults;
+    }
+    const auto dir = root.find("models_dir");
+    if (dir == root.end() || dir->is_null()) return defaults;
+    if (!dir->is_string()) {
+        defaults.problem = "models_dir in " + name + " is not a string";
+        return defaults;
+    }
+    const std::string text = dir->get<std::string>();
+    if (text.empty()) return defaults;
+    std::filesystem::path folder = platform::path_from_utf8(text);
+    if (!folder.is_absolute()) {
+        // "/models" on Windows has a root but no drive: neither a full path nor one to append.
+        if (folder.has_root_directory() || folder.has_root_name()) {
+            defaults.problem = "models_dir in " + name + " is neither a full path nor one inside the program's folder: " + text;
+            return defaults;
+        }
+        folder = program_dir / folder;
+    }
+    folder = folder.lexically_normal();
+    if (!folder.has_filename() && folder.has_relative_path()) folder = folder.parent_path();
+    defaults.models_dir = folder;
+    return defaults;
 }
 
 }  // namespace utts

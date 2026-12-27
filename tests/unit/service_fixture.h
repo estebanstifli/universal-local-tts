@@ -65,6 +65,7 @@ struct Fixture {
                                      ghost_digest.hex() + R"("}]}})" + more_models + R"(
           ]})");
         catalog->set_model_roots({root});
+        config.model_dirs = {root};
         config.first_chunk_chars = 40;
         config.min_free_memory_mb = 0;  // the fake models need no memory
         config.download_base_url = "https://models.test";

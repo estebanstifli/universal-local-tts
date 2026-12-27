@@ -182,7 +182,11 @@ public:
     // Changes settings while the service runs and writes them into the configuration file, when
     // there is one. Nothing changes when any of them is refused. A new backend, device or number
     // of threads unloads the loaded models; they load again, with it, when they are next used.
-    ServiceConfig change_settings(const SettingsChange & change);
+    //
+    // A new models folder moves the models into it, which takes as long as copying them when it
+    // is on another drive; `relocation` is told what moved. That change is refused with
+    // Error(Busy) while anything is being read or downloaded.
+    ServiceConfig change_settings(const SettingsChange & change, Relocation * relocation = nullptr);
     IEngine & engine() noexcept { return *engine_; }
 
 private:
@@ -215,6 +219,7 @@ private:
     bool evict_least_recent(const std::string & keep);
     void publish_loaded();
     void run_on_worker(std::function<void()> task);
+    Relocation move_models(const std::filesystem::path & folder);
     void wake();
 
     std::unique_ptr<IEngine> engine_;

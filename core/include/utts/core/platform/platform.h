@@ -83,4 +83,10 @@ void write_private_file(const std::filesystem::path & path, const std::string & 
 // threads may be reading the environment.
 void set_environment_for_libraries(const std::string & name, const std::string & value);
 
+// Gives a file another name or folder on the drive it is on, which takes no time and either
+// happens or does not. False when it cannot be done that way: `to` is on another drive, or is
+// there already. std::filesystem::rename is not this: on Windows it quietly copies to another
+// drive, for as long as that takes and with nothing to show for it if it is cut short.
+bool rename_on_same_drive(const std::filesystem::path & from, const std::filesystem::path & to);
+
 }  // namespace utts::platform

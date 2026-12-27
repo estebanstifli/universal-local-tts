@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +34,25 @@ struct DownloadStatus {
 
 const char * to_string(DownloadStatus::State state) noexcept;
 
+// What ModelDownloader::relocate() did.
+struct Relocation {
+    std::filesystem::path from;  // empty: there was no models folder before
+    std::filesystem::path to;
+    bool changed = false;  // false: `to` was the folder already
+    // The installed models that are now in `to`.
+    std::vector<std::string> moved;
+    // What stayed in `from`, and why.
+    struct Left {
+        std::string model;
+        std::string reason;
+    };
+    std::vector<Left> left;
+    uint64_t bytes_moved = 0;
+    // Where models are looked for from now on, `to` first. `from` is still among them when a
+    // model that could not be moved is installed nowhere else.
+    std::vector<std::filesystem::path> roots;
+};
+
 // Installs and removes the models of the catalog. One download runs at a time, on a thread of
 // its own; the others wait their turn.
 //
@@ -54,6 +74,9 @@ public:
         // each time, before the download is given up.
         int retries = 4;
         int retry_wait_ms = 1500;
+        // Models that change folder are copied even when a rename would do, as they are to
+        // another drive. For the tests, which have one drive to work with.
+        bool move_by_copying = false;
     };
 
     ModelDownloader(std::shared_ptr<Catalog> catalog, std::unique_ptr<platform::HttpFetcher> fetcher, Options options);
@@ -81,6 +104,25 @@ public:
     // The folder downloads are installed into. Throws Error(InvalidArgument) when there is none.
     std::filesystem::path install_root() const;
 
+    // Makes `folder` the one downloads are installed into, and moves into it what the folder it
+    // replaces holds of the catalog: the installed models and what interrupted downloads left.
+    // On the same drive that is a rename. To another drive it is a copy, and the original is
+    // deleted only once the copy is whole and in place. A model moves with all its files or
+    // not at all; one that cannot be moved stays where it is and is still found there.
+    //
+    // Throws Error(Busy) while a model is downloading, and Error(IoError) when the folder cannot
+    // be created or written to; nothing has changed then. `interrupted` is asked while copying:
+    // a move that it stops leaves each model whole in one of the two folders.
+    //
+    // `about_to_move` is called once all of that is known to be in order and before the first
+    // file moves; what it throws stops the move there.
+    //
+    // No model of the old folder may be open: the caller unloads them first.
+    Relocation relocate(const std::filesystem::path & folder, const std::function<bool()> & interrupted = {},
+                        const std::function<void()> & about_to_move = {});
+    // True when `folder` is the one downloads are installed into already.
+    bool installs_into(const std::filesystem::path & folder) const;
+
 private:
     struct Job {
         DownloadStatus status;
@@ -104,6 +146,7 @@ private:
     std::deque<std::shared_ptr<Job>> queue_;
     std::vector<std::shared_ptr<Job>> jobs_;  // one per model, the latest
     std::atomic<bool> stopping_{false};
+    bool relocating_ = false;  // the models are on their way to another folder
     std::thread worker_;
 };
 

@@ -82,6 +82,98 @@ uint64_t size_or_zero(const std::filesystem::path & path) {
     return ec ? 0 : size;
 }
 
+// The name a file has in its new folder until all of it is there.
+std::filesystem::path moving_of(std::filesystem::path path) {
+    path += ".moving";
+    return path;
+}
+
+bool same_place(const std::filesystem::path & a, const std::filesystem::path & b) {
+    std::error_code ec;
+    if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
+    // One of them is not there yet: by name.
+    return a.lexically_normal() == b.lexically_normal();
+}
+
+void copy_whole(const std::filesystem::path & from, const std::filesystem::path & to, const std::function<bool()> & interrupted) {
+    std::ifstream in(from, std::ios::binary);
+    if (!in) throw Error(ErrorCode::IoError, "cannot read " + platform::utf8_from_path(from));
+    std::ofstream out(to, std::ios::binary | std::ios::trunc);
+    if (!out) throw Error(ErrorCode::IoError, "cannot write " + platform::utf8_from_path(to));
+    std::vector<char> buffer(4 * 1024 * 1024);
+    while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        if (in.gcount() > 0) out.write(buffer.data(), in.gcount());
+        if (!out) throw Error(ErrorCode::IoError, "cannot write " + platform::utf8_from_path(to) + " (is the disk full?)");
+        if (interrupted && interrupted()) throw Error(ErrorCode::Cancelled, "the move was interrupted");
+    }
+    if (!in.eof()) throw Error(ErrorCode::IoError, "cannot read all of " + platform::utf8_from_path(from));
+    out.close();
+    std::error_code ec;
+    const uint64_t original = std::filesystem::file_size(from, ec);
+    if (!out || ec || size_or_zero(to) != original) {
+        throw Error(ErrorCode::IoError, "the copy of " + platform::utf8_from_path(from) + " did not come out whole");
+    }
+}
+
+// Moves the files of one model, every one of them or none: what was done is undone when a file
+// cannot be moved. Returns the bytes that changed place.
+uint64_t move_together(const std::vector<std::pair<std::filesystem::path, std::filesystem::path>> & files, uint64_t reserve,
+                       bool by_copying, const std::function<bool()> & interrupted) {
+    enum class Step { Renamed, Copying, InPlace };
+    std::vector<Step> steps;
+    std::error_code ec;
+    uint64_t bytes = 0;
+    try {
+        for (const auto & [from, to] : files) {
+            std::filesystem::create_directories(to.parent_path(), ec);
+            if (ec) throw Error(ErrorCode::IoError, "cannot create " + platform::utf8_from_path(to.parent_path()) + ": " + ec.message());
+            const uint64_t size = size_or_zero(from);
+            if (!by_copying && platform::rename_on_same_drive(from, to)) {
+                steps.push_back(Step::Renamed);
+                bytes += size;
+                continue;
+            }
+            // Another drive. The copy gets its name only when all of it is there, and the
+            // original goes only when every file of the model has its name.
+            const std::filesystem::space_info space = std::filesystem::space(to.parent_path(), ec);
+            if (!ec && space.available < size + reserve) {
+                throw Error(ErrorCode::IoError, "not enough free space in " + platform::utf8_from_path(to.parent_path()) + ": " +
+                                                    megabytes(size) + " more is needed and " + megabytes(reserve) +
+                                                    " has to stay free, but only " + megabytes(space.available) + " is free");
+            }
+            steps.push_back(Step::Copying);
+            copy_whole(from, moving_of(to), interrupted);
+            bytes += size;
+        }
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (steps[i] != Step::Copying) continue;
+            std::filesystem::rename(moving_of(files[i].second), files[i].second, ec);
+            if (ec) throw Error(ErrorCode::IoError, "cannot put " + platform::utf8_from_path(files[i].second) + " in place: " + ec.message());
+            steps[i] = Step::InPlace;
+        }
+    } catch (...) {
+        for (size_t i = steps.size(); i-- > 0;) {
+            const auto & [from, to] = files[i];
+            ec.clear();
+            switch (steps[i]) {
+                case Step::Renamed: platform::rename_on_same_drive(to, from); break;
+                case Step::Copying: std::filesystem::remove(moving_of(to), ec); break;
+                case Step::InPlace: std::filesystem::remove(to, ec); break;
+            }
+        }
+        throw;
+    }
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (steps[i] != Step::InPlace) continue;
+        ec.clear();
+        if (!std::filesystem::remove(files[i].first, ec) || ec) {
+            log::warn(platform::utf8_from_path(files[i].first), " was copied to its new folder but could not be deleted");
+        }
+    }
+    return bytes;
+}
+
 }  // namespace
 
 const char * to_string(DownloadStatus::State state) noexcept {
@@ -149,6 +241,7 @@ DownloadStatus ModelDownloader::start(const std::string & name) {
     const bool installed = catalog_->named_model(model->id)->installed;
 
     std::lock_guard lock(mutex_);
+    if (relocating_) throw Error(ErrorCode::Busy, "the models are being moved to another folder; try again when that is done");
     const auto existing = std::find_if(jobs_.begin(), jobs_.end(), [&](const auto & job) { return job->status.model == model->id; });
     if (existing != jobs_.end() && (*existing)->status.active()) return (*existing)->status;
 
@@ -203,6 +296,7 @@ uint64_t ModelDownloader::remove(const std::string & name) {
     const std::filesystem::path root = install_root();
     {
         std::lock_guard lock(mutex_);
+        if (relocating_) throw Error(ErrorCode::Busy, "the models are being moved to another folder; try again when that is done");
         for (const auto & job : jobs_) {
             if (job->status.model == model->id && job->status.active()) {
                 throw Error(ErrorCode::Busy, "'" + model->id + "' is being downloaded; cancel that first");
@@ -229,7 +323,8 @@ uint64_t ModelDownloader::remove(const std::string & name) {
     for (const std::string & name_in_root : relative) {
         if (!stays_inside(name_in_root)) continue;
         const std::filesystem::path path = root / platform::path_from_utf8(name_in_root);
-        for (const std::filesystem::path & target : {path, part_of(path)}) {
+        // The file, what a download had of it, and what a move to this folder left half done.
+        for (const std::filesystem::path & target : {path, part_of(path), moving_of(path)}) {
             ec.clear();
             const uint64_t size = std::filesystem::file_size(target, ec);
             if (ec) continue;  // not there
@@ -251,6 +346,130 @@ uint64_t ModelDownloader::remove(const std::string & name) {
                     jobs_.end());
     }
     return freed;
+}
+
+bool ModelDownloader::installs_into(const std::filesystem::path & folder) const {
+    const std::vector<std::filesystem::path> roots = catalog_->model_roots();
+    return !roots.empty() && same_place(roots.front(), folder);
+}
+
+Relocation ModelDownloader::relocate(const std::filesystem::path & folder, const std::function<bool()> & interrupted,
+                                     const std::function<void()> & about_to_move) {
+    Relocation result;
+    result.to = folder;
+    result.roots = catalog_->model_roots();
+    if (!result.roots.empty()) {
+        result.from = result.roots.front();
+        if (same_place(result.from, folder)) return result;
+    }
+
+    {
+        std::lock_guard lock(mutex_);
+        if (relocating_) throw Error(ErrorCode::Busy, "the models are already being moved to another folder");
+        for (const auto & job : jobs_) {
+            if (job->status.active()) {
+                throw Error(ErrorCode::Busy, "'" + job->status.model +
+                                                 "' is being downloaded; wait for it, or cancel it, before changing the models folder");
+            }
+        }
+        relocating_ = true;
+    }
+    struct Finished {
+        ModelDownloader & self;
+        ~Finished() {
+            std::lock_guard lock(self.mutex_);
+            self.relocating_ = false;
+        }
+    } finished{*this};
+
+    const std::string folder_name = platform::utf8_from_path(folder);
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    if (!std::filesystem::is_directory(folder, ec)) throw Error(ErrorCode::IoError, "cannot create the folder " + folder_name);
+    {
+        // A folder models cannot be written into is found out now, not by the next download.
+        const std::filesystem::path probe = folder / (".utts-" + platform::random_hex(6) + ".tmp");
+        std::ofstream file(probe, std::ios::binary | std::ios::trunc);
+        file << "utts";
+        file.close();
+        const bool written = static_cast<bool>(file);
+        std::filesystem::remove(probe, ec);
+        if (!written) throw Error(ErrorCode::IoError, "cannot write in the folder " + folder_name);
+    }
+    if (about_to_move) about_to_move();
+
+    catalog_->refresh();
+    std::vector<std::string> installed_before;
+    for (const auto & model : catalog_->models()) {
+        if (model->installed) installed_before.push_back(model->id);
+    }
+
+    if (!result.from.empty()) {
+        log::info("moving the models from ", platform::utf8_from_path(result.from), " to ", folder_name);
+        for (const auto & model : catalog_->models()) {
+            std::vector<std::string> relative;
+            for (const ModelFile & file : model->files) relative.push_back(file.path);
+            if (relative.empty()) relative.push_back(model->entry);
+
+            // What the old folder has of this model: its files, or the beginnings of them.
+            std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files;
+            bool in_the_way = false;
+            for (const std::string & name : relative) {
+                if (!stays_inside(name)) continue;
+                const std::filesystem::path from = result.from / platform::path_from_utf8(name);
+                const std::filesystem::path to = folder / platform::path_from_utf8(name);
+                for (const bool partial : {false, true}) {
+                    const std::filesystem::path source = partial ? part_of(from) : from;
+                    const std::filesystem::path target = partial ? part_of(to) : to;
+                    if (!std::filesystem::is_regular_file(source, ec)) continue;
+                    if (std::filesystem::exists(target, ec)) in_the_way = true;
+                    files.emplace_back(source, target);
+                }
+            }
+            if (files.empty()) continue;
+            const bool was_installed =
+                model->installed && same_place(model->entry_path, result.from / platform::path_from_utf8(model->entry));
+            try {
+                if (interrupted && interrupted()) throw Error(ErrorCode::Cancelled, "the move was interrupted");
+                // Nothing in the new folder is written over: what is there may be somebody's.
+                if (in_the_way) throw Error(ErrorCode::IoError, "the new folder already has files of this model");
+                result.bytes_moved += move_together(files, options_.reserve_bytes, options_.move_by_copying, interrupted);
+                if (was_installed) result.moved.push_back(model->id);
+                // The folders the model came with, when nothing else is left in them.
+                for (const auto & moved : files) {
+                    for (std::filesystem::path parent = moved.first.parent_path(); parent != result.from && !parent.empty();
+                         parent = parent.parent_path()) {
+                        ec.clear();
+                        if (!std::filesystem::remove(parent, ec) || ec) break;
+                    }
+                }
+            } catch (const Error & e) {
+                log::warn("'", model->id, "' stays in ", platform::utf8_from_path(result.from), ": ", e.what());
+                result.left.push_back({model->id, e.what()});
+            }
+        }
+    }
+
+    // The new folder first; then the others models were looked for in.
+    std::vector<std::filesystem::path> roots{folder};
+    for (size_t i = 1; i < result.roots.size(); ++i) {
+        const bool listed = std::any_of(roots.begin(), roots.end(), [&](const auto & root) { return same_place(root, result.roots[i]); });
+        if (!listed && !same_place(result.roots[i], result.from)) roots.push_back(result.roots[i]);
+    }
+    catalog_->set_model_roots(roots);
+    // A model that stayed behind is not lost for that: its folder is still looked into.
+    const bool all_found = std::all_of(installed_before.begin(), installed_before.end(), [&](const std::string & id) {
+        const auto model = catalog_->find_model(id);
+        return model && model->installed;
+    });
+    if (!all_found) {
+        roots.insert(roots.begin() + 1, result.from);
+        catalog_->set_model_roots(roots);
+    }
+    result.roots = roots;
+    result.changed = true;
+    log::info("models folder: ", folder_name, " (", result.moved.size(), " moved, ", result.left.size(), " left where they were)");
+    return result;
 }
 
 void ModelDownloader::set_progress(const std::shared_ptr<Job> & job, uint64_t bytes_done) {

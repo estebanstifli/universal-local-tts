@@ -529,18 +529,84 @@ ServiceConfig TtsService::config() const {
     return config_;
 }
 
-ServiceConfig TtsService::change_settings(const SettingsChange & change) {
+Relocation TtsService::move_models(const std::filesystem::path & folder) {
+    Relocation result;
+    if (downloader_->installs_into(folder)) {
+        result.from = result.to = folder;
+        result.roots = catalog_->model_roots();
+        return result;
+    }
+    const auto refuse_while_busy = [this] {
+        for (const DownloadStatus & download : downloader_->list()) {
+            if (download.active()) {
+                throw Error(ErrorCode::Busy, "'" + download.model +
+                                                 "' is being downloaded; wait for it, or cancel it, before changing the models folder");
+            }
+        }
+        std::lock_guard lock(mutex_);
+        for (const auto & job : jobs_) {
+            if (job->run_state() != SynthesisJob::RunState::Done) {
+                throw Error(ErrorCode::Busy, "something is being read; stop it before changing the models folder");
+            }
+        }
+    };
+    // Said at once, not when the sentence that is being read has ended.
+    refuse_while_busy();
+    // On the inference thread: no model is loaded and nothing is read while they move.
+    run_on_worker([this, &folder, &result, &refuse_while_busy] {
+        refuse_while_busy();
+        std::filesystem::path file;
+        {
+            std::lock_guard lock(mutex_);
+            file = config_.file;
+        }
+        std::vector<std::filesystem::path> both{folder};
+        for (const auto & root : catalog_->model_roots()) both.push_back(root);
+        // The engine keeps the file of a loaded model open.
+        while (!loaded_.empty()) unload_now(loaded_.begin()->first);
+        result = downloader_->relocate(
+            folder,
+            [this] {
+                std::lock_guard lock(mutex_);
+                return stopping_;
+            },
+            [&] {
+                // Before a file moves the configuration names both folders, so that a service
+                // that is stopped half way finds every model when it starts again.
+                if (!file.empty()) save_model_dirs(file, both);
+            });
+        if (!file.empty()) {
+            try {
+                save_model_dirs(file, result.roots);
+            } catch (const Error & e) {
+                log::warn("the models moved, but the configuration still names their old folder too: ", e.what());
+            }
+        }
+        std::lock_guard lock(mutex_);
+        config_.model_dirs = result.roots;
+    });
+    return result;
+}
+
+ServiceConfig TtsService::change_settings(const SettingsChange & change, Relocation * relocation) {
     validate(change);
     if (change.default_model && !catalog_->find_model(*change.default_model)) {
         throw Error(ErrorCode::NotFound, "unknown model '" + *change.default_model + "'");
+    }
+    // The models folder first: it is the one change the service may be too busy for.
+    if (change.models_dir) {
+        Relocation moved = move_models(models_dir_from_setting(*change.models_dir));
+        if (relocation) *relocation = std::move(moved);
     }
     std::filesystem::path file;
     {
         std::lock_guard lock(mutex_);
         file = config_.file;
     }
+    SettingsChange others = change;
+    others.models_dir.reset();
     // The file first: a setting that cannot be kept is not applied either.
-    if (!file.empty() && !change.empty()) save_settings(file, change);
+    if (!file.empty() && !others.empty()) save_settings(file, others);
 
     // The worker reads these settings without a lock, so it is the one that writes them.
     run_on_worker([this, &change] {

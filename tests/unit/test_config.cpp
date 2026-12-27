@@ -3,6 +3,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 
 #include "utts/core/config.h"
 #include "utts/core/error.h"
@@ -120,4 +122,124 @@ TEST_CASE("an environment variable set for libraries is the one getenv() answers
     CHECK(std::string(value) == "one");
     platform::set_environment_for_libraries(name, "two");
     CHECK(std::string(std::getenv(name.c_str())) == "two");
+}
+
+TEST_CASE("a models folder is named by its full path, on any drive, and tidied") {
+    const auto folder = [](const char * text) { return platform::utf8_from_path(models_dir_from_setting(text)); };
+#ifdef _WIN32
+    CHECK(folder("D:\\Speech\\models") == "D:\\Speech\\models");
+    CHECK(folder("D:\\Speech\\models\\") == "D:\\Speech\\models");
+    CHECK(folder("d:/Speech/other/../models/") == "d:\\Speech\\models");
+    CHECK(folder("E:\\") == "E:\\");  // a whole drive is a folder too
+    CHECK(folder("\\\\server\\share\\models") == "\\\\server\\share\\models");
+    CHECK(folder("D:\\Voces en espa\xC3\xB1ol") == "D:\\Voces en espa\xC3\xB1ol");
+    for (const char * bad : {"", "models", "..\\models", "D:models", "\\models", "/models"}) {
+        CAPTURE(bad);
+        CHECK_THROWS_AS(models_dir_from_setting(bad), Error);
+    }
+#else
+    CHECK(folder("/srv/speech/models") == "/srv/speech/models");
+    CHECK(folder("/srv/speech/models/") == "/srv/speech/models");
+    CHECK(folder("/srv/speech/other/../models/") == "/srv/speech/models");
+    CHECK(folder("/") == "/");
+    CHECK(folder("/srv/voces en espa\xC3\xB1ol") == "/srv/voces en espa\xC3\xB1ol");
+    for (const char * bad : {"", "models", "../models", "~/models"}) {
+        CAPTURE(bad);
+        CHECK_THROWS_AS(models_dir_from_setting(bad), Error);
+    }
+#endif
+    SettingsChange change;
+    CHECK(change.empty());
+    change.models_dir = "models";
+    CHECK_FALSE(change.empty());
+    CHECK_THROWS_AS(validate(change), Error);
+}
+
+TEST_CASE("the model folders are written into a configuration file next to what is there") {
+    const auto path = temp_file(R"({"rest_port": 7799, "note": "kept", "model_dirs": ["/somewhere/old"], "threads": 2})");
+    const std::filesystem::path first = std::filesystem::temp_directory_path() / "utts first";
+    const std::filesystem::path second = std::filesystem::temp_directory_path() / "utts-second";
+    save_model_dirs(path, {first, second});
+    ServiceConfig loaded = load_config(path);
+    REQUIRE(loaded.model_dirs.size() == 2);
+    CHECK(loaded.model_dirs[0] == first);
+    CHECK(loaded.model_dirs[1] == second);
+    CHECK(loaded.rest_port == 7799);
+    CHECK(loaded.threads == 2);
+    {
+        std::ifstream file(path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), {});
+        CHECK(text.find("\"note\"") != std::string::npos);
+    }
+    // The other settings are written without the folders: those have their own moment.
+    SettingsChange change;
+    change.threads = 5;
+    change.models_dir = platform::utf8_from_path(second);
+    save_settings(path, change);
+    loaded = load_config(path);
+    CHECK(loaded.threads == 5);
+    REQUIRE(loaded.model_dirs.size() == 2);
+    CHECK(loaded.model_dirs[0] == first);
+
+    // A file that is not there yet is made; one that is not JSON is left as it is.
+    std::filesystem::remove(path);
+    save_model_dirs(path, {second});
+    REQUIRE(load_config(path).model_dirs.size() == 1);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << "{ not json";
+    CHECK_THROWS_AS(save_model_dirs(path, {first}), Error);
+    {
+        std::ifstream file(path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), {});
+        CHECK(text == "{ not json");
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("what an installer leaves next to the program says where its models go") {
+    const std::filesystem::path program = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
+    std::filesystem::create_directories(program);
+    const auto with = [&](const std::string & text) {
+        std::ofstream(program / "install.json", std::ios::binary | std::ios::trunc) << text;
+        return load_install_defaults(program);
+    };
+    // Nothing was left: the per-user default holds, and that is not a problem.
+    CHECK(load_install_defaults(program).models_dir.empty());
+    CHECK(load_install_defaults(program).problem.empty());
+
+    // A full path, on whichever drive, is taken as it is.
+    const std::filesystem::path elsewhere = std::filesystem::temp_directory_path() / "utts models" / "here";
+    const std::u8string spelt = elsewhere.generic_u8string();
+    InstallDefaults defaults = with(R"({"models_dir": ")" + std::string(spelt.begin(), spelt.end()) + R"(/"})");
+    CHECK(defaults.problem.empty());
+    CHECK(defaults.models_dir == elsewhere);
+
+    // One that is not starts at the program's folder: a copy that is carried around keeps its
+    // models with it.
+    defaults = with(R"({"models_dir": "models"})");
+    CHECK(defaults.problem.empty());
+    CHECK(defaults.models_dir == program / "models");
+    defaults = with(R"({"models_dir": "data/../models/"})");
+    CHECK(defaults.models_dir == program / "models");
+
+    // Nothing chosen, in the ways an installer may write that.
+    CHECK(with(R"({})").models_dir.empty());
+    CHECK(with(R"({"models_dir": ""})").models_dir.empty());
+    CHECK(with(R"({"models_dir": null, "other": 1})").models_dir.empty());
+    CHECK(with(R"({"models_dir": null})").problem.empty());
+
+    // A file that cannot be used is said to be so, and the service starts all the same.
+    for (const char * broken : {"{ not json", "[1, 2]", R"({"models_dir": 7})"}) {
+        CAPTURE(broken);
+        defaults = with(broken);
+        CHECK(defaults.models_dir.empty());
+        CHECK_FALSE(defaults.problem.empty());
+    }
+#ifdef _WIN32
+    // On Windows a path with a root and no drive is neither full nor inside the program's folder.
+    defaults = with(R"({"models_dir": "/models"})");
+    CHECK(defaults.models_dir.empty());
+    CHECK_FALSE(defaults.problem.empty());
+#endif
+    std::error_code ec;
+    std::filesystem::remove_all(program, ec);
 }

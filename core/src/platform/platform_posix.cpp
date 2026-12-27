@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <set>
@@ -242,6 +243,14 @@ void write_private_file(const std::filesystem::path & path, const std::string & 
 
 void set_environment_for_libraries(const std::string & name, const std::string & value) {
     setenv(name.c_str(), value.c_str(), 1);
+}
+
+bool rename_on_same_drive(const std::filesystem::path & from, const std::filesystem::path & to) {
+    // rename() writes over a file that is there, so that is looked at first. Another file system
+    // is refused by rename() itself, with EXDEV.
+    struct stat there {};
+    if (::lstat(to.c_str(), &there) == 0) return false;
+    return ::rename(from.c_str(), to.c_str()) == 0;
 }
 
 }  // namespace utts::platform

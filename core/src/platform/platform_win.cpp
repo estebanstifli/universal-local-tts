@@ -243,6 +243,12 @@ void set_environment_for_libraries(const std::string & name, const std::string &
     }
 }
 
+bool rename_on_same_drive(const std::filesystem::path & from, const std::filesystem::path & to) {
+    // No MOVEFILE_COPY_ALLOWED: another drive is refused. No MOVEFILE_REPLACE_EXISTING: so is a
+    // file that is there.
+    return MoveFileExW(from.c_str(), to.c_str(), 0) != 0;
+}
+
 }  // namespace utts::platform
 
 #endif  // _WIN32
