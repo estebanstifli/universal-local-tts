@@ -213,6 +213,18 @@ TEST_CASE("accessibility: the selection of a text box is read without touching i
     CHECK(std::wstring(now) == text);
 }
 
+TEST_CASE("accessibility: what is typed into a password box is not read") {
+    NativeWindow box(L"EDIT", WS_POPUP | ES_PASSWORD);
+    REQUIRE(box.handle() != nullptr);
+    SendMessageW(box.handle(), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"correct horse battery staple"));
+    SendMessageW(box.handle(), EM_SETSEL, 0, -1);
+    const AccessibleText found = accessibleSelection(box.id(), 5000);
+    CHECK(found.selection.isEmpty());
+    CHECK(found.note == QLatin1String("password fields are not read"));
+    // Reported as an application that answered, so that the copy keystroke is not tried either.
+    CHECK(found.exposed);
+}
+
 TEST_CASE("accessibility: a window without text says so, and one that does not answer is not waited for") {
     SUBCASE("no text") {
         NativeWindow plain(L"STATIC", WS_POPUP | SS_BLACKRECT);
