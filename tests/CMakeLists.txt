@@ -10,6 +10,8 @@ add_executable(utts_unit_tests
     unit/mp3_decoder.cpp
     unit/test_service.cpp)
 target_link_libraries(utts_unit_tests PRIVATE utts_core utts_mp3 utts_miniaudio utts_json utts_doctest utts_build_flags)
+# The catalog that ships is checked as data too.
+target_compile_definitions(utts_unit_tests PRIVATE UTTS_SOURCE_CATALOG="${CMAKE_SOURCE_DIR}/catalog/models.json")
 add_test(NAME unit COMMAND utts_unit_tests)
 
 # Transport tests: the real IPC and REST servers, the REST access rules and the client SDK, in
@@ -42,7 +44,8 @@ endif()
 # so, when the models directory is missing.
 add_executable(utts_integration_tests
     integration/main.cpp
-    integration/test_engine.cpp)
+    integration/test_engine.cpp
+    integration/test_more_models.cpp)
 target_link_libraries(utts_integration_tests PRIVATE
     utts_engine_audiocpp utts_core utts_json utts_doctest utts_build_flags)
 target_compile_definitions(utts_integration_tests PRIVATE

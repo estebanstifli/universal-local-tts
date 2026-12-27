@@ -13,7 +13,7 @@
       "spec": "kokoro_tts",
       "package": "kokoro_82m_q8_0",
       "name": "Kokoro 82M (Q8)",
-      "description": "Small multilingual model with 54 preset voices. Fast on CPU.",
+      "description": "Small multilingual model with 49 preset voices in eight languages. Fast on CPU.",
       "tier": "light",
       "verified": true,
       "sample_rate": 24000,
@@ -23,10 +23,20 @@
         "commercial_use": "yes",
         "notes": "Model weights are Apache-2.0. Phonemization of every language except Chinese uses eSpeak-ng (GPL-3.0-or-later), which ships with the engine library."
       },
-      "backends": ["cpu", "cuda", "vulkan", "metal"],
+      "backends": [
+        "cpu",
+        "cuda",
+        "vulkan",
+        "metal"
+      ],
       "max_chunk_chars": 240,
-      "max_chunk_chars_by_language": {"zh": 100},
-      "memory": {"ram_mb": 0, "vram_mb": 0},
+      "max_chunk_chars_by_language": {
+        "zh": 100
+      },
+      "memory": {
+        "ram_mb": 0,
+        "vram_mb": 0
+      },
       "session_options": {
         "kokoro_tts.predictor_duration_graph_arena_mb": "96",
         "kokoro_tts.predictor_text_graph_arena_mb": "64",
@@ -36,7 +46,9 @@
       "session_options_reason": "audio.cpp's default graph arenas commit about 4 GiB for this model; these sizes commit about 1.8 GiB with the same output and speed. See docs/proposals/audio-cpp-upstream.md, proposal 4.",
       "default_voice": "af_heart",
       "voice_scheme": "kokoro",
-      "exclude_voice_prefixes": ["j"],
+      "exclude_voice_prefixes": [
+        "j"
+      ],
       "exclude_reason": "Japanese needs a MeCab/UniDic dictionary that this package does not contain.",
       "voice_aliases": {
         "alloy": "af_alloy",
@@ -51,6 +63,170 @@
         "shimmer": "af_sarah",
         "verse": "am_michael"
       }
+    },
+    {
+      "id": "supertonic-3",
+      "spec": "supertonic",
+      "package": "supertonic_3_q8_0",
+      "name": "Supertonic 3 (Q8)",
+      "description": "Ten preset voices that each speak 31 languages, at 44.1 kHz. A voice is listed once for every language: es-F1, en-M2.",
+      "tier": "light",
+      "verified": true,
+      "sample_rate": 44100,
+      "license": {
+        "spdx": "BigScience-OpenRAIL-M",
+        "url": "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE",
+        "commercial_use": "conditional",
+        "notes": "Supertone publishes the model under the BigScience OpenRAIL-M license: it may be used, also commercially, except for the uses its Attachment A lists as restricted, and those restrictions pass on with the model and with what is made from it. Read the license before using it."
+      },
+      "backends": [
+        "cpu"
+      ],
+      "max_chunk_chars": 240,
+      "max_chunk_chars_by_language": {
+        "ko": 100,
+        "ja": 100
+      },
+      "memory": {
+        "ram_mb": 0,
+        "vram_mb": 0
+      },
+      "default_voice": "en-F1",
+      "voice_scheme": "presets_by_language",
+      "preset_genders": {
+        "F": "female",
+        "M": "male"
+      },
+      "voice_aliases": {
+        "F1": "en-F1",
+        "F2": "en-F2",
+        "F3": "en-F3",
+        "F4": "en-F4",
+        "F5": "en-F5",
+        "M1": "en-M1",
+        "M2": "en-M2",
+        "M3": "en-M3",
+        "M4": "en-M4",
+        "M5": "en-M5"
+      }
+    },
+    {
+      "id": "kitten-mini",
+      "spec": "kitten_tts",
+      "package": "kitten_tts_mini_0_8_orig",
+      "name": "KittenTTS Mini 0.8",
+      "description": "English model with eight voices, four female and four male.",
+      "tier": "light",
+      "verified": true,
+      "sample_rate": 24000,
+      "license": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/KittenML/kitten-tts-mini-0.8",
+        "commercial_use": "yes",
+        "notes": "Model weights are Apache-2.0. Phonemization uses eSpeak-ng (GPL-3.0-or-later), which ships with the engine library."
+      },
+      "backends": [
+        "cpu"
+      ],
+      "max_chunk_chars": 240,
+      "memory": {
+        "ram_mb": 0,
+        "vram_mb": 0
+      },
+      "default_voice": "Leo",
+      "voices": [
+        {
+          "id": "Bella",
+          "name": "Bella",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "female"
+        },
+        {
+          "id": "Jasper",
+          "name": "Jasper",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "male"
+        },
+        {
+          "id": "Luna",
+          "name": "Luna",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "female"
+        },
+        {
+          "id": "Bruno",
+          "name": "Bruno",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "male"
+        },
+        {
+          "id": "Rosie",
+          "name": "Rosie",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "female"
+        },
+        {
+          "id": "Hugo",
+          "name": "Hugo",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "male"
+        },
+        {
+          "id": "Kiki",
+          "name": "Kiki",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "female"
+        },
+        {
+          "id": "Leo",
+          "name": "Leo",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": "male"
+        }
+      ]
+    },
+    {
+      "id": "phonon-31m-en",
+      "spec": "gradium_phonon",
+      "package": "gradium_phonon_31m_en_q8_0",
+      "name": "Phonon 31m English (Q8)",
+      "description": "The smallest model of the catalog: English, one voice.",
+      "tier": "light",
+      "verified": true,
+      "sample_rate": 24000,
+      "license": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/gradium/phonon-31m-en",
+        "commercial_use": "yes",
+        "notes": "Model weights and the default voice are Apache-2.0."
+      },
+      "backends": [
+        "cpu"
+      ],
+      "max_chunk_chars": 240,
+      "memory": {
+        "ram_mb": 0,
+        "vram_mb": 0
+      },
+      "default_voice": "phonon-default",
+      "voices": [
+        {
+          "id": "phonon-default",
+          "engine_id": "default",
+          "name": "Default",
+          "language": "en-US",
+          "engine_language": "",
+          "gender": ""
+        }
+      ]
     }
   ]
 }

@@ -69,6 +69,7 @@ def main() -> int:
     parser.add_argument("--models-dir", type=Path, default=None)
     parser.add_argument("--catalog", type=Path, default=REPO_ROOT / "catalog" / "models.json")
     parser.add_argument("--list", action="store_true", help="list the models of the catalog and exit")
+    parser.add_argument("--all", action="store_true", help="fetch every model of the catalog, as the tests in CI want")
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -79,12 +80,26 @@ def main() -> int:
             print(f"{model['id']:20s} {total / 1e6:8.1f} MB  {model['license']['spdx']:12s} {model['name']}")
         return 0
 
-    model_id = args.model or catalog.get("default_model", "")
-    model = models.get(model_id)
-    if model is None:
-        print(f"unknown model '{model_id}'. Known: {', '.join(models)}", file=sys.stderr)
-        return 2
     models_dir = args.models_dir or default_models_dir()
+    if args.all:
+        for model in models.values():
+            result = fetch_model(model, models_dir)
+            if result != 0:
+                return result
+    else:
+        model_id = args.model or catalog.get("default_model", "")
+        model = models.get(model_id)
+        if model is None:
+            print(f"unknown model '{model_id}'. Known: {', '.join(models)}", file=sys.stderr)
+            return 2
+        result = fetch_model(model, models_dir)
+        if result != 0:
+            return result
+    print("done. If the service is running: utts refresh")
+    return 0
+
+
+def fetch_model(model: dict, models_dir: Path) -> int:
     download = model["download"]
     print(f"{model['name']} ({model['license']['spdx']}) -> {models_dir}")
 
@@ -110,8 +125,6 @@ def main() -> int:
             return 1
         os.replace(partial, target)
         print("  verified" if file["sha256"] else "  size checked (this file has no pinned SHA-256)")
-
-    print("done. If the service is running: utts refresh")
     return 0
 
 

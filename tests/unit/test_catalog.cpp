@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 
 #include "utts/core/error.h"
 #include "utts/core/models/catalog.h"
@@ -195,5 +196,49 @@ TEST_CASE("voice and model resolution") {
         catalog->set_default_model("big");
         CHECK(catalog->resolve("", "").model->id == "big");
         CHECK(code_of([&] { catalog->set_default_model("nope"); }) == ErrorCode::NotFound);
+    }
+}
+
+// catalog/models.json itself: the service downloads what it says and installs it on its word.
+TEST_CASE("the catalog that ships pins every download, and no voice id means two voices") {
+    const auto catalog = Catalog::from_file(platform::path_from_utf8(UTTS_SOURCE_CATALOG));
+    REQUIRE_FALSE(catalog->models().empty());
+    CHECK(catalog->find_model(catalog->default_model()) != nullptr);
+
+    std::map<std::string, std::string> owners;  // voice id or alias -> model
+    const auto claim = [&](const std::string & name, const std::string & model) {
+        const auto [entry, fresh] = owners.emplace(name, model);
+        INFO("voice ", name, " is in both ", entry->second, " and ", model);
+        CHECK(fresh);
+    };
+    for (const auto & model : catalog->models()) {
+        CAPTURE(model->id);
+        CHECK_FALSE(model->name.empty());
+        CHECK_FALSE(model->license.spdx.empty());
+        CHECK(model->license.url.rfind("https://", 0) == 0);
+        CHECK_FALSE(model->repo.empty());
+        CHECK(model->revision.size() == 40);  // a commit, never a branch that can move
+        REQUIRE_FALSE(model->files.empty());
+        for (const ModelFile & file : model->files) {
+            CAPTURE(file.path);
+            CHECK(file.size > 0);
+            CHECK(file.sha256.size() == 64);
+            CHECK(file.sha256.find_first_not_of("0123456789abcdef") == std::string::npos);
+            CHECK(file.path.find("..") == std::string::npos);
+        }
+        REQUIRE_FALSE(model->voices.empty());
+        CHECK(model->find_voice(model->default_voice) != nullptr);
+        CHECK(model->sample_rate >= 8000);
+        for (const VoiceInfo & voice : model->voices) {
+            CAPTURE(voice.id);
+            claim(voice.id, model->id);
+            CHECK_FALSE(voice.language.empty());
+            CHECK_FALSE(voice.name.empty());
+        }
+        for (const auto & [alias, target] : model->voice_aliases) {
+            CAPTURE(alias);
+            claim(alias, model->id);
+            CHECK(model->find_voice(target) != nullptr);
+        }
     }
 }

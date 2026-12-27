@@ -18,6 +18,7 @@ catalog can be regenerated without network access after a curation-only change.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -66,6 +67,41 @@ def hub_tree(repo: str, revision: str, directory: str) -> dict[str, dict]:
     return entries
 
 
+def hub_sha256(repo: str, revision: str, repo_path: str) -> tuple[int, str]:
+    """Size and SHA-256 of a file the Hub keeps in git, where it only has a SHA-1 blob id."""
+    url = f"{HUB}/{repo}/resolve/{revision}/{urllib.parse.quote(repo_path)}"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    size = 0
+    with urllib.request.urlopen(request, timeout=120) as response:
+        while chunk := response.read(1 << 20):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest()
+
+
+def preset_voices(source: dict, spec: dict) -> list[dict]:
+    """One entry for each language of each preset voice: the engine has, say, ten voices that
+    speak thirty languages, and a client that can only name a voice still has to choose both."""
+    excluded = set(source.get("exclude_languages", []))
+    tags = source.get("language_tags", {})
+    genders = source.get("preset_genders", {})
+    voices = []
+    for language in spec.get("languages") or []:
+        if language in excluded:
+            continue
+        for preset in spec_voice_ids(spec):
+            voices.append({
+                "id": f"{language}-{preset}",
+                "engine_id": preset,
+                "name": preset,
+                "language": tags.get(language, language),
+                "engine_language": language,
+                "gender": genders.get(preset[0], ""),
+            })
+    return voices
+
+
 def kokoro_voice(voice_id: str) -> dict:
     language, engine_language = KOKORO_LANGUAGES[voice_id[0]]
     gender = {"f": "female", "m": "male"}[voice_id[1]]
@@ -106,12 +142,14 @@ def build_model(source: dict, audiocpp: Path, previous: dict | None, offline: bo
             relative = repo_path[len(strip) + 1:]
         return f"{target}/{relative}"
 
+    # Files of the same repository that audio.cpp's package leaves out, such as more voices.
+    wanted = list(package["files"]) + list(source.get("extra_files", []))
     previous_files = {f["repo_path"]: f for f in ((previous or {}).get("download") or {}).get("files", [])}
     if offline:
         if not previous:
             raise SystemExit(f"{source['id']}: --offline needs an existing catalog entry")
         revision = previous["download"]["revision"]
-        files = [dict(previous_files[path]) for path in package["files"]]
+        files = [dict(previous_files[path]) for path in wanted]
     else:
         key = (repo, branch)
         if key not in revisions:
@@ -119,7 +157,7 @@ def build_model(source: dict, audiocpp: Path, previous: dict | None, offline: bo
         revision = revisions[key]
         files = []
         trees: dict[str, dict] = {}
-        for repo_path in package["files"]:
+        for repo_path in wanted:
             directory = repo_path.rsplit("/", 1)[0] if "/" in repo_path else ""
             if directory not in trees:
                 trees[directory] = hub_tree(repo, revision, directory)
@@ -127,14 +165,12 @@ def build_model(source: dict, audiocpp: Path, previous: dict | None, offline: bo
             if entry is None:
                 raise SystemExit(f"{source['id']}: {repo}@{revision} has no file '{repo_path}'")
             lfs = entry.get("lfs") or {}
-            files.append({
-                "repo_path": repo_path,
-                "path": local_path(repo_path),
-                "size": int(lfs.get("size") or entry["size"]),
-                # Git-LFS files expose their SHA-256. Small files stored in git only have a SHA-1
-                # blob id, which is not pinned here.
-                "sha256": lfs.get("oid", ""),
-            })
+            size, sha256 = int(lfs.get("size") or entry["size"]), lfs.get("oid", "")
+            if not sha256:
+                # Git-LFS files expose their SHA-256. A small file kept in git only has a SHA-1
+                # blob id, so it is fetched once here: the service installs nothing unpinned.
+                size, sha256 = hub_sha256(repo, revision, repo_path)
+            files.append({"repo_path": repo_path, "path": local_path(repo_path), "size": size, "sha256": sha256})
 
     entry_file = next((f for f in files if f["path"].endswith(".gguf")), files[0])
 
@@ -142,6 +178,8 @@ def build_model(source: dict, audiocpp: Path, previous: dict | None, offline: bo
     if scheme == "kokoro":
         excluded = tuple(source.get("exclude_voice_prefixes", []))
         voices = [kokoro_voice(v) for v in spec_voice_ids(spec) if not v.startswith(excluded)]
+    elif scheme == "presets_by_language":
+        voices = preset_voices(source, spec)
     else:
         voices = source["voices"]
     voice_ids = {v["id"] for v in voices}
@@ -209,6 +247,12 @@ def main() -> int:
 
     revisions: dict = {}
     models = [build_model(s, args.audiocpp, previous.get(s["id"]), args.offline, revisions) for s in sources["models"]]
+    # A client may name a voice and nothing else, so one id never means two voices.
+    owners: dict[str, str] = {}
+    for model in models:
+        for name in [voice["id"] for voice in model["voices"]] + list(model["voice_aliases"]):
+            if owners.setdefault(name, model["id"]) != model["id"]:
+                raise SystemExit(f"voice '{name}' is in both {owners[name]} and {model['id']}")
     catalog = {
         "schema_version": sources["schema_version"],
         "generated_by": "scripts/gen_catalog.py",

@@ -89,16 +89,17 @@ jobs:
           sh scripts/build-audiocpp.sh --source audio.cpp-src --cpu-arch ${{ matrix.cpu_arch }} \
             --out build/engine --build-dir "$RUNNER_TEMP/audiocpp-build"
 
-      - name: Restore the model
+      # Every model of the catalog, 770 MB in all: each one is tried with the real engine.
+      - name: Restore the models
         id: model
         uses: actions/cache@v6
         with:
           path: models
-          key: model-${{ hashFiles('catalog/models.json') }}
+          key: models-${{ hashFiles('catalog/models.json') }}
 
-      - name: Download the model
+      - name: Download the models
         if: steps.model.outputs.cache-hit != 'true'
-        run: python3 scripts/fetch_model.py --models-dir models
+        run: python3 scripts/fetch_model.py --all --models-dir models
 
       # Qt for the desktop application, which so far exists for Windows only.
       - name: Restore Qt (Windows)
