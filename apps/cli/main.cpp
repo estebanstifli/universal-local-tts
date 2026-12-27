@@ -1,6 +1,8 @@
 // utts: command-line client of the TTS service.
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +17,7 @@
 #include "../common/args.h"
 #include "../common/interrupt.h"
 #include "utts/audio_out/player.h"
+#include "utts/core/audio/mp3.h"
 #include "utts/core/error.h"
 #include "utts/ipc/client.h"
 
@@ -65,7 +68,8 @@ void print_usage() {
         "    -s, --speed <x>       Speed multiplier, 0.25 to 4 (default 1)\n"
         "        --volume <x>      Volume multiplier, 0 to 2 (default 1)\n"
         "    -f, --file <path>     Read the text from a file\n"
-        "    -o, --out <file.wav>  Also save the audio as a WAV file\n"
+        "    -o, --out <file>      Also save the audio, as MP3 when the name ends in .mp3 and as\n"
+        "                          WAV otherwise\n"
         "        --no-play         Do not play, only save\n"
         "        --markdown        Treat the text as Markdown\n"
         "        --seed <n>        Fixed random seed, for repeatable output\n"
@@ -285,12 +289,13 @@ int speak(const Options & options) {
 
     const bool play = !options.no_play;
     const bool save = !options.out.empty();
-    if (!play && !save) throw Error(ErrorCode::InvalidArgument, "--no-play needs --out <file.wav>");
+    if (!play && !save) throw Error(ErrorCode::InvalidArgument, "--no-play needs --out <file>");
 
     auto client = connect(options);
     audio_out::Player player;
     std::vector<int16_t> recorded;
     int sample_rate = 0;
+    int channel_count = 1;
     std::atomic<bool> interrupted{false};
     apps::on_interrupt([&] {
         interrupted.store(true);
@@ -301,6 +306,7 @@ int speak(const Options & options) {
     ipc::Client::Handlers handlers;
     handlers.on_start = [&](int rate, int channels) {
         sample_rate = rate;
+        channel_count = channels;
         if (play) player.open(rate, channels);
     };
     handlers.on_audio = [&](const int16_t * samples, size_t count) {
@@ -312,7 +318,16 @@ int speak(const Options & options) {
     if (play && !interrupted.load()) player.drain();
     player.close();
 
-    if (save && !recorded.empty()) {
+    std::string extension = options.out.size() >= 4 ? options.out.substr(options.out.size() - 4) : std::string();
+    for (char & c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (save && !recorded.empty() && extension == ".mp3") {
+        const std::vector<uint8_t> mp3 = audio::make_mp3(sample_rate, channel_count, recorded.data(),
+                                                         recorded.size() / static_cast<size_t>(std::max(channel_count, 1)));
+        std::ofstream file(apps::utf8_path(options.out), std::ios::binary | std::ios::trunc);
+        if (!file) throw Error(ErrorCode::IoError, "cannot write " + options.out);
+        file.write(reinterpret_cast<const char *>(mp3.data()), static_cast<std::streamsize>(mp3.size()));
+        if (!file.flush()) throw Error(ErrorCode::IoError, "cannot write " + options.out);
+    } else if (save && !recorded.empty()) {
         // 44-byte PCM16 WAV header, then the samples.
         const uint32_t data_bytes = static_cast<uint32_t>(recorded.size() * sizeof(int16_t));
         const uint32_t rate = static_cast<uint32_t>(sample_rate);
@@ -367,7 +382,20 @@ int pull(const Options & options) {
     std::atomic<bool> interrupted{false};
     apps::on_interrupt([&] { interrupted.store(true); });
     const bool show = !options.as_json;
-    if (show) std::printf("downloading %s (%s)\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str());
+    if (show) {
+        // Where it comes from and under which license, before the first byte arrives.
+        std::string source;
+        std::string license;
+        const json listed = client->call("models");
+        for (const json & entry : listed.value("models", json::array())) {
+            if (entry.value("id", "") != id) continue;
+            source = entry.value("source", "");
+            license = entry.value("license", json::object()).value("spdx", "");
+        }
+        std::printf("downloading %s (%s)%s%s\n", id.c_str(), megabytes(status.value("bytes_total", 0.0) / 1e6).c_str(),
+                    source.empty() ? "" : " from ", source.c_str());
+        if (!license.empty()) std::printf("license: %s\n", license.c_str());
+    }
     bool cancel_sent = false;
     for (;;) {
         const std::string state = status.value("state", "");
