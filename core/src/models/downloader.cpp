@@ -137,6 +137,11 @@ DownloadStatus ModelDownloader::start(const std::string & name) {
         if (!stays_inside(file.path)) {
             throw Error(ErrorCode::Internal, "the catalog names a file outside the models folder: " + file.path);
         }
+        // Nothing is installed on the word of the server alone.
+        if (file.sha256.empty()) {
+            throw Error(ErrorCode::InvalidArgument,
+                        "the catalog has no checksum for " + file.repo_path + " of '" + model->id + "', so it is not downloaded");
+        }
         total += file.size;
     }
     // It may have been put there by other means since the service last looked.
@@ -446,13 +451,10 @@ void ModelDownloader::fetch_file(const std::shared_ptr<Job> & job, const ModelIn
         std::lock_guard lock(mutex_);
         job->status.state = DownloadStatus::State::Verifying;
     }
-    if (!file.sha256.empty()) {
-        const std::string actual = hash_of(part, cancelled);
-        if (actual != file.sha256) {
-            std::filesystem::remove(part, ec);
-            throw Error(ErrorCode::IoError, file.repo_path + " does not match the checksum in the catalog and was deleted. If it "
-                                                             "happens again, the file changed at its source.");
-        }
+    if (hash_of(part, cancelled) != file.sha256) {
+        std::filesystem::remove(part, ec);
+        throw Error(ErrorCode::IoError, file.repo_path + " does not match the checksum in the catalog and was deleted. If it "
+                                                         "happens again, the file changed at its source.");
     }
     std::filesystem::rename(part, target, ec);
     if (ec) throw Error(ErrorCode::IoError, "cannot put " + platform::utf8_from_path(target) + " in place: " + ec.message());

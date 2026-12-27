@@ -64,7 +64,7 @@ struct Downloads {
                "voices": [{"id": "v", "language": "en-US", "engine_language": "en"}],
                "download": {"repo": "org/some repo", "revision": "rev1", "files": [
                  {"repo_path": "Delta/delta.bin", "path": "Delta/delta.bin", "size": 1000, "sha256": ")" +
-            (weights_digest.empty() ? sha256(weights) : weights_digest) + R"("},
+            (weights_digest.empty() ? sha256(weights) : weights_digest == "none" ? std::string() : weights_digest) + R"("},
                  {"repo_path": "Delta/voices/all.bin", "path": "Delta/voices/all.bin", "size": 300, "sha256": ")" +
             sha256(voices) + R"("}]}},
               {"id": "nowhere", "family": "fake", "entry": "nowhere.bin", "default_voice": "v",
@@ -236,6 +236,19 @@ TEST_CASE("downloads: a file that does not match the catalog's checksum is never
     CHECK_FALSE(t.installed());
     CHECK_FALSE(std::filesystem::exists(t.weights_path()));
     CHECK_FALSE(std::filesystem::exists(t.weights_path().string() + ".part"));  // nothing to continue from
+}
+
+TEST_CASE("downloads: a file the catalog has no checksum for is not downloaded at all") {
+    Downloads t("none");
+    try {
+        t.downloader->start("delta");
+        FAIL("a file without a checksum was accepted");
+    } catch (const Error & e) {
+        CHECK(e.code() == ErrorCode::InvalidArgument);
+        CHECK(std::string(e.what()).find("no checksum") != std::string::npos);
+    }
+    CHECK(t.server->seen().empty());  // the server was not even asked
+    CHECK_FALSE(std::filesystem::exists(t.weights_path().string() + ".part"));
 }
 
 TEST_CASE("downloads: what the server sends beyond the catalog's size is not installed") {
