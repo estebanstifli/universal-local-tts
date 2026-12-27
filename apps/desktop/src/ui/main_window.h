@@ -29,7 +29,7 @@ struct Actions {
     QAction * stop = nullptr;
     QAction * previous = nullptr;
     QAction * next = nullptr;
-    QAction * export_wav = nullptr;
+    QAction * export_audio = nullptr;
     QAction * show_window = nullptr;
     QAction * history = nullptr;
     QAction * models = nullptr;

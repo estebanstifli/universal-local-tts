@@ -193,8 +193,8 @@ void App::createActions() {
     actions_.stop = make(tr("S&top"), [this] { reader_.stop(); });
     actions_.previous = make(tr("Pre&vious sentence"), [this] { reader_.previousSentence(); });
     actions_.next = make(tr("&Next sentence"), [this] { reader_.nextSentence(); });
-    actions_.export_wav = make(tr("Save as &audio..."), [this] { exportWav(window_->textToRead()); });
-    actions_.export_wav->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    actions_.export_audio = make(tr("Save as &audio..."), [this] { exportAudio(window_->textToRead()); });
+    actions_.export_audio->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     actions_.show_window = make(tr("&Open Universal TTS Reader"), [this] { showWindow(); });
     actions_.history = make(tr("&History..."), [this] { showHistory(); });
     actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
@@ -598,7 +598,7 @@ void App::showHistory() {
         connect(history_dialog_, &HistoryDialog::readRequested, this, [this](const QString & text) {
             read(text, QStringLiteral("history"));
         });
-        connect(history_dialog_, &HistoryDialog::exportRequested, this, &App::exportWav);
+        connect(history_dialog_, &HistoryDialog::exportRequested, this, &App::exportAudio);
     }
     history_dialog_->reload();
     history_dialog_->show();
@@ -630,12 +630,13 @@ void App::showAbout() {
            "<p>Reads selected text, the clipboard and text files aloud.</p>"
            "<p>The speech is made on this computer by the Universal Local TTS service, which is built on "
            "audio.cpp. Nothing you read leaves the computer.</p>"
-           "<p>This application uses Qt under the GNU LGPL version 3. The licenses of everything it ships with "
-           "are in the <i>licenses</i> folder next to the program.</p>")
+           "<p>This application uses Qt under the GNU LGPL version 3, and writes MP3 files with the LAME encoder "
+           "under the GNU Library General Public License. The licenses of everything it ships with are in the "
+           "<i>licenses</i> folder next to the program.</p>")
             .arg(QStringLiteral(UTTS_VERSION_STRING)));
 }
 
-void App::exportWav(const QString & text) {
+void App::exportAudio(const QString & text) {
     QWidget * const parent = window_->isVisible() ? window_.get() : nullptr;
     if (text.trimmed().isEmpty()) {
         notice(tr("There is no text to save as audio."));
@@ -647,11 +648,20 @@ void App::exportWav(const QString & text) {
     }
     QString folder = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
     if (folder.isEmpty()) folder = QDir::homePath();
+    // MP3 or WAV; the one used last comes first.
+    const QString mp3_filter = tr("MP3 audio (*.mp3)");
+    const QString wav_filter = tr("WAV audio, uncompressed (*.wav)");
+    const bool mp3_first = settings_.exportFormat() == QLatin1String("mp3");
     const QString suggested = QDir(folder).filePath(
-        QStringLiteral("reading-%1.wav").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
-    QString path = QFileDialog::getSaveFileName(parent, tr("Save as audio"), suggested, tr("WAV audio (*.wav)"));
-    if (path.isEmpty()) return;
-    if (!path.endsWith(QLatin1String(".wav"), Qt::CaseInsensitive)) path += QStringLiteral(".wav");
+        QStringLiteral("reading-%1.%2").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+                                            settings_.exportFormat()));
+    QString filter = mp3_first ? mp3_filter : wav_filter;
+    const QString chosen = QFileDialog::getSaveFileName(
+        parent, tr("Save as audio"), suggested, mp3_first ? mp3_filter + QStringLiteral(";;") + wav_filter : wav_filter + QStringLiteral(";;") + mp3_filter,
+        &filter);
+    if (chosen.isEmpty()) return;
+    const QString path = Exporter::pathFor(chosen, filter == mp3_filter);
+    settings_.setExportFormat(Exporter::isMp3(path) ? QStringLiteral("mp3") : QStringLiteral("wav"));
 
     export_progress_ = new QProgressDialog(tr("Saving the audio..."), tr("Cancel"), 0, 1000, parent);
     export_progress_->setWindowTitle(tr("Save as audio"));

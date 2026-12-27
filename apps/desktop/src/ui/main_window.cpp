@@ -120,7 +120,7 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
 
     QMenu * const file = menuBar()->addMenu(tr("&File"));
     file->addAction(actions.open_file);
-    file->addAction(actions.export_wav);
+    file->addAction(actions.export_audio);
     file->addSeparator();
     file->addAction(actions.quit);
     QMenu * const reading = menuBar()->addMenu(tr("&Reading"));

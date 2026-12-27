@@ -57,6 +57,10 @@ public:
     int historyDays() const;
     void setHistoryDays(int days);
 
+    // The format "Save as audio" last wrote, offered first the next time: "mp3" or "wav".
+    QString exportFormat() const;
+    void setExportFormat(const QString & format);
+
     // "system", "light" or "dark".
     QString theme() const;
     void setTheme(const QString & theme);

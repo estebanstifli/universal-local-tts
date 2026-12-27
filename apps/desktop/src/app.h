@@ -85,7 +85,7 @@ private:
     void notice(const QString & text);
     void openFile();
     void readWindowText();
-    void exportWav(const QString & text);
+    void exportAudio(const QString & text);
     void chooseVoice();
     void setVoice(const QString & voice);
     void setSpeed(double speed);

@@ -1,4 +1,4 @@
-// Saving a text as a WAV file, with the real service.
+// Saving a text as an audio file, WAV or MP3, with the real service.
 
 #include <doctest/doctest.h>
 
@@ -79,6 +79,69 @@ TEST_CASE("export: a text becomes a WAV file that any player can open") {
         CHECK(fraction <= 1.0);
     }
     MESSAGE("exported " << seconds << " s at " << rate << " Hz, peak " << peak);
+}
+
+TEST_CASE("export: a text becomes an MP3 file, an eighth of the size, that says the same") {
+    NEEDS_SERVICE();
+    const QString folder = desktoptest::temp_dir();
+    ReadRequest request;
+    request.text = QStringLiteral("This text is saved as audio. It has a second sentence. And a third one, to be sure.");
+    QByteArray files[2];
+    for (const char * name : {"reading.MP3", "reading.wav"}) {
+        const QString path = QDir(folder).filePath(QLatin1String(name));
+        Exporter exporter;
+        Outcome outcome(exporter);
+        exporter.start(request, path);
+        REQUIRE(wait_until([&] { return outcome.done; }, kPatience));
+        CHECK_MESSAGE(outcome.ok, outcome.message.toStdString());
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::ReadOnly));
+        files[Exporter::isMp3(path) ? 0 : 1] = file.readAll();
+    }
+    const QByteArray & mp3 = files[0];
+    const QByteArray & wav = files[1];
+    REQUIRE(wav.size() > 44);
+    const quint32 rate = u32(wav, 24);
+    const double seconds = static_cast<double>(wav.size() - 44) / 2.0 / rate;
+
+    // MPEG audio frames from the first byte to the last: no header to patch, no tag.
+    qsizetype offset = 0;
+    int frames = 0;
+    int samples_per_frame = 0;
+    while (offset + 4 <= mp3.size()) {
+        const auto byte = [&](qsizetype i) { return static_cast<quint8>(mp3[offset + i]); };
+        REQUIRE_MESSAGE((byte(0) == 0xFF && (byte(1) & 0xE0) == 0xE0), "no MP3 frame at byte " << offset << " of " << mp3.size());
+        const int version = (byte(1) >> 3) & 3;  // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5
+        REQUIRE(((byte(1) >> 1) & 3) == 1);       // Layer III
+        static const int kRates[3] = {44100, 48000, 32000};
+        static const int kV1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+        static const int kV2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+        const int kbps = version == 3 ? kV1[byte(2) >> 4] : kV2[byte(2) >> 4];
+        const int frame_rate = kRates[(byte(2) >> 2) & 3] / (version == 3 ? 1 : version == 2 ? 2 : 4);
+        REQUIRE(kbps > 0);
+        CHECK(frame_rate == static_cast<int>(rate));
+        CHECK((byte(3) >> 6) == 3);  // mono
+        samples_per_frame = version == 3 ? 1152 : 576;
+        offset += (version == 3 ? 144 : 72) * kbps * 1000 / frame_rate + ((byte(2) >> 1) & 1);
+        ++frames;
+    }
+    CHECK(offset == mp3.size());
+    // The same length of speech as the WAV of the same text, give or take the encoder's padding.
+    const double mp3_seconds = static_cast<double>(frames) * samples_per_frame / rate;
+    CHECK(mp3_seconds == doctest::Approx(seconds).epsilon(0.05));
+    CHECK(mp3.size() * 4 < wav.size());
+    MESSAGE("exported " << mp3_seconds << " s as " << mp3.size() << " bytes of MP3; the WAV is " << wav.size() << " bytes");
+}
+
+TEST_CASE("export: the file gets the extension of the format that was chosen, unless one was typed") {
+    CHECK(Exporter::pathFor(QStringLiteral("C:/music/a"), true) == QLatin1String("C:/music/a.mp3"));
+    CHECK(Exporter::pathFor(QStringLiteral("C:/music/a"), false) == QLatin1String("C:/music/a.wav"));
+    CHECK(Exporter::pathFor(QStringLiteral("C:/music/a.wav"), true) == QLatin1String("C:/music/a.wav"));
+    CHECK(Exporter::pathFor(QStringLiteral("C:/music/a.MP3"), false) == QLatin1String("C:/music/a.MP3"));
+    CHECK(Exporter::pathFor(QStringLiteral("C:/music/notes.txt"), true) == QLatin1String("C:/music/notes.txt.mp3"));
+    CHECK(Exporter::pathFor(QString(), true).isEmpty());
+    CHECK(Exporter::isMp3(QStringLiteral("a.Mp3")));
+    CHECK_FALSE(Exporter::isMp3(QStringLiteral("a.mp3.wav")));
 }
 
 TEST_CASE("export: cancelling leaves no half-written file") {

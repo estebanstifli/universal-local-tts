@@ -78,6 +78,12 @@ int Settings::historyDays() const {
 }
 void Settings::setHistoryDays(int days) { set(QStringLiteral("history/days"), std::clamp(days, 0, 3650)); }
 
+QString Settings::exportFormat() const {
+    return store_.value(QStringLiteral("export/format")).toString() == QLatin1String("wav") ? QStringLiteral("wav")
+                                                                                             : QStringLiteral("mp3");
+}
+void Settings::setExportFormat(const QString & format) { set(QStringLiteral("export/format"), format); }
+
 QString Settings::theme() const {
     const QString theme = store_.value(QStringLiteral("appearance/theme"), QStringLiteral("system")).toString();
     return theme == QLatin1String("light") || theme == QLatin1String("dark") ? theme : QStringLiteral("system");

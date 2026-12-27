@@ -35,7 +35,7 @@ add_library(utts_reader_lib STATIC
 target_include_directories(utts_reader_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(utts_reader_lib
     PUBLIC Qt6::Widgets Qt6::Sql utts_client_static utts_sdk_cpp utts_audio_out utts_core
-    PRIVATE utts_build_flags ole32 oleaut32 user32)
+    PRIVATE utts_mp3 utts_build_flags ole32 oleaut32 user32)
 
 qt_add_executable(utts_reader WIN32 src/main.cpp)
 set_target_properties(utts_reader PROPERTIES OUTPUT_NAME utts-reader)

@@ -37,7 +37,22 @@ TEST_CASE("settings: a new file gives the documented defaults") {
     CHECK(settings.historyEnabled());
     CHECK(settings.historyDays() == 30);
     CHECK(settings.theme() == QLatin1String("system"));
+    CHECK(settings.exportFormat() == QLatin1String("mp3"));
     CHECK(settings.firstRun());
+}
+
+TEST_CASE("settings: the format last saved in is remembered, and nonsense is not") {
+    const QString file = settings_file();
+    {
+        Settings settings(file);
+        settings.setExportFormat(QStringLiteral("wav"));
+    }
+    {
+        Settings settings(file);
+        CHECK(settings.exportFormat() == QLatin1String("wav"));
+        settings.setExportFormat(QStringLiteral("ogg"));
+        CHECK(settings.exportFormat() == QLatin1String("mp3"));
+    }
 }
 
 TEST_CASE("settings: what is set is there after a restart") {
