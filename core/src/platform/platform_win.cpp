@@ -57,6 +57,13 @@ std::wstring current_user_sid() {
 }  // namespace
 
 std::filesystem::path user_data_dir() {
+    // UTTS_DATA_DIR, when it is a full path, is the folder.
+    wchar_t chosen[1024];
+    const DWORD length = GetEnvironmentVariableW(L"UTTS_DATA_DIR", chosen, 1024);
+    if (length > 0 && length < 1024) {
+        const std::filesystem::path folder(std::wstring(chosen, length));
+        if (folder.is_absolute()) return folder;
+    }
     PWSTR raw = nullptr;
     std::filesystem::path base;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &raw))) {

@@ -243,3 +243,19 @@ TEST_CASE("what an installer leaves next to the program says where its models go
     std::error_code ec;
     std::filesystem::remove_all(program, ec);
 }
+
+TEST_CASE("UTTS_DATA_DIR takes the place of the per-user folders, when it is a full path") {
+    const std::filesystem::path usual_config = default_config_path();
+    const std::filesystem::path usual_models = default_models_dir();
+    const std::filesystem::path carried = std::filesystem::temp_directory_path() / "utts carried";
+    platform::set_environment_for_libraries("UTTS_DATA_DIR", platform::utf8_from_path(carried));
+    CHECK(default_config_path() == carried / "config.json");
+    CHECK(default_token_path() == carried / "api-token");
+    CHECK(default_models_dir() == carried / "models");
+    // A folder named from wherever the program happened to be started is not one.
+    platform::set_environment_for_libraries("UTTS_DATA_DIR", "somewhere");
+    CHECK(default_config_path() == usual_config);
+    platform::set_environment_for_libraries("UTTS_DATA_DIR", "");
+    CHECK(default_config_path() == usual_config);
+    CHECK(default_models_dir() == usual_models);
+}

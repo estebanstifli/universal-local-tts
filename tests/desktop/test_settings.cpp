@@ -22,6 +22,15 @@ TEST_CASE("settings: the data folder is in the local profile, next to the servic
     REQUIRE(!local.isEmpty());
     const QString expected = local + QStringLiteral("/UniversalTTS/Reader");
     CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
+
+    // UTTS_DATA_DIR moves it, with everything else the programs keep, when it is a full path.
+    const QString elsewhere = QDir::cleanPath(QDir::tempPath() + QStringLiteral("/utts carried"));
+    qputenv("UTTS_DATA_DIR", QDir::toNativeSeparators(elsewhere).toUtf8());
+    CHECK(QDir::cleanPath(defaultDataDir()) == elsewhere + QStringLiteral("/Reader"));
+    qputenv("UTTS_DATA_DIR", "somewhere");
+    CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
+    qunsetenv("UTTS_DATA_DIR");
+    CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
 }
 
 TEST_CASE("settings: a new file gives the documented defaults") {

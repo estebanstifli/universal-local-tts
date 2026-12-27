@@ -12,6 +12,11 @@ namespace utts::platform {
 
 // Windows: %LOCALAPPDATA%\UniversalTTS   Linux: $XDG_DATA_HOME/universal-tts
 // macOS:   ~/Library/Application Support/UniversalTTS
+//
+// The environment variable UTTS_DATA_DIR, when it holds a full path, takes the place of both
+// folders: everything the programs keep for the user, the configuration, the API token and the
+// models unless they were given a folder of their own, is then in there. For a copy that is
+// carried around on a drive, and for trying the programs without touching what a user has.
 std::filesystem::path user_data_dir();
 // Windows: same as data dir   Linux: $XDG_CONFIG_HOME/universal-tts   macOS: same as data dir
 std::filesystem::path user_config_dir();

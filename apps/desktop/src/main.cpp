@@ -58,6 +58,9 @@ int main(int argc, char ** argv) {
         if (forwarded.isEmpty()) forwarded.append(QStringLiteral("--show"));
         return utts::reader::NativeEvents::sendToRunning(instance, forwarded) ? 0 : 1;
     }
+    // Told to quit when no copy is running: there is nothing to do, and this one does not stay.
+    // An installer asks this of whatever copy there may be before it replaces the program.
+    if (arguments.contains(QStringLiteral("--quit"))) return 0;
 
     utts::reader::App reader(data_dir, instance);
     reader.start(arguments);

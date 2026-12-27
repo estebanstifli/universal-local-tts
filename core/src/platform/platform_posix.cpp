@@ -44,9 +44,16 @@ std::filesystem::path env_dir(const char * name, const std::filesystem::path & f
 }
 #endif
 
+// UTTS_DATA_DIR, when it is a full path: the one folder for everything kept for the user.
+std::filesystem::path chosen_dir() {
+    if (const char * value = std::getenv("UTTS_DATA_DIR"); value && *value == '/') return value;
+    return {};
+}
+
 }  // namespace
 
 std::filesystem::path user_data_dir() {
+    if (const std::filesystem::path chosen = chosen_dir(); !chosen.empty()) return chosen;
 #if defined(__APPLE__)
     return home_dir() / "Library" / "Application Support" / "UniversalTTS";
 #else
@@ -55,6 +62,7 @@ std::filesystem::path user_data_dir() {
 }
 
 std::filesystem::path user_config_dir() {
+    if (const std::filesystem::path chosen = chosen_dir(); !chosen.empty()) return chosen;
 #if defined(__APPLE__)
     return user_data_dir();
 #else

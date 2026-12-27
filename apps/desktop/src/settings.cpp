@@ -8,6 +8,10 @@
 namespace utts::reader {
 
 QString defaultDataDir() {
+    // UTTS_DATA_DIR, when it is a full path, holds everything the programs keep for the user;
+    // the service reads it the same way.
+    const QString chosen = qEnvironmentVariable("UTTS_DATA_DIR");
+    if (!chosen.isEmpty() && QDir::isAbsolutePath(chosen)) return QDir(chosen).filePath(QStringLiteral("Reader"));
     return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
         .filePath(QStringLiteral("UniversalTTS/Reader"));
 }

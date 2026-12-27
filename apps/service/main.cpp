@@ -3,6 +3,7 @@
 #include <cctype>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -219,10 +220,14 @@ int main(int argc, char ** argv) {
 
         const std::string endpoint = options.endpoint.empty() ? ipc::default_endpoint() : options.endpoint;
         // One service per user and endpoint. A second copy would load the models a second time.
+        // An endpoint of its own, named on the command line or in UTTS_ENDPOINT, is a service
+        // of its own: it does not keep the user's usual one from running, nor the other way round.
         std::string lock_name = "utts-service";
-        if (!options.endpoint.empty()) {
-            for (const char c : options.endpoint) lock_name.push_back(std::isalnum(static_cast<unsigned char>(c)) ? c : '-');
+        std::string own_endpoint = options.endpoint;
+        if (own_endpoint.empty()) {
+            if (const char * named = std::getenv("UTTS_ENDPOINT"); named && *named) own_endpoint = named;
         }
+        for (const char c : own_endpoint) lock_name.push_back(std::isalnum(static_cast<unsigned char>(c)) ? c : '-');
         const auto instance = platform::InstanceLock::try_acquire(lock_name);
         if (!instance) {
             std::fprintf(stderr, "utts-service is already running for this user.\n");
