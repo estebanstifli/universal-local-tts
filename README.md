@@ -12,9 +12,8 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 > the service, the command line, the REST API and the SDK, on Windows and on Linux, and on
 > Windows also the selected-text reader and the SAPI 5 voices. On macOS the service builds and
 > passes the tests in CI, but nobody has used it on a Mac. **These do not exist yet:** the
-> installer, models other than Kokoro, the Speech Dispatcher module, the reader for Linux and
-> macOS and the macOS extension. **Nobody has listened to the result yet, and no screen reader
-> has been tried.**
+> installer, the Speech Dispatcher module, the reader for Linux and macOS and the macOS
+> extension. **Nobody has listened to the result yet, and no screen reader has been tried.**
 > The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
 > with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
@@ -42,8 +41,19 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 - **SAPI 5 voices** (Windows): every installed voice of the service can be registered as a
   system voice for programs that use SAPI 5 or `System.Speech`, 64-bit and 32-bit. See
   [System voices](#system-voices-sapi-5-windows).
-- **Default model: Kokoro-82M** (Apache-2.0, 190 MB): 49 voices in English (US and UK), Spanish,
-  French, Italian, Brazilian Portuguese, Hindi and Mandarin Chinese.
+- **Four models to choose from**, all small enough for a CPU. Kokoro is the default; the others
+  are downloaded with `utts pull <model>` or from the reader.
+
+| Model | Download | Voices and languages | License | Speed here¹ |
+|---|---:|---|---|---:|
+| `kokoro-82m` Kokoro 82M (default) | 190 MB | 49 voices: English (US and UK), Spanish, French, Italian, Brazilian Portuguese, Hindi, Mandarin Chinese | Apache-2.0 | 2× |
+| `supertonic-3` Supertonic 3 | 193 MB | 10 voices that each speak 31 languages, at 44.1 kHz | BigScience OpenRAIL-M: free to use, also commercially, with use restrictions | 5× |
+| `kitten-mini` KittenTTS Mini 0.8 | 302 MB | 8 voices, English | Apache-2.0 | 3.7× |
+| `phonon-31m-en` Phonon 31m | 86 MB | 1 voice, English | Apache-2.0 | 4.2× |
+
+¹ Times faster than real time on a Ryzen 9 3900XT, CPU only, 8 threads; the measurements are in
+[BENCHMARKS.md](BENCHMARKS.md). They say how fast a model is, not how good it sounds: nobody has
+listened to them yet.
 
 ## Try it on Windows
 
@@ -71,8 +81,10 @@ cd build\release\bin
 .\utts stop
 ```
 
-`utts models` lists the catalog with what is installed, `utts rm <model>` deletes a model, and
-`-o` writes MP3 or WAV depending on the name of the file.
+`utts models` lists the catalog with what is installed, `utts pull supertonic-3` downloads
+another model, `utts rm <model>` deletes one, and `-o` writes MP3 or WAV depending on the name of
+the file. A voice chooses its model: `.\utts speak "Hola." --voice es-F1` speaks with Supertonic
+when it is installed, and the model that was loaded gives way to it.
 
 The build in step 1 uses the instruction set of this machine's CPU by default
 (`-CpuArch native`): it is the fastest one here and **is not suitable for taking to another

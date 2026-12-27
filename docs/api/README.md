@@ -52,12 +52,12 @@ curl http://127.0.0.1:7701/api/downloads
 | Field | Behavior |
 |---|---|
 | `input` | Same. Without the 4096-character limit: the service chunks the text (configurable maximum, 500 000 by default). |
-| `model` | Optional. Accepts the catalog identifier (`kokoro-82m`), the alias `kokoro` and, so that existing clients do not have to be touched, `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts`, which select the default model. |
-| `voice` | Optional. Voice identifier (`ef_dora`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of the model. Also `{"id": "..."}`. |
+| `model` | Optional. Accepts a catalog identifier (`kokoro-82m`, `supertonic-3`, `kitten-mini`, `phonon-31m-en`), the alias `kokoro` and, so that existing clients do not have to be touched, `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts`, which select the default model. A model that is not loaded is loaded for the request, in place of the one that was. |
+| `voice` | Optional. Voice identifier (`ef_dora`, `es-F1`, `Leo`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of Kokoro. Also `{"id": "..."}`. A voice identifier is unique among all models, so without `model` the voice also chooses its model. Supertonic's ten voices speak 31 languages each and are listed once for every language: `es-F1` is F1 speaking Spanish. |
 | `speed` | Same, from 0.25 to 4. |
-| `response_format` | `mp3` (the default, as with OpenAI), `wav` and `pcm` are actually produced. MP3 is encoded by LAME at the sample rate of the model, 64 kbit/s for mono audio up to 24 kHz. **`opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service has no encoder for them. |
+| `response_format` | `mp3` (the default, as with OpenAI), `wav` and `pcm` are actually produced. MP3 is encoded by LAME at the sample rate of the model: 64 kbit/s for mono audio up to 24 kHz, 96 kbit/s above. **`opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service has no encoder for them. |
 | `stream_format` | `audio` (default) or `sse`, with the same `speech.audio.delta` and `speech.audio.done` events. |
-| `instructions` | Ignored: Kokoro does not support style instructions. |
+| `instructions` | Ignored: no model of the catalog takes style instructions. |
 | `stream` | Extension: sends the audio as it is synthesized. `pcm` and `sse` always do. |
 | `language`, `volume`, `priority`, `input_format`, `seed`, `options` | Extensions, described in [openapi.yaml](openapi.yaml). |
 

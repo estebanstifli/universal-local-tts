@@ -116,7 +116,7 @@ and their tests, is built and tested without the engine (`-DUTTS_BUILD_SERVICE=O
 | `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, in `utts_engine_audiocpp`, is the real implementation on top of the C API. |
 | `text/` | Normalization (whitespace, control characters, Markdown) and segmentation into sentences and chunks with a "speech cost" budget. |
 | `audio/` | float→PCM16 conversion, gain, downmix to mono, WAV, trimming of the padding silence, and speed change without altering the pitch (WSOLA) for models that do not do it natively. MP3 output is a library of its own, `utts_mp3`, the only one that links LAME: the service, the CLI and the reader link it; the SDK and the SAPI engine do not. |
-| `models/` | Catalog of models and voices, aliases, detection of installed models, and `ModelDownloader` (see [Model downloads](#model-downloads)). |
+| `models/` | Catalog of models and voices, aliases, detection of installed models, and `ModelDownloader` (see [Model downloads](#model-downloads)). A voice id is unique in the whole catalog, so it also names its model; a voice of the engine that speaks several languages is one catalog voice for each (`es-F1`, with `engine_id` `F1`), because the reader, SAPI and OpenAI's API all choose a voice and nothing else. |
 | `service/` | `TtsService`: scheduler and residency manager in a single piece. Queue with priorities, cancellation, bounded output queues, on-demand loading, LRU, idle unload, memory guard and metrics. It is the single facade used by IPC and REST. |
 | `platform/` | Per-user paths, system and process memory, visible GPUs, single instance, and the system's HTTP client behind `HttpFetcher`. |
 

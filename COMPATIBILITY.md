@@ -65,8 +65,17 @@ it.
 |---|---|
 | Kokoro-82M q8_0 | ✅ voices of the eight languages synthesized and measured (duration and level) on every run of the integration tests |
 | Kokoro, Japanese voices | ❌ excluded: they need MeCab and UniDic, which the package does not include |
-| Pocket TTS, Supertonic, KittenTTS, Piper | ⬜ the engine is built with those families, but they are not in the catalog and have not been tested |
-| Phonon, Qwen3-TTS, OmniVoice, Drama 3 | ⬜ |
+| Supertonic 3 q8_0 | ✅ on Windows 10 and Ubuntu 24.04 (WSL2): one sentence in each of its 31 languages, its ten voices, the speed setting and a long paragraph full of numbers and symbols, on every run of the integration tests. 44.1 kHz |
+| KittenTTS Mini 0.8 | ✅ on Windows 10 and Ubuntu 24.04 (WSL2): its eight voices, the speed setting and the long paragraph |
+| Phonon 31m English q8_0 | ✅ on Windows 10 and Ubuntu 24.04 (WSL2): its voice, the speed setting and the long paragraph |
+| The three above as Windows voices | 🟡 Supertonic (Spanish, 64-bit and 32-bit) and Phonon spoke through SAPI into a file, registered for one user. Not in the automated tests |
+| Piper `en_US-lessac-medium` | ❌ left out: its training data is licensed for research only ([LICENSES.md](LICENSES.md)) |
+| Pocket TTS, KittenTTS 2 Mini | ⬜ the engine is built with those families, but they are not in the catalog and have not been tested |
+| Phonon 40m, Qwen3-TTS, OmniVoice, Drama 3 | ⬜ |
+
+"Verified" means here what it means for Kokoro: non-silent audio of plausible duration, without
+clipping. **Nobody has listened to any of these models**, and nobody who speaks them has judged
+the 31 languages of Supertonic.
 
 Languages verified with Kokoro: English (US and UK), Spanish, French, Italian, Brazilian
 Portuguese, Hindi and Mandarin Chinese. "Verified" means that it produces non-silent audio of

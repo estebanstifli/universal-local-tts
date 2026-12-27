@@ -12,7 +12,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **In progress**: model downloads and MP3 are done; the catalog still has one model and there is no window for devices and memory |
+| 4 Advanced management | **In progress**: model downloads, MP3 and a catalog of four verified models are done; there is no window for devices and memory |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
 | 7 Distribution | Started: CI on the three platforms and API documentation; no installer and no packages |
@@ -21,15 +21,15 @@ and their criteria are in [PLAN.md](PLAN.md).
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio (WAV and MP3), catalog, configuration, model downloads from a test server, and the scheduler with a test engine | 96 test cases, 1866 assertions | same |
-| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 92 test cases, 1223 assertions | same |
-| `integration` | Real audio.cpp and Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory | 11 test cases, 409 assertions | same |
-| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 79 test cases, 2102 assertions | — (Windows only) |
+| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration, model downloads from a test server, and the scheduler with a test engine | 100 test cases, 3087 assertions | same |
+| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 92 test cases, 1221 or 1223 assertions (two are made only when a race goes one way) | same |
+| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another | 18 test cases, 1046 assertions | same |
+| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 79 test cases, 2741 assertions with the four models installed (2103 with Kokoro alone) | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
-`macos-15` (arm64), with the engine built there and the model downloaded by
-`scripts/fetch_model.py`; `desktop` and `sapi` run there on `windows-2022`. The `sapi` figures are
+`macos-15` (arm64), with the engine built there and the four models downloaded by
+`scripts/fetch_model.py --all`; `desktop` and `sapi` run there on `windows-2022`. The `sapi` figures are
 from its last run; its code has not changed since. After that an
 end-to-end test is run with the real service: `scripts/smoke.ps1` and `scripts/smoke.sh`, and on
 Windows `scripts/smoke-sapi.ps1`, which registers the voices in the system's list and speaks
@@ -200,7 +200,7 @@ third-party SAPI application has been tried.
 | Downloads from the service | **Done** on Windows and on Linux; on macOS only what CI runs. See below |
 | Models window in the reader | **Done**: every model of the catalog with its license, size and source; download, stop, continue, delete |
 | MP3 | **Done**: the REST API (its default, as in OpenAI), `utts speak -o file.mp3` and the reader's export |
-| More models in the catalog | **No.** Only Kokoro |
+| More models in the catalog | **Done**: Supertonic 3, KittenTTS Mini 0.8 and Phonon 31m besides Kokoro, each verified with real audio. See below |
 | Choosing the backend, the device and the memory limits from the reader | **No.** They are in `config.json` only |
 | Weights in RAM with upload to VRAM | Only the proposal: [docs/proposals/](docs/proposals/audio-cpp-upstream.md) |
 
@@ -223,6 +223,36 @@ What came out of testing downloads:
   callback, so a cancellation takes effect in a fraction of a second. It has a test.
 - **A download that failed at once was never reported as finished** to the reader, which only
   noticed downloads it had seen in progress. It now follows every download it asked for.
+
+The catalog, as it was checked:
+
+| Model | What was run | Where |
+|---|---|---|
+| Supertonic 3 (Q8), 193 MB | One sentence in each of its 31 languages; its ten voices in Spanish, and in German by the engine's own voice names; 0.75×, 1× and 1.5×; a paragraph full of numbers, symbols and an address | Windows 10 and Ubuntu 24.04 (WSL2), in the `integration` suite |
+| KittenTTS Mini 0.8, 302 MB | Its eight voices; the three speeds; the paragraph | the same |
+| Phonon 31m English (Q8), 86 MB | Its voice; the three speeds; the paragraph | the same |
+| All four | Downloaded by the service itself from Hugging Face, every file against its SHA-256. One after another in the same service, twice round: each change unloads the model before | the same |
+| As Windows voices | Supertonic in Spanish from 64-bit and 32-bit PowerShell, and Phonon, into a file at 44.1 kHz; `scripts/smoke-sapi.ps1` with the 368 voices of the four models registered for one user | Windows 10, by hand |
+
+What "verified" means, and does not: every one of those requests gave audio that is not silent,
+does not clip and lasts what such a sentence plausibly lasts. **Nobody has listened to it**, and
+nobody who speaks them has judged Supertonic's 31 languages.
+
+What came out of adding models:
+
+- **A voice that speaks 31 languages does not fit a list of voices with one language each**,
+  which is what the reader, SAPI and a client that can only name a voice all work with.
+  Supertonic's ten voices are listed once for every language, as `es-F1` and `en-M2`; the
+  engine is still asked for `F1`, in Spanish.
+- **Two of the models refuse a request that names a language**, because they speak only one.
+  The service no longer passes a language to a model that has none to choose from.
+- **Voice ids are now unique in the whole catalog**, and checked when the catalog is generated
+  and in the tests, so a voice chooses its model without the client naming it.
+- **Piper's Lessac voice was left out**: its training data is licensed for research only.
+- **A file the catalog gave no checksum for used to be installed unchecked.** It is now refused
+  before anything is fetched, and the catalog generator pins the small files too.
+- KittenTTS and Phonon commit 2.9 and 2.4 GiB with the engine's default sizes; Supertonic 0.6
+  ([BENCHMARKS.md](BENCHMARKS.md)).
 
 MP3, as it was checked:
 
@@ -265,8 +295,7 @@ MP3, as it was checked:
 
 1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
    machine cannot do.
-2. More lightweight models in the catalog, and the settings for devices and memory in the
-   reader (the rest of phase 4).
+2. The settings for devices and memory in the reader (the rest of phase 4).
 3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
    reader's windows with NVDA and Narrator, and the capture in Word.
 4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
@@ -276,8 +305,13 @@ MP3, as it was checked:
 
 ## Known limitations
 
-- The catalog has one model. Others that the engine can run are not offered until each has
-  been tried here.
+- The catalog has four models. Others that the engine can run are not offered until each has
+  been tried here and its license is clear; Pocket TTS is the next candidate, once the license
+  of each of its voices is established.
+- With several models installed, `utts-sapi register` adds every voice of all of them: 368 with
+  the four. `--language` and `--voice` choose.
+- A client that uses OpenAI's voice names (`alloy`, `nova`...) gets Kokoro, the only model that
+  has them.
 - Downloads come from Hugging Face, one file at a time, and only for models of the catalog that
   ships with the program. On Linux and macOS they need the system's libcurl.
 - MP3 is the only compressed format: constant bit rate, no tags. `opus`, `aac` and `flac` are

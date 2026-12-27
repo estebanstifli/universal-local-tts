@@ -110,6 +110,26 @@ MiB, with no measurable change in speed. The tests that back the change are in
 against the page file. What the model actually touches is much less: 540 MB resident on Linux
 and a footprint of 445 MiB on macOS (next table).
 
+## The other models of the catalog
+
+Same machine, CPU, 8 threads, three runs for each text, `utts_bench --model <id>`; Kokoro again
+for comparison, from the same session.
+
+| Model | Load ms | Cold first audio ms | First audio ms, short text | First audio ms, paragraph | Stall ms, paragraph | RTF streamed, paragraph | RTF whole, short | RTF whole, long | Private MiB loaded | Private MiB after unload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Kokoro 82M (Q8) | 1398 | 2719 | 1433 | 1490 | 0 | 0.506 | 0.789 | 0.449 | 1841 | 7 |
+| Supertonic 3 (Q8), 44.1 kHz | 1633 | 2137 | 555 | 582 | 0 | 0.199 | 0.300 | 0.195 | 624 | 4 |
+| KittenTTS Mini 0.8 | 770 | 1783 | 1205 | 1176 | 0 | 0.273 | 0.350 | 0.257 | 2950 | 6 |
+| Phonon 31m English (Q8) | 101 | 663 | 554 | 578 | 0 | 0.238 | 0.293 | 0.240 | 2422 | 5 |
+
+- **Supertonic is the fastest and the lightest in memory** here: first audio in a little over
+  half a second with the model loaded, five times faster than real time, 624 MiB committed.
+- **Phonon loads in a tenth of a second** and KittenTTS in under a second; both commit more
+  memory than Kokoro (2.4 and 2.9 GiB), with audio.cpp's default sizes for their graph arenas.
+  Whether those can be made smaller, as Kokoro's were, **has not been tried**.
+- All four give the memory back when they are unloaded.
+- These are speeds, not quality: nobody has listened to the result.
+
 ## Other machines
 
 These figures are not a benchmark: they come from a single run of the integration tests, which

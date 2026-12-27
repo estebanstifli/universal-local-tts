@@ -763,12 +763,16 @@ components:
     Voice:
       type: object
       properties:
-        id: {type: string}
+        id:
+          type: string
+          description: >-
+            What `voice` takes. Unique among all models. A voice that speaks several languages is
+            listed once for each, as `es-F1` and `en-F1`.
         model: {type: string}
         name: {type: string}
-        language: {type: string}
+        language: {type: string, description: BCP 47 tag. Only the language when the voice is of no one country.}
         gender: {type: string}
-        default: {type: boolean}
+        default: {type: boolean, description: This is the default voice of its model.}
         installed: {type: boolean}
     ErrorEnvelope:
       type: object

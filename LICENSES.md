@@ -135,19 +135,21 @@ allows commercial use and notes, and the service exposes it (`GET /api/models`, 
 
 Status according to
 [`docs/model_licenses.md`](https://github.com/0xShug0/audio.cpp/blob/main/docs/model_licenses.md)
-of audio.cpp (the verification dates are those of the upstream project) for the included model
-and the candidates for later phases:
+of audio.cpp (the verification dates are those of the upstream project), and for the models in
+the catalog also according to the license each publisher states on its own page, read on
+27 December 2026:
 
 | Model | License of the weights | Commercial use | Status here |
 |---|---|---|---|
 | Kokoro-82M | Apache-2.0 | Yes | **In the catalog**, verified |
-| Phonon 31M (English) | Apache-2.0 | Yes | Candidate |
+| Phonon 31M (English) | Apache-2.0 | Yes | **In the catalog**, verified |
 | Phonon 40M (other languages and multilingual) | CC-BY-NC-4.0 | **No** | Candidate only with a non-commercial use notice |
-| KittenTTS mini 0.8 and TTS2 mini | Apache-2.0 | Yes | Candidate |
+| KittenTTS Mini 0.8 | Apache-2.0 | Yes | **In the catalog**, verified |
+| KittenTTS 2 Mini | Apache-2.0 | Yes | Candidate |
 | KittenTTS 2 | Stellon Labs Community License | Conditional | Pending assessment |
-| Pocket TTS | CC-BY-4.0 | Yes, with attribution | Candidate; the attribution has to be shown |
-| Supertonic 3 | BigScience OpenRAIL-M | Yes, with use restrictions that are passed on | Candidate; the restrictions have to be shown |
-| Piper (voices) | MIT for the model; the dataset of each voice varies | Doubtful depending on the voice | Only voices with a clear data license |
+| Pocket TTS | CC-BY-4.0 | Yes, with attribution | Candidate; the attribution has to be shown, and the license of each voice has to be established first |
+| Supertonic 3 | BigScience OpenRAIL-M | Yes, with use restrictions that are passed on | **In the catalog**, verified; flagged as conditional, with the restrictions named and the license linked before the download |
+| Piper (voices) | MIT for the model; the dataset of each voice varies | Doubtful depending on the voice | Only voices with a clear data license. **Left out:** `en_US-lessac-medium`, the one voice audio.cpp packages, was trained on the Lessac recordings of the Blizzard Challenge 2013, which are [licensed for research purposes only](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html) |
 | Qwen3-TTS | Apache-2.0 | Yes | Phase 4 |
 | OmniVoice | CC-BY-NC | **No** | Phase 4, with notice |
 | Drama 3 (Fish Audio) | Fish Audio Community License v1.0 | Conditional (revenue threshold) | Phase 4, with notice |
@@ -156,8 +158,11 @@ Catalog rules:
 
 1. A model is marked as `verified` only when its license is identified and real audio has been
    synthesized with it in the integration tests.
-2. The license and its restrictions are shown before downloading.
+2. The license and its restrictions are shown before downloading: in the reader's Models window
+   and in the question it asks, and by `utts pull` and `utts models`.
 3. Non-commercial or conditional licenses are flagged visibly; the program does not decide for
    the user whether their use complies with them.
-4. Voices cloned from reference audio are outside the current scope; when they are addressed,
+4. Every file of a model is pinned in the catalog by commit, size and SHA-256, and the service
+   installs nothing that does not match.
+5. Voices cloned from reference audio are outside the current scope; when they are addressed,
    the consent of the person whose voice is cloned will be a requirement of the interface.
