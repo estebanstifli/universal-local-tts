@@ -2,21 +2,19 @@
 
 #include <algorithm>
 #include <future>
+#include <mutex>
 #include <thread>
 
 #include "support.h"
 #include "utts/core/inference/engine.h"
+#include "utts/core/log.h"
 
 using namespace utts;
 using namespace std::chrono_literals;
 
 namespace {
 
-ServiceConfig test_config() {
-    ServiceConfig config;
-    config.idle_unload_seconds = 0;  // tests unload explicitly
-    return config;
-}
+ServiceConfig test_config() { return test::config(); }
 
 std::unique_ptr<TtsService> make_service(ServiceConfig config = test_config()) {
     return std::make_unique<TtsService>(make_audiocpp_engine(), test::load_catalog(), std::move(config));
@@ -74,7 +72,8 @@ TEST_CASE("Kokoro speaks English" * doctest::skip(!test::models_available())) {
     test::save(spoken, "kokoro-en");
     CHECK(spoken.stats.model == "kokoro-82m");
     CHECK(spoken.stats.voice == "af_heart");
-    CHECK(spoken.stats.backend == "cpu");
+    // On the backend that was asked for, and not on the CPU because that one failed.
+    CHECK(spoken.stats.backend == test::backend_for(*service->catalog().find_model("kokoro-82m")));
     CHECK(spoken.stats.load_ms > 0);
     MESSAGE("load ", spoken.stats.load_ms, " ms, first audio ", spoken.stats.first_audio_ms, " ms, audio ",
             spoken.stats.audio_ms, " ms, synth ", spoken.stats.synth_ms, " ms, RTF ", spoken.stats.rtf);
@@ -259,4 +258,46 @@ TEST_CASE("idle unload frees the model without being asked" * doctest::skip(!tes
     }
     CHECK(service->loaded_models().empty());
     CHECK(service->metrics().model_unloads == 1);
+}
+
+// The engine adapter turns ggml's CUDA graphs off; audiocpp_engine.cpp says why. ggml starts using
+// one when it meets the same graph a second time, and says so at debug level, so the same sentence
+// is asked for three times and nothing about a graph may have been said. With UTTS_CUDA_GRAPHS=1
+// in the environment this test fails, which is how it is known to look at the right thing.
+TEST_CASE("on an NVIDIA card, ggml's CUDA graphs stay off" * doctest::skip(!test::models_available())) {
+    if (test::backend() != "cuda") {
+        MESSAGE("not run: it needs UTTS_TEST_BACKEND=cuda and an engine library built with CUDA");
+        return;
+    }
+    static std::mutex mutex;  // the lines come from the service's thread
+    static std::vector<std::string> lines;
+    const log::Level level_before = log::level();
+    log::set_sink([](log::Level, const std::string & line) {
+        std::lock_guard lock(mutex);
+        lines.push_back(line);
+    });
+    log::set_level(log::Level::Debug);
+    {
+        auto service = make_service();
+        for (int i = 0; i < 3; ++i) check_is_speech(say(*service, "The same sentence, three times over."), 1.0, 12.0);
+        REQUIRE(service->loaded_models().size() == 1);
+        CHECK(service->loaded_models()[0].backend == "cuda");
+    }
+    log::set_level(level_before);
+    log::set_sink({});
+
+    std::lock_guard lock(mutex);
+    size_t from_engine = 0;
+    size_t about_graphs = 0;
+    for (const std::string & line : lines) {
+        if (line.find("[engine]") == std::string::npos) continue;
+        ++from_engine;
+        if (line.find("CUDA graph") != std::string::npos || line.find("CUDA Graph") != std::string::npos) {
+            ++about_graphs;
+            MESSAGE(line);
+        }
+    }
+    // It means nothing unless what the engine says at debug level gets here at all.
+    CHECK(from_engine > 0);
+    CHECK(about_graphs == 0);
 }

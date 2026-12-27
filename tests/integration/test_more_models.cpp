@@ -15,9 +15,7 @@ using namespace utts;
 namespace {
 
 std::unique_ptr<TtsService> make_service() {
-    ServiceConfig config;
-    config.idle_unload_seconds = 0;
-    return std::make_unique<TtsService>(make_audiocpp_engine(), test::load_catalog(), std::move(config));
+    return std::make_unique<TtsService>(make_audiocpp_engine(), test::load_catalog(), test::config());
 }
 
 // The model, or nothing with a note in the test's output when it is not installed.
@@ -71,6 +69,7 @@ void check_speed_and_long_text(TtsService & service, const ModelInfo & model, co
     const test::Spoken normal = say(service, model.id, voice, kEnglish, 1.0f);
     const test::Spoken fast = say(service, model.id, voice, kEnglish, 1.5f);
     check_is_speech(normal, model.sample_rate, 1.5, 12.0);
+    CHECK(normal.stats.backend == test::backend_for(model));
     check_is_speech(fast, model.sample_rate, 1.0, 12.0);
     check_is_speech(slow, model.sample_rate, 1.5, 16.0);
     MESSAGE(model.id, " at 0.75x ", slow.seconds(), " s, 1.0x ", normal.seconds(), " s, 1.5x ", fast.seconds(), " s");

@@ -15,6 +15,7 @@ int main(int argc, char ** argv) {
                     "      Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf, to run them.\n",
                     utts::test::models_dir().string().c_str());
     }
+    if (utts::test::backend() != "cpu") std::printf("NOTE: the models are asked to run on '%s'.\n", utts::test::backend().c_str());
     doctest::Context context(argc, argv);
     return context.run();
 }

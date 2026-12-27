@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -23,6 +24,31 @@ inline std::filesystem::path models_dir() {
         return platform::path_from_utf8(configured);
     }
     return default_models_dir();
+}
+
+// The backend the models are asked to run on: UTTS_TEST_BACKEND, the CPU without it. A graphics
+// card is never assumed; a run on one is asked for, with an engine library built for it.
+inline std::string backend() {
+    if (const char * env = std::getenv("UTTS_TEST_BACKEND"); env && *env) return env;
+    return "cpu";
+}
+
+// What a model should then report it ran on. The service loads a model on the CPU when the
+// catalog does not list the backend for it; anything else that ends on the CPU is a failure.
+inline std::string backend_for(const ModelInfo & model) {
+    const std::string wanted = backend();
+    if (model.backends.empty() || std::find(model.backends.begin(), model.backends.end(), wanted) != model.backends.end()) {
+        return wanted;
+    }
+    return "cpu";
+}
+
+// The configuration the tests start from: models stay loaded until a test unloads them.
+inline ServiceConfig config() {
+    ServiceConfig config;
+    config.idle_unload_seconds = 0;
+    config.backend = backend();
+    return config;
 }
 
 inline std::shared_ptr<Catalog> load_catalog() {
