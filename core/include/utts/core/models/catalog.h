@@ -12,11 +12,15 @@
 namespace utts {
 
 struct VoiceInfo {
-    std::string id;               // engine-native voice id, unique within its model
+    std::string id;               // unique within its model; what clients ask for
+    std::string engine_id;        // what the engine calls it, when that is not the id: one engine voice
+                                  // that speaks several languages is listed once for each
     std::string name;             // display name
     std::string language;         // BCP 47, e.g. "en-US"
     std::string engine_language;  // code the engine expects, e.g. "en-us"
     std::string gender;           // "female", "male" or ""
+
+    const std::string & engine_voice() const noexcept { return engine_id.empty() ? id : engine_id; }
 };
 
 struct LicenseInfo {

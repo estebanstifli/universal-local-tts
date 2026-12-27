@@ -91,6 +91,7 @@ ModelInfo parse_model(const json & node) {
     for (const auto & voice : node.value("voices", json::array())) {
         VoiceInfo info;
         info.id = voice.at("id").get<std::string>();
+        info.engine_id = voice.value("engine_id", "");
         info.name = voice.value("name", info.id);
         info.language = voice.value("language", "");
         info.engine_language = voice.value("engine_language", "");
@@ -280,6 +281,7 @@ ResolvedVoice Catalog::resolve(const std::string & requested_model, const std::s
         if (!first) throw Error(ErrorCode::NotFound, "unknown voice in blend '" + voice_id + "' for model '" + model->id + "'");
         resolved.voice = *first;
         resolved.voice.id = voice_id;
+        resolved.voice.engine_id.clear();  // the expression is the engine's own, as it was written
         resolved.voice.name = voice_id;
     } else {
         const VoiceInfo * voice = lookup(*model, voice_id);

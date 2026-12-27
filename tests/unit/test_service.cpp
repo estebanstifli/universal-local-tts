@@ -82,6 +82,57 @@ TEST_CASE("a language without a voice selects that language's first voice") {
     CHECK(f.state->snapshot_calls().at(0).language == "es");
 }
 
+// One engine voice that speaks several languages is listed once for each, under ids of the
+// catalog's own.
+TEST_CASE("a voice listed once for each language reaches the engine under the engine's name for it") {
+    Fixture f({}, R"(,
+        {"id": "poly", "family": "fake_poly", "entry": "poly.bin", "sample_rate": 16000, "default_voice": "en-F1",
+         "voices": [{"id": "en-F1", "engine_id": "F1", "language": "en", "engine_language": "en"},
+                    {"id": "es-F1", "engine_id": "F1", "language": "es", "engine_language": "es"}],
+         "voice_aliases": {"F1": "en-F1"}})",
+              {"poly.bin"});
+    SynthesisRequest request;
+    request.text = "Hola.";
+    request.voice = "es-F1";  // no model named: the voice finds its model
+    auto job = f.service->submit(request);
+    CHECK(job->model_id() == "poly");
+    CHECK(job->voice().id == "es-F1");
+    drain(*job);
+    auto calls = f.state->snapshot_calls();
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].voice == "F1");
+    CHECK(calls[0].language == "es");
+
+    // The engine's own name is an alias of the first language; a language given with it wins.
+    request.voice = "F1";
+    request.language = "es-MX";
+    job = f.service->submit(request);
+    CHECK(job->voice().id == "en-F1");
+    drain(*job);
+    calls = f.state->snapshot_calls();
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[1].voice == "F1");
+    CHECK(calls[1].language == "es");
+}
+
+TEST_CASE("a model whose voices name no engine language is never given one") {
+    Fixture f({}, R"(,
+        {"id": "mono", "family": "fake_mono", "entry": "mono.bin", "sample_rate": 16000, "default_voice": "leo",
+         "voices": [{"id": "leo", "language": "en-US"}]})",
+              {"mono.bin"});
+    SynthesisRequest request;
+    request.text = "Hello.";
+    request.model = "mono";
+    drain(*f.service->submit(request));
+    request.language = "es";  // it cannot speak Spanish, and its engine would refuse to be told to
+    drain(*f.service->submit(request));
+    const auto calls = f.state->snapshot_calls();
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].voice == "leo");
+    CHECK(calls[0].language.empty());
+    CHECK(calls[1].language.empty());
+}
+
 TEST_CASE("voice aliases, model aliases and model/voice ids resolve") {
     Fixture f;
     SynthesisRequest request;

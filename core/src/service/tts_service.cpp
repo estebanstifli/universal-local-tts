@@ -388,6 +388,11 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
         engine_language = match && !match->engine_language.empty() ? match->engine_language
                                                                    : lower_ascii(request.language);
     }
+    // A model whose catalog entry names no engine language for any voice speaks one language and
+    // takes no language option: its engine would refuse the request for carrying one.
+    if (std::none_of(model.voices.begin(), model.voices.end(), [](const VoiceInfo & voice) { return !voice.engine_language.empty(); })) {
+        engine_language.clear();
+    }
 
     text::SegmenterOptions options;
     options.first_chunk_chars = static_cast<size_t>(std::max(16, config_.first_chunk_chars));
@@ -836,7 +841,7 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
         const bool native_speed = model.session->supports_native_speed();
         EngineRequest engine_request;
         engine_request.text = segment.text;
-        engine_request.voice = job->voice_.id;
+        engine_request.voice = job->voice_.engine_voice();
         engine_request.language = job->engine_language_;
         engine_request.speed = native_speed ? request.speed : 1.0f;
         engine_request.seed = request.seed;
