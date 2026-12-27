@@ -65,6 +65,7 @@ permissively licensed phonemizer of equivalent quality appears.
 | [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql | The reader's interface and its history | LGPL-3.0 | Dynamic linking, unmodified libraries from the Qt Project's servers. See below |
 | SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
 | MSVC runtime and OpenMP | Compiler libraries | Microsoft redistributables | Visual C++ Redistributable installer |
+| NVIDIA CUDA libraries (cuBLAS) | Only with an engine library built for CUDA | NVIDIA's license for the CUDA toolkit | **Not included.** Loaded from the user's own installation of the toolkit. Whether they may go into an installer has not been looked into |
 
 The license texts of what is in `third_party/` are next to each header, and the build copies
 them, with this project's own `LICENSE` and `NOTICE`, into a `licenses/` folder next to the

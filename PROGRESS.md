@@ -12,7 +12,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **Done on the CPU**: model downloads, MP3, a catalog of four verified models, and the service's settings changed from the reader, the command line and the API. No GPU backend has been run (see below) |
+| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
 | 7 Distribution | Started: CI on the three platforms and API documentation; no installer and no packages |
@@ -21,10 +21,10 @@ and their criteria are in [PLAN.md](PLAN.md).
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, and the scheduler with a test engine | 104 test cases, 3121 assertions | same |
+| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, and the scheduler with a test engine | 105 test cases, 3125 assertions | same |
 | `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 95 test cases, 1294 or 1296 assertions (two are made only when a race goes one way) | same, and six runs in a row with every processor core kept busy |
-| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another | 18 test cases, 1046 assertions | same |
-| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 80 test cases, 2841 assertions with the four models installed (2203 with Kokoro alone) | — (Windows only) |
+| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another | 19 test cases, 1049 assertions on the processor; 1077 with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA), where one more test checks that ggml's CUDA graphs stay off | same, on the processor |
+| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 82 test cases, 2937 assertions with the four models installed and the pictures of the windows drawn | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
@@ -192,7 +192,7 @@ third-party SAPI application has been tried.
 | Task | Status |
 |---|---|
 | On-demand loading, unloading on inactivity, model limit, memory guard | Done in phase 1 |
-| `low-power` and `performance` profiles | Done; the GPU one not tested, there is no engine built with GPU |
+| `low-power` and `performance` profiles | Done. `performance` asks for the best backend there is: with the engine library built with CUDA the service loaded Kokoro on the card |
 | Speed change for models without native support | Done (WSOLA), tested with the test engine; Kokoro uses its native speed |
 | Metrics | Done: `utts metrics`, `/api/metrics` |
 | GPU enumeration | Done on Windows (DXGI); on Linux and macOS it returns an empty list |
@@ -262,7 +262,7 @@ Settings that change while the service runs, as they were checked:
 | With the real service and Kokoro, Windows 10 and Ubuntu 24.04 under WSL2 (`scripts/smoke.ps1`, `scripts/smoke.sh`) | `utts config threads 3` while it runs; the model is then loaded with 3 threads; the service is stopped and started again and still has them |
 | From the reader (`desktop` suite, against the real service) | The page shows what the service has; default model, threads and the three limits are changed and found again in the service and in its file; a change made from elsewhere shows up; a refusal is said on the page and what was asked for stays |
 | A backend the engine was not built with | Accepted, and the model is loaded on the CPU: `utts config backend cuda`, then `utts load` says "on cpu". The reader offers only what the engine has |
-| **A GPU backend** | **Not run.** The engine library used here and in CI is built for the CPU, so `backend` and `device` have only been seen to be stored, reported and handed to the engine |
+| **On a graphics card**, with an engine library built with CUDA, on the one machine that has a card (RTX 3070, Windows 10) | `utts config backend cuda` while the service runs: each of the four models is then loaded "on cuda" and speaks; `best` chooses the card; back to `cpu`, and the model is loaded on the processor again; a card number that does not exist (`device 1`) ends on the processor with the reason in the log. The integration tests pass with the four models on the card. From the reader, the page moves the model to the card and says what it really runs on. Figures in [BENCHMARKS.md](BENCHMARKS.md#on-a-graphics-card-cuda). **Not run:** in CI, which has no card; on Linux; Vulkan and Metal |
 
 What came out of it:
 
@@ -284,6 +284,31 @@ What came out of it:
 - **The end-to-end tests read the configuration of whoever ran them**, because they started the
   service without naming a file. Harmless until the service could write to it; they now give it
   a file of their own, and so do the reader's tests.
+- **On the graphics card the process crashed now and then**, inside NVIDIA's driver, called from
+  an optimization of ggml that audio.cpp turns on by default (CUDA graphs): 5 of 13 processes
+  that synthesized 31 to 61 texts in a row. With it off, 30 of 30 ended well, the models are as
+  fast or up to a third slower (KittenTTS starts a tenth of a second later), and the process
+  holds up to 2.5 GiB less. The service now turns
+  it off when it starts, with ggml's own switch; `UTTS_CUDA_GRAPHS=1` leaves it on. A test on
+  the card fails if the engine starts using a graph, and was seen to fail with that variable
+  set. The details are in [BENCHMARKS.md](BENCHMARKS.md#ggmls-cuda-graphs-are-turned-off). It
+  has been seen on one card, one driver and one version of CUDA, and has not been reported to
+  audio.cpp or ggml.
+- **The first sign of it was a benchmark that printed nothing**, twice, and was taken for a
+  quirk of the terminal. `utts_bench` kept its output in a buffer that a crash threw away. It
+  now writes each line as it is produced, `--trace` says on the way what is being done, and on
+  Windows a crash is reported with the module of every frame of the stack, which is how the
+  driver and the function of ggml were found without a debugger.
+- **The settings window grew the first time a page was opened**, with four models installed:
+  from 460 to 489 pixels wide. Qt does not lay out a page that has never been shown, and a list
+  keeps the width it had when it was empty until it is first shown; with one model the names of
+  the voices are short enough for it not to show, and that is the only way the check had been
+  run. Every page is now laid out whenever one of them changes, the lists follow what they
+  hold, and a test opens the window on each page in turn and compares what every page asks for
+  before and after it is shown. That test fails with the fix taken out.
+- **The reader says what a model really runs on**, on the *Speech engine* page: "In memory:
+  Kokoro 82M (Q8) on the NVIDIA graphics card". What is asked for and what happens can differ,
+  because the service falls back to the processor.
 
 MP3, as it was checked:
 
@@ -326,8 +351,8 @@ MP3, as it was checked:
 
 1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
    machine cannot do.
-2. A build of the engine with CUDA, to run a model on a graphics card for the first time and to
-   measure it.
+2. Report the crash with CUDA graphs to audio.cpp, with the trace; try the card on Linux, and
+   another card or driver if one is at hand.
 3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
    reader's windows with NVDA and Narrator, and the capture in Word.
 4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where

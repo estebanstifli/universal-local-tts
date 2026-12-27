@@ -95,6 +95,32 @@ machine**; for that, use `-CpuArch avx2` or `baseline`.
 they do not find it they are skipped and say so. To point them at another directory:
 `.\scripts\build.ps1 -Test -ModelsDir D:\modelos`.
 
+### On an NVIDIA graphics card
+
+The engine library is built for one backend. With the CUDA toolkit installed, a second one is
+built next to the first, and the project against it:
+
+```powershell
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -Backend cuda    # into build\audiocpp-cuda
+.\scripts\build.ps1 -BuildDir build\cuda -AudioCppRoot build\audiocpp-cuda
+cd build\cuda\bin
+.\utts config backend cuda
+.\utts load                       # "loaded kokoro-82m on cuda in ... ms"
+```
+
+The first step took 55 minutes on the machine of the benchmarks. The service loads NVIDIA's
+`cublas64_13.dll` from the toolkit, which was in `PATH` there once the toolkit was installed; it
+is not copied next to the programs. A model that cannot be loaded on the card is loaded on the processor instead, and
+the service's log says why; `utts load`, `utts memory` and the reader's *Speech engine* page
+say what each model in memory really runs on.
+
+This has been run on one machine: Windows 10, an RTX 3070 with 8 GB, CUDA 13.3. The four models
+of the catalog are 6 to 22 times faster there than on the processor, and the first audio of a
+paragraph comes in 0.07 to 0.5 s ([BENCHMARKS.md](BENCHMARKS.md#on-a-graphics-card-cuda)). The
+service turns off one optimization of the engine, ggml's "CUDA graphs", because with it the
+process crashed inside the driver now and then; `UTTS_CUDA_GRAPHS=1` in the service's
+environment leaves it on.
+
 ### The reader (Windows)
 
 ```powershell
@@ -249,7 +275,7 @@ Without any configuration it works with conservative values. The file is `config
 | Key | Default | What it is for |
 |---|---|---|
 | `model_dirs` | the user's models directory | Where to look for models, in the audio.cpp layout |
-| `backend` | `cpu` | `cpu`, `cuda`, `vulkan`, `metal` or `best`. Only `cpu` has been tested |
+| `backend` | `cpu` | `cpu`, `cuda`, `vulkan`, `metal` or `best`. `cpu` and `cuda` have been run; `cuda` needs an engine library built for it, see [below](#on-an-nvidia-graphics-card) |
 | `threads` | `0` | Inference threads; 0 = physical cores, 8 at most |
 | `idle_unload_seconds` | `300` | Unload the model after this long without use; 0 = never |
 | `max_loaded_models` | `1` | Models loaded at the same time; the least used one goes out first |

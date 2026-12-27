@@ -263,6 +263,15 @@ step that fails stops it:
 
 A backend the engine library was not built with is accepted and falls back to the CPU when a
 model is loaded, as it does when it comes from the file; `utts config` and the reader say so.
+The reader also says what each model in memory really runs on, which is not always what was
+asked for.
+
+On an NVIDIA card the service turns off one optimization of ggml, its CUDA graphs: with it, a
+process that kept synthesizing crashed inside the driver on the one card this was run on
+([BENCHMARKS.md](BENCHMARKS.md#ggmls-cuda-graphs-are-turned-off)). ggml has one switch for it at
+run time, an environment variable it reads once, so the engine adapter sets it in the service's
+own process before any model is loaded. `UTTS_CUDA_GRAPHS=1` in the environment leaves the
+engine as it was built. It is the only place where the service changes how the engine computes.
 When the default model is not installed, a request that names no model is served by an installed
 one, so installing another model than the default is enough to hear something.
 

@@ -80,8 +80,17 @@ ggml options in `CMakeLists.txt:138-169`: CPU (with OpenMP), CUDA, HIP/ROCm, Vul
 SYCL, Metal, and specific paths (RKNN, NEON, ANE). The backend is chosen when the library is
 built; a library built with CUDA can still create sessions on CPU.
 
-**Verified here:** only CPU on Windows x64 (MSVC 14.44). CUDA, Vulkan and Metal have not yet been
-built or tested in this project; see [COMPATIBILITY.md](../../COMPATIBILITY.md).
+**Verified here:** CPU on Windows x64 (MSVC 14.44), Linux and macOS, and CUDA on Windows with
+one card (`ENGINE_ENABLE_CUDA=ON`, CUDA 13.3). Vulkan and Metal have not been built or tested in
+this project; see [COMPATIBILITY.md](../../COMPATIBILITY.md).
+
+A CUDA build has ggml's CUDA graphs on by default (`ENGINE_ENABLE_CUDA_GRAPHS`, `ON`). ggml then
+replays through CUDA's graph API a compute graph it meets a second time unchanged
+(`ggml_backend_cuda_graph_compute` in `external/ggml/src/ggml-cuda/ggml-cuda.cu`). The only
+switch at run time is the environment variable `GGML_CUDA_DISABLE_GRAPHS`, read once, the first
+time a graph is computed (`ggml_cuda_graph::is_enabled` in `common.cuh`). This project sets it:
+[BENCHMARKS.md](../../BENCHMARKS.md#ggmls-cuda-graphs-are-turned-off) has the crash that led to
+it.
 
 ## Lightweight TTS models
 

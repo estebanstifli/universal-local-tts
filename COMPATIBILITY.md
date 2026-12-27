@@ -8,17 +8,17 @@ Legend: ✅ tested · 🟡 partial, with the stated caveat · ⬜ not tested · 
 
 ## Operating systems
 
-| System | Builds | Unit and API tests | Real audio (Kokoro) | End-to-end service | Playback through speakers |
+| System | Builds | Unit and API tests | Real audio (the four models) | End-to-end service | Playback through speakers |
 |---|---|---|---|---|---|
-| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ 74 + 81 | ✅ 11 test cases | ✅ CLI, REST, SDK | 🟡 audio was sent to the WASAPI device; nobody has listened to it yet |
+| Windows 10 22H2 x64 (MSVC 14.44) | ✅ | ✅ | ✅ | ✅ CLI, REST, SDK | 🟡 audio was sent to the WASAPI device; nobody has listened to it yet |
 | Windows 11 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Windows x86 (32-bit) | ⬜ | ⬜ | — | — | — |
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Ubuntu 24.04 x64 **in WSL2** (g++ 13.3) | ✅ | ✅ 74 + 81 | ✅ 11 test cases | ✅ CLI, REST, SDK | ⬜ |
+| Ubuntu 24.04 x64 **in WSL2** (g++ 13.3) | ✅ | ✅ | ✅ | ✅ CLI, REST, SDK | ⬜ |
 | Linux on real hardware, with a desktop | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Windows Server 2022 x64 **in CI** (MSVC 19.44) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | — |
-| Ubuntu 24.04 x64 **in CI** (GCC 13.3) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | — |
-| macOS 15 arm64 **in CI** (AppleClang 17) | ✅ | ✅ | ✅ 11 test cases | ✅ CLI and REST | ⬜ |
+| Windows Server 2022 x64 **in CI** (MSVC 19.44) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
+| Ubuntu 24.04 x64 **in CI** (GCC 13.3) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
+| macOS 15 arm64 **in CI** (AppleClang 17) | ✅ | ✅ | ✅ | ✅ CLI and REST | ⬜ |
 | macOS on a real Mac | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | macOS x86_64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
@@ -28,8 +28,9 @@ Notes:
   WSL2 on that same machine, which validates the compiler, the standard library, Unix sockets
   and the engine, but **not** a Linux desktop, PipeWire or PulseAudio.
 - "In CI" means the GitHub Actions runners, which on every change build the engine, download
-  Kokoro, pass the three suites and run the end-to-end test (`scripts/smoke.ps1` and
-  `scripts/smoke.sh`).
+  the four models, pass the three suites and run the end-to-end test (`scripts/smoke.ps1` and
+  `scripts/smoke.sh`). How many tests there are in each suite is in
+  [PROGRESS.md](PROGRESS.md).
 - **macOS has only been run on that runner.** Nobody has used the service on a real Mac or heard
   audio on one. The first run revealed that on macOS the private memory of the process was not
   being measured; it is fixed and verified in the following runs.
@@ -50,13 +51,15 @@ Notes:
 | CPU (x86-64), portable `avx2` build | ✅ in CI, on Windows and on Linux: the real-audio tests pass. Speed from a single run only, in [BENCHMARKS.md](BENCHMARKS.md) |
 | CPU (arm64), `baseline` build | ✅ in CI, on macOS, without Metal or OpenMP |
 | CPU (x86-64), `baseline` build | ⬜ |
-| CUDA | ⬜ the machine has an RTX 3070 and the toolkit, but the engine has not been built with CUDA |
+| CUDA | 🟡 on Windows 10 with an RTX 3070 (8 GB), driver 610.74 and CUDA 13.3: the four models of the catalog, the integration tests, the real service and the benchmark ([BENCHMARKS.md](BENCHMARKS.md#on-a-graphics-card-cuda)). With ggml's CUDA graphs, which the service turns off, the process crashed inside the driver. Not in CI, which has no graphics card; not on Linux; one card only |
 | Vulkan | ⬜ |
 | Metal | ⬜ |
 | HIP/ROCm | ⬜ |
 
-For Kokoro the catalog lists the backends that audio.cpp declares; **only CPU is verified**.
-If a backend that the engine does not have is requested, the service falls back to CPU and logs
+The catalog lists `cuda` for the four models because each one was run on it. For Kokoro it also
+lists `vulkan` and `metal`, which audio.cpp declares and nobody has run here. If a backend is
+requested that the engine library does not have, or that the catalog does not list for the
+model, or on which the model cannot be loaded, the service loads the model on the CPU and logs
 it.
 
 ## Models

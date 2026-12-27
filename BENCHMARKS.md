@@ -1,7 +1,8 @@
 # Benchmarks
 
 Every figure in this document was measured; none is an estimate. What has not been measured is
-at the end, in its own list. Date of the measurements: 26 December 2026.
+at the end, in its own list. Date of the measurements: 26 December 2026; the section about the
+graphics card, 27 December 2026.
 
 ## Machine and method
 
@@ -130,6 +131,80 @@ for comparison, from the same session.
 - All four give the memory back when they are unloaded.
 - These are speeds, not quality: nobody has listened to the result.
 
+## On a graphics card (CUDA)
+
+Same machine, the day after, with its **NVIDIA GeForce RTX 3070 (8 GB)**, driver 610.74. The
+engine library is the same commit of audio.cpp built with
+`scripts\build-audiocpp.ps1 -Backend cuda` against CUDA 13.3; it loads `cublas64_13.dll` from
+the CUDA toolkit at run time. `utts_bench --model <id> --backend cuda`, three runs for each text.
+The number of threads still counts for what the engine leaves on the processor; it was 8. ggml's
+CUDA graphs were off, as the service has them; the next section says why.
+
+| Model | Load ms | Cold first audio ms | First audio ms, short text | First audio ms, paragraph | Stall ms, paragraph | RTF streamed, paragraph | RTF whole, short | RTF whole, long | Private MiB loaded | Private MiB after unload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Kokoro 82M (Q8) | 1620 | 2304 | 494 | 512 | 0 | 0.085 | 0.288 | 0.081 | 2955 | 1072 |
+| Supertonic 3 (Q8), 44.1 kHz | 1771 | 1990 | 63 | 69 | 0 | 0.009 | 0.034 | 0.008 | 1582 | 1074 |
+| KittenTTS Mini 0.8 | 896 | 1187 | 292 | 295 | 0 | 0.040 | 0.083 | 0.036 | 3982 | 1053 |
+| Phonon 31m English (Q8) | 297 | 518 | 86 | 91 | 0 | 0.033 | 0.044 | 0.033 | 2374 | 946 |
+
+Against the processor with 8 threads, reading the paragraph:
+
+| Model | RTF on the processor | RTF on the card | Times faster | First audio on the processor | First audio on the card |
+|---|---:|---:|---:|---:|---:|
+| Kokoro 82M (Q8) | 0.506 | 0.085 | 6.0 | 1490 ms | 512 ms |
+| Supertonic 3 (Q8) | 0.199 | 0.009 | 22 | 582 ms | 69 ms |
+| KittenTTS Mini 0.8 | 0.273 | 0.040 | 6.8 | 1176 ms | 295 ms |
+| Phonon 31m English (Q8) | 0.238 | 0.033 | 7.2 | 578 ms | 91 ms |
+
+- **Every model of the catalog runs on the card**, and the integration tests pass with all four
+  on it: the same checks of duration, level and language as on the processor, and each model
+  reporting `cuda` as the backend it ran on.
+- **First audio goes from over a second to a few tenths**, and to under a tenth for Supertonic
+  and Phonon. Kokoro keeps half a second before its first audio whatever the length of the text
+  (494 ms for 36 characters, 512 ms for a paragraph), which is also why a short text alone is
+  only 3.5 times faster than real time on the card. Why has not been looked into.
+- **Loading is no faster**, and for Phonon it is slower (297 ms against 101 ms).
+- **Video memory**, read four times a second with `nvidia-smi` while each model synthesized 41
+  texts in a row, the paragraph of 641 characters the longest of them: at most 1.9 GiB for
+  Kokoro, 1.1 GiB for KittenTTS, 0.7 GiB for Phonon and 0.4 GiB for Supertonic, over the 2.1 GiB
+  the desktop already had in use. All of it was back when the process ended.
+- **About 1 GiB of the process's memory is not given back on unloading** a model that ran on the
+  card, where the processor-only library returns to a few MiB. The library with CUDA also starts
+  larger: 170 MiB resident and 257 MiB private before any model, against 5 and 2.
+- The warning about quality stands: nobody has listened to what the card produces either. Its
+  output was checked the way the processor's was, by measuring the signal.
+
+### ggml's CUDA graphs are turned off
+
+ggml can hand a compute graph it has met twice to CUDA as a "graph" of CUDA's own, and replay
+it; audio.cpp builds with that on. With it on, on this card:
+
+- **The process crashed.** Of 13 benchmark processes that synthesized between 31 and 61 texts in
+  a row, with Kokoro or with KittenTTS, 5 ended in an access violation. Two of them were traced
+  and died at the same place: a null pointer read inside NVIDIA's driver (`nvcuda64.dll`),
+  called from ggml's `ggml_cuda_graph_evaluate_and_capture` while Kokoro's decoder ran, in an
+  ordinary request, with 5 of the card's 8 GB in use. Before that, 2 of 36 shorter processes had
+  ended without printing anything, which was not understood at the time.
+- **With the graphs off, 30 such processes in a row ended well**: 15 with Kokoro, 9 with
+  KittenTTS and 3 with each of the other two.
+- It bought little speed and cost memory, of the process and of the card: Kokoro's peak of video
+  memory was 2.8 to 3.2 GiB with the graphs, against 1.9 GiB without.
+
+| Model | RTF, paragraph: on / off | First audio ms, paragraph: on / off | Private MiB loaded: on / off | Private MiB after unload: on / off |
+|---|---:|---:|---:|---:|
+| Kokoro 82M (Q8) | 0.087 / 0.085 | 503 / 512 | 4774 / 2955 | 2336 / 1072 |
+| Supertonic 3 (Q8) | 0.008 / 0.009 | 66 / 69 | 2129 / 1582 | 1593 / 1074 |
+| KittenTTS Mini 0.8 | 0.034 / 0.040 | 187 / 295 | 6583 / 3982 | 3097 / 1053 |
+| Phonon 31m English (Q8) | 0.025 / 0.033 | 71 / 91 | 2536 / 2374 | 1042 / 946 |
+
+So the service turns them off when it starts, with ggml's own switch, the environment variable
+`GGML_CUDA_DISABLE_GRAPHS`. `UTTS_CUDA_GRAPHS=1` in the service's environment leaves them as the
+engine library has them. An integration test asks for the same sentence three times on the card
+and fails if the engine says it has started using a graph.
+
+Whether the fault is in ggml, in the way audio.cpp uses it or in this version of the driver is
+not known. It has been seen on one card, with one driver and one version of CUDA.
+
 ## Other machines
 
 These figures are not a benchmark: they come from a single run of the integration tests, which
@@ -177,8 +252,9 @@ and 2.78 s at 1.5×.
 
 ## What has not been measured
 
-- **GPU:** no backend (CUDA, Vulkan, Metal). The engine has only been built for CPU.
-- **Other models:** only Kokoro-82M q8_0.
+- **Other graphics backends and cards:** Vulkan and Metal have not been built. CUDA was run on
+  one card, on Windows; not on Linux, and not with two cards.
+- **Other models:** the four of the catalog, in one quantization each.
 - **Cold load from disk:** every load found the file in the system cache.
 - **Audio device latency:** the time between delivering the samples and their being heard.
 - **Quality:** nobody has listened to the result. Silence trimming was tuned by measuring the
