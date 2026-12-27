@@ -177,7 +177,12 @@ public:
     ServiceMetrics metrics();
 
     Catalog & catalog() noexcept { return *catalog_; }
-    const ServiceConfig & config() const noexcept { return config_; }
+    // A copy: some of it changes while the service runs.
+    ServiceConfig config() const;
+    // Changes settings while the service runs and writes them into the configuration file, when
+    // there is one. Nothing changes when any of them is refused. A new backend, device or number
+    // of threads unloads the loaded models; they load again, with it, when they are next used.
+    ServiceConfig change_settings(const SettingsChange & change);
     IEngine & engine() noexcept { return *engine_; }
 
 private:

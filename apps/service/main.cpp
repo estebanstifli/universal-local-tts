@@ -182,6 +182,8 @@ int main(int argc, char ** argv) {
     try {
         ServiceConfig config = options.config_path.empty() ? load_config_or_default(default_config_path())
                                                            : load_config(options.config_path);
+        // Settings changed while the service runs go back into the file they were read from.
+        config.file = options.config_path.empty() ? default_config_path() : options.config_path;
         if (!options.profile.empty()) apply_profile(config, options.profile);
         if (!options.backend.empty()) config.backend = options.backend;
         if (options.threads > 0) config.threads = options.threads;

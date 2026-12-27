@@ -524,6 +524,51 @@ void TtsService::load_model(const std::string & model_id) {
     });
 }
 
+ServiceConfig TtsService::config() const {
+    std::lock_guard lock(mutex_);
+    return config_;
+}
+
+ServiceConfig TtsService::change_settings(const SettingsChange & change) {
+    validate(change);
+    if (change.default_model && !catalog_->find_model(*change.default_model)) {
+        throw Error(ErrorCode::NotFound, "unknown model '" + *change.default_model + "'");
+    }
+    std::filesystem::path file;
+    {
+        std::lock_guard lock(mutex_);
+        file = config_.file;
+    }
+    // The file first: a setting that cannot be kept is not applied either.
+    if (!file.empty() && !change.empty()) save_settings(file, change);
+
+    // The worker reads these settings without a lock, so it is the one that writes them.
+    run_on_worker([this, &change] {
+        bool reload = false;
+        size_t limit = 0;
+        {
+            std::lock_guard lock(mutex_);
+            reload = (change.backend && *change.backend != config_.backend) || (change.device && *change.device != config_.device) ||
+                     (change.threads && *change.threads != config_.threads);
+            if (change.default_model) config_.default_model = *change.default_model;
+            if (change.backend) config_.backend = *change.backend;
+            if (change.device) config_.device = *change.device;
+            if (change.threads) config_.threads = *change.threads;
+            if (change.max_loaded_models) config_.max_loaded_models = *change.max_loaded_models;
+            if (change.idle_unload_seconds) config_.idle_unload_seconds = *change.idle_unload_seconds;
+            if (change.min_free_memory_mb) config_.min_free_memory_mb = *change.min_free_memory_mb;
+            limit = config_.max_loaded_models > 0 ? static_cast<size_t>(config_.max_loaded_models) : 0;
+        }
+        if (change.default_model) catalog_->set_default_model(*change.default_model);
+        if (reload) {
+            while (!loaded_.empty()) unload_now(loaded_.begin()->first);
+        } else if (limit > 0) {
+            while (loaded_.size() > limit && evict_least_recent({})) {}
+        }
+    });
+    return config();
+}
+
 bool TtsService::unload_model(const std::string & model_id) {
     bool unloaded = false;
     run_on_worker([this, &model_id, &unloaded] { unloaded = unload_now(model_id); });

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,8 +61,36 @@ struct ServiceConfig {
     std::string log_level = "info";
     std::string profile;  // "", "low-power", "performance"
 
+    // Not a setting: the file this configuration came from. Settings changed while the service
+    // runs are written there; when it is empty they last until the service stops.
+    std::filesystem::path file;
+
     int effective_threads() const;
 };
+
+// The settings that can be changed while the service runs. What is not set stays as it is.
+struct SettingsChange {
+    std::optional<std::string> default_model;
+    std::optional<std::string> backend;
+    std::optional<int> device;
+    std::optional<int> threads;
+    std::optional<int> max_loaded_models;
+    std::optional<int> idle_unload_seconds;
+    std::optional<int> min_free_memory_mb;
+
+    bool empty() const noexcept {
+        return !default_model && !backend && !device && !threads && !max_loaded_models && !idle_unload_seconds && !min_free_memory_mb;
+    }
+};
+
+// The backends a configuration may name. Which of them the engine library has is another matter:
+// the service falls back to the CPU when it lacks the one asked for.
+const std::vector<std::string> & known_backends();
+// Throws Error(InvalidArgument) naming the setting that is out of range.
+void validate(const SettingsChange & change);
+// Writes those settings into a config file and leaves every other key of it as it was. The file
+// is created when it does not exist, and replaced in one step.
+void save_settings(const std::filesystem::path & path, const SettingsChange & change);
 
 // Loads a JSON config file. Missing keys keep their defaults. Throws Error on malformed input.
 ServiceConfig load_config(const std::filesystem::path & path);

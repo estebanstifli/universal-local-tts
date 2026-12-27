@@ -155,4 +155,75 @@ void save_config(const std::filesystem::path & path, const ServiceConfig & confi
     file << root.dump(2) << "\n";
 }
 
+const std::vector<std::string> & known_backends() {
+    static const std::vector<std::string> backends = {"cpu", "cuda", "vulkan", "metal", "hip", "best"};
+    return backends;
+}
+
+void validate(const SettingsChange & change) {
+    const auto in_range = [](const std::optional<int> & value, int low, int high, const char * name) {
+        if (value && (*value < low || *value > high)) {
+            throw Error(ErrorCode::InvalidArgument, std::string(name) + " must be between " + std::to_string(low) + " and " +
+                                                        std::to_string(high));
+        }
+    };
+    if (change.default_model && change.default_model->empty()) {
+        throw Error(ErrorCode::InvalidArgument, "default_model must name a model");
+    }
+    if (change.backend) {
+        const auto & known = known_backends();
+        if (std::find(known.begin(), known.end(), *change.backend) == known.end()) {
+            std::string list;
+            for (const std::string & name : known) list += (list.empty() ? "" : ", ") + name;
+            throw Error(ErrorCode::InvalidArgument, "backend must be one of " + list);
+        }
+    }
+    in_range(change.device, 0, 63, "device");
+    in_range(change.threads, 0, 256, "threads");
+    in_range(change.max_loaded_models, 0, 16, "max_loaded_models");
+    in_range(change.idle_unload_seconds, 0, 7 * 24 * 3600, "idle_unload_seconds");
+    in_range(change.min_free_memory_mb, 0, 1024 * 1024, "min_free_memory_mb");
+}
+
+void save_settings(const std::filesystem::path & path, const SettingsChange & change) {
+    json root = json::object();
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) throw Error(ErrorCode::IoError, "cannot open config " + platform::utf8_from_path(path));
+        std::ostringstream buffer;
+        buffer << file.rdbuf();
+        try {
+            root = json::parse(buffer.str(), nullptr, true, true);
+        } catch (const json::exception & e) {
+            // Somebody's hand-written file: it is not overwritten with a few keys of ours.
+            throw Error(ErrorCode::InvalidArgument, std::string("config is not valid JSON and was left alone: ") + e.what());
+        }
+        if (!root.is_object()) throw Error(ErrorCode::InvalidArgument, "config must be a JSON object; it was left alone");
+    }
+    if (change.default_model) root["default_model"] = *change.default_model;
+    if (change.backend) root["backend"] = *change.backend;
+    if (change.device) root["device"] = *change.device;
+    if (change.threads) root["threads"] = *change.threads;
+    if (change.max_loaded_models) root["max_loaded_models"] = *change.max_loaded_models;
+    if (change.idle_unload_seconds) root["idle_unload_seconds"] = *change.idle_unload_seconds;
+    if (change.min_free_memory_mb) root["min_free_memory_mb"] = *change.min_free_memory_mb;
+
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::filesystem::path partial = path;
+    partial += ".new";
+    {
+        std::ofstream file(partial, std::ios::binary | std::ios::trunc);
+        if (!file) throw Error(ErrorCode::IoError, "cannot write config " + platform::utf8_from_path(partial));
+        file << root.dump(2) << "\n";
+        file.flush();
+        if (!file) throw Error(ErrorCode::IoError, "cannot write config " + platform::utf8_from_path(partial));
+    }
+    std::filesystem::rename(partial, path, ec);
+    if (ec) {
+        std::filesystem::remove(partial, ec);
+        throw Error(ErrorCode::IoError, "cannot replace config " + platform::utf8_from_path(path));
+    }
+}
+
 }  // namespace utts

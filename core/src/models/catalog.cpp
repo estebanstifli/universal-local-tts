@@ -263,6 +263,15 @@ ResolvedVoice Catalog::resolve(const std::string & requested_model, const std::s
 
     std::shared_ptr<const ModelInfo> model = find(model_id);
     if (!model) throw Error(ErrorCode::NotFound, "unknown model '" + model_id + "'");
+    if (!model_was_explicit && !model->installed) {
+        // Nobody asked for the default model by name, and it is not here: speak with one that is.
+        for (const auto & candidate : models_) {
+            if (candidate->installed) {
+                model = candidate;
+                break;
+            }
+        }
+    }
 
     const auto lookup = [&](const ModelInfo & candidate, const std::string & voice) -> const VoiceInfo * {
         if (const VoiceInfo * found = candidate.find_voice(voice)) return found;

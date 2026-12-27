@@ -82,6 +82,158 @@ TEST_CASE("a language without a voice selects that language's first voice") {
     CHECK(f.state->snapshot_calls().at(0).language == "es");
 }
 
+TEST_CASE("when the default model is not installed, a request that names none gets one that is") {
+    ServiceConfig config;
+    config.default_model = "ghost";  // in the catalog, not on the disk
+    Fixture f(config);
+    SynthesisRequest request;
+    request.text = "Hi.";
+    auto job = f.service->submit(request);
+    CHECK(job->model_id() == "alpha");
+    CHECK(job->voice().id == "ann");
+    drain(*job);
+
+    request.model = "tts-1";  // an alias of "the default model" is no more explicit than no model
+    CHECK(f.service->submit(request)->model_id() == "alpha");
+
+    // Asked for by name, a model that is not installed is still an error.
+    request.model = "ghost";
+    try {
+        f.service->submit(request);
+        FAIL("a model that is not installed was accepted");
+    } catch (const Error & e) {
+        CHECK(e.code() == ErrorCode::ModelNotInstalled);
+    }
+}
+
+TEST_CASE("settings change while the service runs: the default model, the limits and the threads") {
+    Fixture f;
+    drain(*f.say("One."));
+    REQUIRE(f.service->loaded_models().size() == 1);
+    CHECK(f.service->loaded_models().front().id == "alpha");
+
+    // A new default model is what the next request without a model gets.
+    SettingsChange change;
+    change.default_model = "beta";
+    change.idle_unload_seconds = 45;
+    change.min_free_memory_mb = 0;
+    ServiceConfig now = f.service->change_settings(change);
+    CHECK(now.default_model == "beta");
+    CHECK(now.idle_unload_seconds == 45);
+    CHECK(f.service->catalog().default_model() == "beta");
+    CHECK(f.service->loaded_models().size() == 1);  // nothing had to be unloaded for that
+    auto job = f.say("Two.");
+    CHECK(job->model_id() == "beta");
+    drain(*job);
+
+    // Another number of threads only takes effect in a session made anew: the model is unloaded
+    // and loads again when it is next used.
+    change = {};
+    change.threads = 3;
+    now = f.service->change_settings(change);
+    CHECK(now.threads == 3);
+    CHECK(f.service->loaded_models().empty());
+    drain(*f.say("Three."));
+    REQUIRE(f.service->loaded_models().size() == 1);
+    CHECK(f.service->loaded_models().front().threads == 3);
+
+    // Two models may stay loaded, then one again: the one used longest ago goes.
+    change = {};
+    change.max_loaded_models = 2;
+    f.service->change_settings(change);
+    drain(*f.say("Four.", "alpha"));
+    CHECK(f.service->loaded_models().size() == 2);
+    change.max_loaded_models = 1;
+    f.service->change_settings(change);
+    REQUIRE(f.service->loaded_models().size() == 1);
+    CHECK(f.service->loaded_models().front().id == "alpha");
+}
+
+TEST_CASE("a setting that is out of range, or a model nobody knows, changes nothing") {
+    Fixture f;
+    const ServiceConfig before = f.service->config();
+    const auto refused = [&](const SettingsChange & change, ErrorCode expected) {
+        try {
+            f.service->change_settings(change);
+            FAIL("a bad setting was accepted");
+        } catch (const Error & e) {
+            CHECK(e.code() == expected);
+        }
+    };
+    SettingsChange change;
+    change.idle_unload_seconds = 30;  // fine on its own
+    change.threads = -1;
+    refused(change, ErrorCode::InvalidArgument);
+    change = {};
+    change.backend = "quantum";
+    refused(change, ErrorCode::InvalidArgument);
+    change = {};
+    change.default_model = "nobody";
+    refused(change, ErrorCode::NotFound);
+    change = {};
+    change.max_loaded_models = 17;
+    refused(change, ErrorCode::InvalidArgument);
+
+    const ServiceConfig after = f.service->config();
+    CHECK(after.idle_unload_seconds == before.idle_unload_seconds);
+    CHECK(after.threads == before.threads);
+    CHECK(after.backend == before.backend);
+    CHECK(f.service->catalog().default_model() == "alpha");
+}
+
+TEST_CASE("changed settings are written into the configuration file, next to what was already there") {
+    const auto path = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(6) + ".json");
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << R"({"rest_port": 7799, "threads": 2, "note": "kept"})";
+    }
+    {
+        ServiceConfig config = load_config(path);
+        config.file = path;
+        Fixture f(config);
+        SettingsChange change;
+        change.threads = 6;
+        change.default_model = "beta";
+        change.backend = "best";
+        f.service->change_settings(change);
+    }
+    const ServiceConfig loaded = load_config(path);
+    CHECK(loaded.threads == 6);
+    CHECK(loaded.default_model == "beta");
+    CHECK(loaded.backend == "best");
+    CHECK(loaded.rest_port == 7799);
+    std::ifstream file(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), {});
+    CHECK(text.find("\"note\"") != std::string::npos);  // a key this program does not know stays
+    file.close();
+
+    // A file that is not JSON is somebody's mistake to fix, not ours to overwrite.
+    {
+        std::ofstream broken(path, std::ios::binary | std::ios::trunc);
+        broken << "{ this is not json";
+    }
+    {
+        ServiceConfig config;
+        config.file = path;
+        Fixture f(config);
+        SettingsChange change;
+        change.threads = 4;
+        try {
+            f.service->change_settings(change);
+            FAIL("a broken file was overwritten");
+        } catch (const Error & e) {
+            CHECK(e.code() == ErrorCode::InvalidArgument);
+        }
+        CHECK(f.service->config().threads == 0);  // not applied either
+    }
+    std::ifstream again(path, std::ios::binary);
+    const std::string kept((std::istreambuf_iterator<char>(again)), {});
+    CHECK(kept == "{ this is not json");
+    again.close();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // One engine voice that speaks several languages is listed once for each, under ids of the
 // catalog's own.
 TEST_CASE("a voice listed once for each language reaches the engine under the engine's name for it") {
