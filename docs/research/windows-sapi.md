@@ -95,7 +95,8 @@ uses the SAPI 5 voices according to Microsoft support. Not verified until it is 
 **Tokens in HKCU.** The SAPI technical document says that `EnumTokens` enumerates the keys under
 `HKLM\…\Voices\Tokens`. kokoro-sapi states that SAPI never enumerates per-user tokens; another
 project suggests the opposite. Elevated processes ignore the per-user COM registration.
-Conclusion: voices are registered in HKLM, which requires elevation at install time.
+Conclusion: voices are registered in HKLM, which requires elevation at install time. This was
+measured later with our own engine; see [What was measured](#what-was-measured).
 
 **System.Speech.** In modern .NET it enumerates `Voices` and `Voices_OneCore` and then reopens each
 token by its registry path. That is why tokens must be real keys.
@@ -110,7 +111,7 @@ the views are independent and registration is needed in both.
 | Layout of the tokens and attributes | Reuse as is |
 | Sample rate table of `GetOutputFormat` | Reuse |
 | Rule of discarding out-of-range events | Reuse |
-| Queue with prebuffer of `SynthesisPipeline.h` | Not needed: the bounded queue lives in the service |
+| Queue with prebuffer of `SynthesisPipeline.h` | Not reused: the service bounds the synthesis; the DLL has only a small queue of its own between the pipe and SAPI |
 | Loading the model in `SetObjectToken` | **Discard**: it is exactly what we avoid |
 | COM class with ATL and MSBuild | Rewrite without ATL and with CMake |
 | Pipe client, protocol and service startup | New (our own SDK) |
@@ -136,3 +137,46 @@ the views are independent and registration is needed in both.
    work in `DllMain`, no exception crosses COM, statically linked CRT.
 10. Named pipe with a per-user DACL, 32-bit client against a 64-bit service, version negotiation.
     Unverified risk: elevated or sandboxed hosts might not connect.
+
+## What was measured
+
+Results of the project's own engine ([platform/windows/sapi/](../../platform/windows/sapi/)) on
+Windows 10 22H2 and on the `windows-2022` machines of GitHub Actions. They settle some of the
+open points above; the applications listed under "Facts about the rest of Windows" are still
+untested.
+
+**Where a voice has to be registered.**
+
+| Class registered in | Token under | Process | Listed by `ISpObjectTokenCategory::EnumTokens` | Speaks when the token is opened by its id |
+|---|---|---|---|---|
+| `HKCU\Software\Classes` | `HKCU\…\Speech\Voices\Tokens` | Not elevated | **No** | Yes |
+| `HKCU\Software\Classes` | `HKCU\…\Speech\Voices\Tokens` | Elevated | No | **No**: `ISpVoice::Speak` returns `E_ACCESSDENIED` and the engine is never called |
+| `HKLM`, both registry views | `HKLM\…\Speech\Voices\Tokens`, both views | Elevated, 64 and 32 bits (CI) | Yes | Yes |
+
+So kokoro-sapi is right: SAPI does not enumerate per-user tokens, and an application that
+offers a list of voices only shows those in `HKLM`. The per-user placement is still useful for
+tests and for programs that name the voice themselves, and it is what `utts-sapi register --dev`
+writes. The machine-wide row was run only in CI, where the process is an administrator; on the
+development machine nothing was written to `HKLM`.
+
+**`System.Speech`.** With the voices in `HKLM`, Windows PowerShell 5.1 in 64 and in 32 bits
+(`SysWOW64`) finds all 49 voices of Kokoro with `GetInstalledVoices()`, selects one with
+`SelectVoice` and speaks, without an error, to a WAV file with about 5 s of non-silent audio. Run
+in CI only.
+
+**What the engine does, through `ISpVoice`** (the `sapi` test suite, 21 test cases, built for
+x64 and for x86):
+
+| Aspect | Result |
+|---|---|
+| Rate −5, 0, +5 | 5.16, 2.99 and 1.67 s for the same text (rate = 3^(n/10)) |
+| Volume 100 against 25 | Peaks of 11323 against 2749 |
+| Stopping a long text after 2.5 s (`Speak(nullptr, SPF_PURGEBEFORESPEAK)`) | The voice is done in under 1 ms locally, 31.6 ms in the slowest CI run, and speaks the next text normally |
+| A bookmark between two sentences, and a text that is nothing but a bookmark (what NVDA sends) | Received with its name; in the first case at a position inside the audio, in the second with no audio |
+| Sentence and word boundaries | Positions and lengths inside the text that was given, in increasing order |
+| A format other than the engine's (SAPI converts) | Audio of the requested format |
+| 32-bit application | Same results against the same 64-bit service |
+
+**Still open.** NVDA, Narrator, Balabolka, Office and the Windows speech settings were not
+tried. Nor were hosts that run elevated or in a sandbox, which might not be able to reach the
+pipe of the user's service (rule 10).

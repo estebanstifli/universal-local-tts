@@ -37,8 +37,9 @@ the GPL-3.0-or-later. In practice:
   goal; it is a compliance obligation, not a problem.
 
 **What the GPL does not pull in.** The clients do not link the engine: they talk to the service
-over a local pipe or over HTTP. The SDK library (`utts_client`), the CLI, the SAPI DLL, the
-Speech Dispatcher module and the macOS extension contain only the IPC client. An application
+over a local pipe or over HTTP. The SDK library (`utts_client`), the CLI, the reader
+(`utts-reader`), the SAPI DLLs and, when they exist, the Speech Dispatcher module and the macOS
+extension contain only the IPC client. An application
 that links the SDK links Apache-2.0 code and communicates with a separate program, the same as
 someone who talks to a GPL server over a socket. It is an intended consequence of the
 architecture of a single process holding the models.
@@ -51,7 +52,7 @@ permissively licensed phonemizer of equivalent quality appears.
 
 | Component | Use | License | How it is included |
 |---|---|---|---|
-| This project | Service, CLI, SDK, adapters | Apache-2.0 (proposal) | Own code |
+| This project | Service, CLI, SDK, reader, SAPI engine | Apache-2.0 (proposal) | Own code |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) | Inference engine | Apache-2.0 | Dynamic library built separately, unmodified |
 | [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | Inside the engine library |
 | [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Phonemization | **GPL-3.0-or-later** | Statically linked into the engine library; data in `espeak-ng-data.bin` |
@@ -59,12 +60,35 @@ permissively licensed phonemizer of equivalent quality appears.
 | [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 | JSON | MIT | Header in `third_party/` |
 | [miniaudio](https://miniaud.io) 0.11.26 | Audio playback | MIT-0 or public domain | One header in `third_party/` |
 | [doctest](https://github.com/doctest/doctest) 2.5.3 | Tests | MIT | Only in the test executables; not distributed |
-| Qt 6 (phase 2) | Graphical interface | LGPL-3.0 | Dynamic linking, LGPL modules only (Core, Gui, Widgets, Network, Multimedia). GPL-only modules will be avoided |
+| [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql | The reader's interface and its history | LGPL-3.0 | Dynamic linking, unmodified libraries from the Qt Project's servers. See below |
+| SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
 | MSVC runtime and OpenMP | Compiler libraries | Microsoft redistributables | Visual C++ Redistributable installer |
 
 The license texts of what is in `third_party/` are next to each header. audio.cpp brings in
 other dependencies of its own; their list and their notices are taken from the upstream project
 for each version that is packaged.
+
+### Qt in the reader
+
+Only `utts-reader` uses Qt. The service, the CLI, the SDK and the SAPI DLLs do not.
+
+- **What is shipped.** `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Sql.dll` and two
+  plugins, `platforms/qwindows.dll` and `sqldrivers/qsqlite.dll`. Nothing else is deployed: no
+  network, multimedia, QML or WebEngine module. The four modules are offered by the Qt Project
+  under the LGPL-3.0; none of them is GPL-only.
+- **How.** The libraries are linked dynamically and are used unmodified, as downloaded from the
+  Qt Project's servers ([scripts/install-qt.ps1](scripts/install-qt.ps1)). Anyone can replace
+  them in the installation directory with a build of their own, which is what the LGPL asks for.
+- **What a binary distribution has to carry.** The texts of the LGPL-3.0 and of the GPL-3.0, a
+  notice that the program uses Qt, where to get the source code of the Qt version that is
+  shipped, and the notices of the third-party code inside those Qt libraries. Qt lists that code
+  for each module in its documentation and in the `sbom/` directory of its installation. This is
+  **not done yet**: there is no installer (phase 7).
+- **aqtinstall** (MIT) is the tool that downloads Qt. It is used at build time, in a Python
+  environment of its own, and is not distributed.
+
+The reader exports WAV only. MP3 would need an encoder, one more dependency with a license of
+its own (LAME, the usual one, is under the LGPL), and none is included.
 
 ## Reference projects
 

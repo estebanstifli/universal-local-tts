@@ -30,7 +30,7 @@ status of each piece is in [PROGRESS.md](PROGRESS.md); the verified compatibilit
 flowchart LR
     subgraph Clients
         CLI["utts (CLI)"]
-        UI["utts-desktop (Qt 6)\nuniversal reader, system tray"]
+        UI["utts-reader (Qt 6)\nuniversal reader, notification area"]
         SAPI["SAPI 5 DLL\n(x64 and x86)"]
         SPD["Speech Dispatcher module"]
         AU["AVSpeech extension\n(Audio Unit)"]
@@ -154,8 +154,9 @@ sequenceDiagram
 
 A single inference thread chooses, at each chunk boundary, the next chunk to synthesize:
 
-1. Among the runnable jobs, the one with the highest priority: `interactive` (screen readers,
-   SAPI, Speech Dispatcher) > `normal` (universal reader, REST) > `batch` (file export).
+1. Among the runnable jobs, the one with the highest priority: `interactive` (someone is
+   listening: the reader, SAPI, `utts speak` through the speakers) > `normal` (REST, unless the
+   request says otherwise) > `batch` (the reader's export to a file).
 2. At equal priority, round robin.
 3. A job whose consumer has more than `output_high_water_ms` of audio still unread is parked until
    it drops below `output_low_water_ms`. This way the memory per request is bounded and a slow
@@ -317,7 +318,7 @@ All of them are clients of the SDK and do not load models.
 ```mermaid
 flowchart TB
     subgraph Windows
-        A1["SAPI 5 application\n(Balabolka, NVDA, System.Speech)"] --> A2["utts_sapi.dll\nISpTTSEngine"]
+        A1["SAPI 5 application\n(System.Speech, SAPI.SpVoice)"] --> A2["utts-sapi64.dll, utts-sapi32.dll\nISpTTSEngine"]
     end
     subgraph Linux
         B1["spd-say, Orca"] --> B2["speech-dispatcher"] --> B3["sd_utts\n(output module)"]
@@ -328,14 +329,90 @@ flowchart TB
     A2 & B3 & C2 --> S["utts-service"]
 ```
 
-The details and limitations of each integration are in [COMPATIBILITY.md](COMPATIBILITY.md) and in
-[docs/research/](docs/research/).
+Only the Windows adapter exists. The details and limitations of each integration are in
+[COMPATIBILITY.md](COMPATIBILITY.md) and in [docs/research/](docs/research/).
 
-### `apps/desktop/` — Qt application
+### `platform/windows/sapi/` — SAPI 5 engine
 
-A Qt 6 Widgets application that lives in the system tray: universal reader for selected text,
-model and voice manager, settings. It is one more client of the service and can be closed without
-stopping it.
+An in-process COM server that SAPI loads into every application that speaks with one of the
+voices. It is written to be a good guest in someone else's process:
+
+- **No engine and no model in the DLL.** It links the SDK's client and the C runtime statically
+  and uses no ATL and no Qt, so it needs no other file of ours, and no runtime, to be found by
+  the program that loads it. Each `Speak` call is a request to the service, which it starts when
+  it is not running.
+- **Built twice**, for 64-bit and for 32-bit applications (`utts-sapi64.dll`, `utts-sapi32.dll`),
+  in build trees of their own ([scripts/build-sapi.ps1](scripts/build-sapi.ps1)). A 32-bit
+  application talks to the same 64-bit service.
+- **`Speak` never blocks on the service.** A worker thread receives the audio into a bounded
+  queue; the calling thread writes it to SAPI in pieces of 50 ms and asks SAPI every 25 ms
+  whether it should stop, skip or change rate or volume. Stopping returns at once and cancels the
+  request in the service.
+- **The text is planned before anything is asked** ([speech_plan.cpp](platform/windows/sapi/src/speech_plan.cpp)):
+  SAPI hands over a list of fragments with their own rate, volume, silences, bookmarks and
+  spell-out marks; consecutive fragments with the same state become one request, and every
+  position is mapped back to the UTF-16 offsets of the text the application gave.
+- **Rate** is the service's speed, 3^(rate/10), so that SAPI's −10 to +10 covers a third to three
+  times the speed. **Volume** is applied to the samples in the DLL.
+- **Events:** sentence and word boundaries and bookmarks. Text positions are exact; the time of
+  a word inside a segment is estimated from its share of the segment's text.
+
+The registry is written by a separate program, `utts-sapi` ([apps/sapi-tool/](apps/sapi-tool/)),
+not by `regsvr32`: the list of voices comes from the running service, and one elevation has to
+cover the 64-bit and the 32-bit registry views. The program asks the service for the voices
+without elevation, writes a plan to a file, and starts itself elevated to apply it. The elevated
+half takes nothing else from the caller: it computes the paths of the DLLs from its own location,
+checks the size and the shape of the plan, and reports through its exit code.
+
+### `apps/desktop/` — the reader
+
+`utts-reader`, a Qt 6 Widgets application that lives in the notification area. It is one more
+client of the service and can be closed without stopping it. Model management is not in it yet
+(phase 4).
+
+```mermaid
+flowchart LR
+    K["Shortcut\n(RegisterHotKey)"] --> A["App"]
+    T["Notification area menu,\nwindow, second copy"] --> A
+    A --> C["Selection capture\n(own thread)"]
+    C -->|"1. UI Automation"| F["Application in front"]
+    C -->|"2. Ctrl+Insert,\nclipboard restored"| F
+    A --> R["Reader"]
+    R -->|"SDK, interactive priority"| S["utts-service"]
+    R --> P["Player\n(miniaudio)"]
+    R -->|"sentence being heard"| W["Floating player,\nhighlight in the window"]
+    A --> H[("History\nSQLite")]
+```
+
+- **Capture** ([selection_win.cpp](apps/desktop/src/platform/selection_win.cpp)). First the
+  selection is asked for through UI Automation's text pattern, on the focused element and up to
+  eight elements above it, from a thread of its own and with a time limit, because the answer
+  comes from another program. An application that exposes its text and reports no selection has
+  none. Only one that exposes nothing is sent a synthetic Ctrl+Insert — the older of the two
+  standard copy shortcuts, because Ctrl+C interrupts the running program in a terminal — and
+  never if its window is a terminal's. The clipboard is saved format by format before and put
+  back after, marked so that clipboard histories do not record the restoring. Password fields
+  are refused before anything is read.
+- **Reader** ([reader.cpp](apps/desktop/src/reader.cpp)). One worker thread, one connection to
+  the service that is reused, one audio device. The audio is played as it arrives, with four
+  seconds of it queued at most, so the service is not asked to synthesize minutes of a text the
+  listener may stop. The GUI thread compares the frames the device has played with marks that say
+  where each sentence starts, so "the sentence being heard" is the one leaving the speakers, not
+  the one being synthesized. Pausing pauses the device. Going to the next or the previous
+  sentence, or changing the speed or the voice, starts a new request at a sentence boundary. A
+  generation counter is the single source of "this job is stale".
+- **Shortcuts and second copies** ([native_events_win.cpp](apps/desktop/src/platform/native_events_win.cpp)).
+  A hidden top-level window owns the shortcuts and receives the command line of a second copy as
+  a `WM_COPYDATA` message of a fixed shape. Any program of the same user can send that message;
+  what it can ask for is what the command line can: read a file aloud, pause, stop, quit.
+- **Floating player.** A tool window that is shown without activation and refuses it
+  (`WS_EX_NOACTIVATE`): the application the user is reading in keeps the keyboard. For the same
+  reason the keyboard cannot reach it, so nothing is offered only there: pause, stop and previous
+  and next sentence are also in the notification area menu and in the window's menus (the first
+  two behind system-wide shortcuts as well), and speed and voice are in the window and in the
+  settings.
+- **Data.** `settings.ini` and `history.sqlite` in `%LOCALAPPDATA%\UniversalTTS\Reader`. The
+  history is plain SQLite with `secure_delete`, so removed texts are overwritten in the file.
 
 **Why Qt Widgets.** It was compared with lightweight C++ alternatives:
 
@@ -357,13 +434,12 @@ it open.
 ## Repository structure
 
 ```
-apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (phase 2)
+apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (utts-reader), sapi-tool/ (utts-sapi)
 core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform) and utts_engine_audiocpp
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
-platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application)
-adapters/    windows-sapi/, linux-speechd/, macos-avspeech/ (phases 3, 5 and 6)
-tests/       unit/, api/, integration/, benchmarks/
+platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine)
+tests/       unit/, api/, integration/, desktop/, sapi/, benchmarks/
 catalog/     catalog of models and voices
 scripts/     engine build and utilities
 docs/        research, API, proposals
@@ -382,6 +458,9 @@ Changes with respect to the structure initially proposed:
 - Errors and logging form a separate library (`utts_common`) so that the CLI, the SDK and the
   adapters do not drag in the engine.
 - `api/common` contains the management API shared by IPC and REST.
+- The system adapters live under `platform/<system>/` instead of a separate `adapters/`
+  directory. The Linux and macOS ones will join `platform/windows/sapi/` there (phases 5 and 6).
+- The reader's own Windows code is in `apps/desktop/src/platform/`: nothing else uses it.
 - The tests of the transports and of the SDK are in `tests/api/`. `tests/compatibility/` and
   `packaging/` will be created with the phases that fill them (3 and 7).
 - `catalog/` is added so that the catalog data can be edited without touching code.
@@ -397,8 +476,8 @@ Changes with respect to the structure initially proposed:
 | eSpeak-ng (linked into the audio.cpp library) | Phonemization for Kokoro and other families | GPL-3.0-or-later |
 | cpp-httplib | REST server | MIT |
 | nlohmann/json | JSON | MIT |
-| miniaudio | Playback in the CLI | MIT-0 or public domain |
-| Qt 6 (`utts-desktop` only) | Graphical interface | LGPL-3.0 |
+| miniaudio | Playback in the CLI and in the reader | MIT-0 or public domain |
+| Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only) | Graphical interface, history | LGPL-3.0, linked dynamically |
 
 There is no Electron, Tauri, Rust, Python, Node.js or WebView at runtime. The license analysis is
 in [LICENSES.md](LICENSES.md).
