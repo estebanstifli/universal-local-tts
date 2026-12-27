@@ -83,7 +83,8 @@ What it does:
 - It asks **which models to download**: Kokoro is ticked, and the other three of the catalog
   are listed with their size and license. They are downloaded once the program is in place, by
   the service itself, which checks every file against its SHA-256. The download shows how far
-  it is and can be skipped; the reader continues it later.
+  it is and can be skipped; the reader continues it later. A download that fails does not undo
+  the installation: the installer says so, and the reader goes on with it.
 - It starts the service once, to see that it works on this computer, and stops it again:
   nothing is left running that you did not start. The last page offers to start the reader.
 - A desktop shortcut and starting the reader when you sign in are offered, both unticked.
@@ -153,7 +154,16 @@ without touching a copy of the program that the machine already has:
 `tests\packaging\install-silently.ps1` installs, speaks, moves the models, updates and removes
 without questions, and `tests\packaging\drive-installer.ps1` goes through the wizard and the
 uninstaller page by page on a second Windows desktop that nobody sees, and keeps a picture of
-every page.
+every page; with `-SkipDownload` it presses the button that skips the download, and with
+`-FailDownload` it lets a download fail. Both refuse to start where the installer's own product
+is installed, which they would update and then remove: `package-windows.ps1 -TestFlavor` builds
+an installer with another name and identity, for a machine where the program is in use.
+
+`install-silently.ps1 -Tasks -AllUsers` goes on to what cannot stay inside those folders: the
+desktop shortcut and the start at sign-in, and an installation for all users with its voices
+in the system's voice list. The first writes to the desktop and the registry of whoever runs
+it and the second needs an administrator, so they are for a machine that is thrown away
+afterwards; it is what CI runs.
 
 ## Try it on Windows
 
@@ -289,7 +299,8 @@ $speaker.Speak('Hello from a local neural voice.')
   class point at the DLLs where they sit. In a folder that ordinary users can write to, such as a
   build folder, anyone who can replace those files gets to run code in every program that loads
   the voice, including programs running as administrator. `utts-sapi` warns about it before it
-  asks for administrator rights. Register from a folder only administrators can write to.
+  asks for administrator rights. Register from a folder only administrators can write to: that
+  is where the installer puts the program [with `/ALLUSERS`](#install-on-windows).
 - The engine DLLs contain no model: they ask the service, which they start when it is not
   running. The first sentence after a while waits for the model to load.
 - These voices are for SAPI 5 programs. The newer Windows speech system (OneCore), which is
@@ -357,9 +368,11 @@ end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, whic
 locally). On Windows it also builds the reader and the SAPI 5 engine, runs their tests, registers
 the voices in the system's list of the runner and speaks through them (`scripts/smoke-sapi.ps1`).
 It then builds the installer and, on that throwaway machine, installs it, uses it and removes
-it: without questions, with the models moved to another drive and an installation for all
-users, and through the wizard page by page. The installer and the pictures of the wizard's
-pages are kept with the run for 14 days.
+it. Without questions: with the models moved to another drive, with the desktop shortcut and
+the start at sign-in, and for all users, with the voices of that copy in the system's voice
+list. And through the wizard page by page: to the end, with the download skipped, and with a
+download that fails. The installer and the pictures of the wizard's pages are kept with the
+run for 14 days.
 
 The tests of the reader open small windows, type a key combination no keyboard has
 (Ctrl+Alt+F22) and borrow the clipboard for an instant, putting it back. They play into a silent

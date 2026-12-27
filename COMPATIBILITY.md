@@ -52,23 +52,29 @@ Built with Inno Setup 6.7.4 by `scripts/package-windows.ps1`. On the development
 always an installer with another name and identity (`-TestFlavor`), installed into folders of
 the test's own, with the settings there too and a service on its own endpoint and port; the
 copy of the program that the machine's user runs was not touched. No administrator rights were
-asked for there at any point.
+asked for there at any point. What an installation for one user puts outside those folders,
+the shortcut in the Start menu and the entry in Windows' list of programs, was checked and was
+gone after the removal. The tests refuse to start where the installer's own product is already
+installed.
 
 | What | Windows 10 22H2 (development machine) | Windows Server 2022 **in CI** |
 |---|---|---|
 | Building: the staging folder, the check of every imported DLL, the installer | ✅ with Windows PowerShell 5.1 and with PowerShell 7.6; the two give the same installer, byte for byte | ✅ with PowerShell 7 |
-| Unattended, for one user: install into folders with spaces, ñ, é and Japanese letters; a model downloaded; the installed copy speaks; nothing left running | ✅ | ✅ |
+| Unattended, for one user: install into folders with spaces, ñ, é and Japanese letters; a model downloaded; the installed copy speaks; the shortcut in the Start menu starts the installed reader; nothing left running | ✅ | ✅ |
 | The models moved to another folder, and to another drive (D: to C:), by the installed copy | ✅ | ✅ D: to C: |
 | Update over a running service of that copy: stopped, files replaced, models as they were | ✅ | ✅ |
 | Removal that keeps the models and the settings; installing again finds the models, with and without the settings | ✅ | ✅ |
 | Removal with `/DELETEMODELS /DELETESETTINGS`: nothing left in the three folders, no shortcut, no entry in the list of programs | ✅ | ✅ |
 | The wizard, page by page, and the uninstaller with its questions, on a hidden desktop; every page looked at in its picture | ✅ | ✅ the pictures taken there were looked at |
-| `/ALLUSERS` with a shared models folder | ⬜ never run here: it needs administrator rights | ✅ **CI only**: into `Program Files`, with a models folder that the group of users can write to; no model downloaded and no service started; removed again with nothing left |
+| The wizard with the download skipped with its button, while the service tries an address where nobody answers: the last page comes within seconds, with no model and no complaint | ✅ 1.8 s after the button | ✅ 1.3 s |
+| The wizard with a download that cannot be made (the same address): the installer says that the model was not downloaded and that the reader's Models window goes on with it, and ends well | ✅ | ✅ |
+| A download that stops half way; a computer with no network at all | ⬜ | ⬜ |
+| The two tasks, `/TASKS="desktopicon,autostart"`: the shortcut on the desktop, and the entry that starts the reader at sign-in, which is letter for letter the one the reader's own setting writes; the removal takes both away, and leaves alone an entry that starts another copy | ⬜ never selected here: they write to the desktop and to the registry of whoever runs the test | ✅ **CI only**. Nobody signed in to see the reader start |
+| `/ALLUSERS` with a shared models folder | ⬜ never run here: it needs administrator rights | ✅ **CI only**: into `Program Files`, the reader in the Start menu of all users, a models folder that the group of users can write to; no model downloaded and no service started by the installer; a user's service then downloaded a model into that folder and spoke; removed again with nothing left |
+| The system voices of an installation for all users: `utts-sapi register` from the installed copy, the voices found and spoken with by a 64-bit and a 32-bit application; the program removed while they are registered takes them out of the system's list | ⬜ never run here, for the same reason | ✅ **CI only**: both spoke with the Phonon voice of the installed copy, through .NET's System.Speech |
 | The wizard used by a person, with mouse and keyboard, on a visible desktop | ⬜ | — |
-| The *Skip the download* button; a download that fails half way; no network at all | ⬜ | ⬜ |
-| The autostart task, the desktop shortcut | ⬜ not selected in any run: the first writes to the registry of whoever runs the test | ⬜ |
-| The installed reader, started from its shortcut | ⬜ the reader was never started from an installed copy; `utts-reader --quit --own` was | ⬜ |
-| Removal with the system voices registered from the installed copy | ⬜ | ⬜ |
+| The installed reader, started from its shortcut, or by Windows at sign-in | ⬜ the reader was never started from an installed copy; `utts-reader --quit --own` was | ⬜ |
+| Removal with the system voices registered, by a user who is not an administrator: the uninstaller asks, and Windows then asks for an administrator | ⬜ | ⬜ |
 | A computer without the Visual C++ runtime, a clean Windows, Windows 11, Windows 10 before 22H2 | ⬜ | ⬜ |
 | With a screen reader | ⬜ Inno Setup's wizard is made of standard Windows controls; nobody has gone through it with NVDA or Narrator | ⬜ |
 

@@ -582,7 +582,12 @@ its signature, and nothing of it is kept in the repository.
   picture of it (`PrintWindow`) and presses its buttons by posting them the message a click
   sends. Nothing appears on the desktop of whoever runs it, so it runs on a developer's
   machine as well as in CI. Both give the installed programs a data folder, an endpoint and a
-  port of their own.
+  port of their own, refuse to start where the installer's product is already installed, and
+  remove what they installed when they fail. The wizard is also walked with the download
+  skipped and with a download made to fail, by giving the service an address where nobody
+  answers. What cannot stay inside the test's folders is behind two switches that CI uses:
+  the installer's two tasks, and the installation for all users with its system voices, for
+  which the end-to-end test of the voices is run on the installed programs.
 
 ## Repository structure
 

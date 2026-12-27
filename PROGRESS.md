@@ -26,7 +26,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another. A model in a folder named with letters of several scripts | 20 test cases, 1059 assertions on the processor. The run with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA, where one more test checks that ggml's CUDA graphs stay off) was made before the last test case was added: 1077 assertions then | same, on the processor |
 | `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, downloading a model from a server on the same machine, and changing the models folder | 84 test cases, 3015 assertions with the four models installed and the pictures of the windows drawn | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
-| `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6 | — (Windows only) |
+| `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop, also with the download skipped and with a download that fails | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6. What writes outside the test's folders (the two tasks, the installation for all users and its system voices) is run in CI only | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
 `macos-15` (arm64), with the engine built there and the four models downloaded by
@@ -166,7 +166,8 @@ Caveats of phase 3:
 - The voices are not in the system's list of the development machine. Registering them needs
   administrator rights, and from a build folder it would make a system-wide COM class point into
   a folder the user can write to; `utts-sapi` warns about that. The safe way is an installer
-  that puts the files under `Program Files` (phase 7).
+  that puts the files under `Program Files`: the installer of phase 7 does with `/ALLUSERS`,
+  and the voices were registered from such an installation and spoken with, in CI only.
 - Nobody has heard a SAPI voice either: the tests write WAV files and measure them.
 
 ## Acceptance criteria for the Windows MVP
@@ -383,8 +384,9 @@ The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 checked. Everything below was run on Windows 10 22H2 with an installer of another name and
 identity, into folders of the test's own, with no administrator rights. The same two test
 scripts then passed on GitHub's `windows-2022` runner with the real installer, built there with
-the portable engine; that job is already administrator, and the installation for all users was
-run there as well.
+the portable engine; that job is already administrator, and what cannot stay inside the
+test's folders was run there as well: the installation for all users, the system voices of
+that copy and the installer's two tasks.
 
 | Task | Status | Evidence |
 |---|---|---|
@@ -394,10 +396,13 @@ run there as well.
 | Choosing the models; Kokoro by default | Done | The page lists the four with size and license; the download is the service's own, with its checks. Kokoro and Phonon were downloaded by the installer (275 MB in 10 s), and both then spoke |
 | The service tried once, and nothing left running | Done | After every installation and removal the test looks for processes of the installed copy |
 | Update | Done | Over a running service of that copy: it is stopped, the files replaced, the models untouched |
-| Removal | Done | Keeps models and settings unless asked; installing again finds the models, also when the settings were deleted; with `/DELETEMODELS /DELETESETTINGS` nothing is left in the three folders |
+| Removal | Done | Keeps models and settings unless asked; installing again finds the models, also when the settings were deleted; with `/DELETEMODELS /DELETESETTINGS` nothing is left in the three folders, in the Start menu or in Windows' list of programs |
 | Other copies of the program are left alone | Done | Everything the installer asks goes through `utts --own` and `utts-reader --quit --own`; tried by hand from a second copy while the first one's service ran, and in the end-to-end tests |
 | The wizard | Done, **by a script and not by a person** | Every page and message box walked on a hidden desktop, its texts checked and its picture looked at: welcome, licenses, folder, models folder, models, tasks, summary, progress of the download, end; the three questions of the uninstaller |
-| For all users (`/ALLUSERS`) | Done **in CI only** | On the runner: installed under `Program Files` with a models folder shared by all users, which the group of users can write to; no model downloaded and no service started on anybody's behalf; removed with nothing left. Never run on the development machine, where no administrator rights are asked for |
+| A download that is skipped, or fails | Done | The wizard walked twice more, with the service given an address where nobody answers. *Skip the download* pressed while it was trying: the last page came 1.8 s later, with no model and no complaint. The download left to fail: the installer said that the model was not downloaded and that the reader's Models window goes on with it, and ended well. Both also in CI. A download that stops half way was not tried |
+| The two tasks: desktop shortcut, start at sign-in | Done **in CI only** | The shortcut starts the installed reader; the entry in the registry is, letter for letter, the one the reader's own setting writes; the removal takes both away and leaves alone an entry that starts another copy. Nobody signed in to see the reader start. Never selected on the development machine: they write to the desktop and the registry of whoever runs the test |
+| For all users (`/ALLUSERS`) | Done **in CI only** | On the runner: installed under `Program Files`, the reader in the Start menu of all users, with a models folder shared by all users, which the group of users can write to; no model downloaded and no service started on anybody's behalf by the installer; a user's service then downloaded a model into that folder and spoke; removed with nothing left. Never run on the development machine, where no administrator rights are asked for |
+| The system voices of an installed copy | Done **in CI only** | From the installation for all users: `utts-sapi register` of the installed copy, and the end-to-end test of the voices run on the installed programs, where a 64-bit and a 32-bit application find them and speak with them. The program removed while its voices are registered takes them out of the system's list. The installer itself does not register them |
 | Licenses in the package | Done, with one open question | A `licenses` folder with every notice, the source of eSpeak NG and Qt's own list of the third-party code in its libraries; a summary shown before installing. Whether Microsoft's runtime DLLs may go next to GPL programs is **not settled**: [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 
 Caveats of the installer:
@@ -407,12 +412,14 @@ Caveats of the installer:
   that is not shown, and the reader was never started from an installed copy.
 - **It is not signed**, so Windows SmartScreen warns before running it, and there is no
   published release: the installer exists as a build product and as an artifact of CI.
-- Not tried: the *Skip the download* button, a download that fails or a computer with no
-  network, the autostart and desktop shortcut tasks, removal with the system voices registered
-  from the installed copy, a computer without the Visual C++ runtime, a screen reader on the
-  wizard.
+- Not tried: a download that stops half way, or a computer with no network; the reader started
+  by Windows at sign-in (the entry is checked, in CI, and nobody signed in); removal with the
+  system voices registered by a user who is not an administrator, where the uninstaller asks
+  and Windows then asks for an administrator; a computer without the Visual C++ runtime; a
+  screen reader on the wizard.
 - The installer does not register the system voices. An installation for all users puts the
-  files where registering them is safe, and `utts-sapi register` is then run by hand.
+  files where registering them is safe, and `utts-sapi register` is then run by hand. CI does
+  that on every change; nobody has done it on a computer of their own.
 - English only. No icon of its own: the wizard has Inno Setup's pictures.
 - The engine writes its eSpeak NG data, 18 MB, into `%LOCALAPPDATA%\audio.cpp`, outside the
   folders the installer knows; removing the program leaves it.
@@ -431,8 +438,9 @@ Written down on 27 December 2026, with the author of the project, so that none o
 - Sign the installer, or say plainly on the download page that it is not signed and give its
   SHA-256.
 - Install it by hand on a clean Windows 10 and on Windows 11, start the reader from its
-  shortcut, and try what the scripts did not: skipping the download, no network, the autostart
-  task, removal with the system voices registered.
+  shortcut, and try what the scripts did not: no network, signing in again with the autostart
+  task ticked, removal with the system voices registered from an account that is not an
+  administrator.
 - Releases made from tags, with the installer and its checksum attached.
 
 **Listening.** The author has heard it once and found it good. Still to be listened to, one by
