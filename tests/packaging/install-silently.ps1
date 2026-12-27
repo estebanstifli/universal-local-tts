@@ -29,6 +29,18 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Installer = (Resolve-Path $Installer).Path
+
+# An installer run where its product is already installed updates that installation, wherever
+# it is, and this test would then remove it. The product is known by the identity the installer
+# was built with (AppId in packaging\windows\installer.iss): the real one, or the one of an
+# installer built with -TestFlavor, which can be tried next to the real program.
+$product = if ((Get-Item $Installer).VersionInfo.FileDescription -like '*(test)*') { '{3D0B1F6E-52C7-4E0B-9B1A-7C1B6E0D9A52}' } else { '{C5A0F2D4-8B7E-4D53-A0C6-2F4E91B3D7A8}' }
+foreach ($hive in 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') {
+    $installed = Get-ItemProperty "$hive\Microsoft\Windows\CurrentVersion\Uninstall\${product}_is1" -ErrorAction SilentlyContinue
+    if ($installed) {
+        throw "$($installed.DisplayName) is already installed on this computer, in $($installed.InstallLocation). This test would update that installation and then remove it. Remove it first, or test an installer built with package-windows.ps1 -TestFlavor."
+    }
+}
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
 $enye = [char]0xF1
@@ -89,6 +101,18 @@ function Get-OwnProcesses {
     @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and ($_.Path.StartsWith($WorkDir, [StringComparison]::OrdinalIgnoreCase) -or
                       $_.Path.StartsWith($programFiles, [StringComparison]::OrdinalIgnoreCase)) })
+}
+
+# A test that stops half way takes its installation with it: left in place, it would be found
+# by the next run, which would refuse to start.
+function Remove-Installation([string]$Folder) {
+    $remover = Join-Path $Folder 'unins000.exe'
+    if (-not (Test-Path $remover)) { return }
+    try {
+        Start-Process -FilePath $remover -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DELETEMODELS /DELETESETTINGS' -Wait
+        for ($i = 0; $i -lt 100 -and (Test-Path $remover); $i++) { Start-Sleep -Milliseconds 200 }
+    } catch { [Console]::Error.WriteLine("while removing what the test installed: $_") }
+    if (Test-Path $remover) { [Console]::Error.WriteLine("the test's installation in $Folder could not be removed; remove it from Windows' list of programs") }
 }
 
 function Assert-NothingRunning([string]$After) {
@@ -243,6 +267,10 @@ try {
     }
 } finally {
     Get-OwnProcesses | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    if ($exitCode -ne 0) {
+        Remove-Installation $app
+        if ($AllUsers) { Remove-Installation $programFiles }
+    }
     if ($OtherDrive -and (Test-Path $elsewhere) -and -not (Get-ChildItem $elsewhere -Recurse -File)) { Remove-Item -Recurse -Force $elsewhere }
 }
 exit $exitCode

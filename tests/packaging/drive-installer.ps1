@@ -5,6 +5,13 @@
 # and what the removal took away.
 #
 #   .\tests\packaging\drive-installer.ps1 -Installer <setup.exe> -WorkDir <empty folder> -Pictures <folder>
+#                                          [-SkipDownload | -FailDownload]
+#
+# With either switch the service is given an address for the models that nobody answers at.
+# -SkipDownload presses "Skip the download" while the service is still trying: the installation
+# has to end well, at once, with no model and no complaint. -FailDownload waits instead: the
+# installer has to say that the model was not downloaded and where it is downloaded later, and
+# end well all the same.
 #
 # Everything is installed inside -WorkDir, the programs keep their settings there, and the
 # service that is started has an endpoint and a port of its own: a copy of the program that the
@@ -16,13 +23,28 @@ param(
     [Parameter(Mandatory = $true)][string]$Pictures,
     # The model the wizard is told to have ticked: a small one, the download is real.
     [string]$Model = 'phonon-31m-en',
-    [int]$Port = 7741
+    [int]$Port = 7741,
+    [switch]$SkipDownload,
+    [switch]$FailDownload
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+if ($SkipDownload -and $FailDownload) { throw '-SkipDownload and -FailDownload are two different runs.' }
 $Installer = (Resolve-Path $Installer).Path
+
+# An installer run where its product is already installed updates that installation, wherever
+# it is, and this test would then remove it. The product is known by the identity the installer
+# was built with (AppId in packaging\windows\installer.iss): the real one, or the one of an
+# installer built with -TestFlavor, which can be tried next to the real program.
+$product = if ((Get-Item $Installer).VersionInfo.FileDescription -like '*(test)*') { '{3D0B1F6E-52C7-4E0B-9B1A-7C1B6E0D9A52}' } else { '{C5A0F2D4-8B7E-4D53-A0C6-2F4E91B3D7A8}' }
+foreach ($hive in 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') {
+    $installed = Get-ItemProperty "$hive\Microsoft\Windows\CurrentVersion\Uninstall\${product}_is1" -ErrorAction SilentlyContinue
+    if ($installed) {
+        throw "$($installed.DisplayName) is already installed on this computer, in $($installed.InstallLocation). This test would update that installation and then remove it. Remove it first, or test an installer built with package-windows.ps1 -TestFlavor."
+    }
+}
 New-Item -ItemType Directory -Force $WorkDir, $Pictures | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
 $Pictures = (Resolve-Path $Pictures).Path
@@ -32,7 +54,9 @@ $models = Join-Path $WorkDir 'modelos de voz'
 $data = Join-Path $WorkDir 'datos'
 if ((Test-Path $app) -or (Test-Path $models)) { throw "$WorkDir has an installation from an earlier run in it; give an empty folder." }
 New-Item -ItemType Directory -Force $data | Out-Null
-[IO.File]::WriteAllText((Join-Path $data 'config.json'), "{`"rest_port`": $Port}")
+$settings = "{`"rest_port`": $Port}"
+if ($SkipDownload -or $FailDownload) { $settings = "{`"rest_port`": $Port, `"download_base_url`": `"http://127.0.0.1:9`"}" }
+[IO.File]::WriteAllText((Join-Path $data 'config.json'), $settings)
 
 $env:UTTS_DATA_DIR = $data
 $env:UTTS_ENDPOINT = "utts-installer-test-$PID"
@@ -93,6 +117,18 @@ function Stop-Leftovers {
 
 function Test-Running([int]$Id) { [bool](Get-Process -Id $Id -ErrorAction SilentlyContinue) }
 
+# A test that stops half way takes its installation with it: left in place, it would be found
+# by the next run, which would refuse to start.
+function Remove-Installation([string]$Folder) {
+    $remover = Join-Path $Folder 'unins000.exe'
+    if (-not (Test-Path $remover)) { return }
+    try {
+        Start-Process -FilePath $remover -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DELETEMODELS /DELETESETTINGS' -Wait
+        for ($i = 0; $i -lt 100 -and (Test-Path $remover); $i++) { Start-Sleep -Milliseconds 200 }
+    } catch { [Console]::Error.WriteLine("while removing what the test installed: $_") }
+    if (Test-Path $remover) { [Console]::Error.WriteLine("the test's installation in $Folder could not be removed; remove it from Windows' list of programs") }
+}
+
 # Answers the message boxes that are up. $Answers maps a piece of a box's text to the button to
 # press: 1 OK, 6 Yes, 7 No. A box nobody expected stops the test.
 function Step-MessageBoxes($Answers) {
@@ -122,12 +158,17 @@ try {
     $pages = @()
     $progressPictures = 0
     $finished = $false
+    $skipped = $null
+    # The one message the installer may show: that of a download that did not work, when this
+    # run made it not work.
+    $expectedMessages = @{}
+    if ($FailDownload) { $expectedMessages['a voice model was not downloaded'] = 1 }
     $lastSignature = $null
     $lastChange = Get-Date
     $deadline = (Get-Date).AddMinutes(8)
     while (Test-Running $setup) {
         if ((Get-Date) -gt $deadline) { Fail 'the installer was still there after 8 minutes' }
-        Step-MessageBoxes @{}
+        Step-MessageBoxes $expectedMessages
         $wizard = $desktop.Windows() | Where-Object { $_.Class -eq 'TWizardForm' } | Select-Object -First 1
         if (-not $wizard) { Start-Sleep -Milliseconds 200; continue }
         $controls = $desktop.Controls($wizard.Handle)
@@ -137,6 +178,12 @@ try {
         if ($signature -ne $lastSignature) { $lastSignature = $signature; $lastChange = Get-Date }
         elseif (((Get-Date) - $lastChange).TotalSeconds -gt 120) { Fail 'the wizard stayed on one page for two minutes' }
         if (-not $next) {
+            $skip = Get-Button $controls @('&Skip the download')
+            if ($SkipDownload -and $skip -and -not $skipped) {
+                Save-Page $wizard 'download-to-skip' $controls | Out-Null
+                $desktop.Press($skip)
+                $skipped = Get-Date
+            }
             # Installing, or the page after it: a picture now and then while it lasts.
             if ($progressPictures -lt 14) { Save-Page $wizard 'working' $controls | Out-Null; $progressPictures++ }
             Start-Sleep -Milliseconds 600
@@ -151,6 +198,7 @@ try {
             if ($run) { $desktop.ToggleFirst($run); Start-Sleep -Milliseconds 400 }
             Save-Page $wizard 'finished-reader-not-started' ($desktop.Controls($wizard.Handle)) | Out-Null
             $finished = $true
+            if ($skipped) { $skipTook = ((Get-Date) - $skipped).TotalSeconds }
         } else {
             $pages += (Save-Page $wizard 'page' $controls)
         }
@@ -159,6 +207,12 @@ try {
     }
     if (-not $finished) { Fail 'the installer ended before its last page' }
     Pass "the wizard went through $($pages.Count) pages to the end; pictures in $Pictures"
+    if ($SkipDownload) {
+        if (-not $skipped) { Fail 'the button to skip the download was never there to press' }
+        # Without the button the service would have gone on trying for most of half a minute.
+        if ($skipTook -gt 12) { Fail ("the wizard took {0:N0} s to end after the download was skipped" -f $skipTook) }
+        Pass ("'Skip the download' ended the download, and the wizard was at its last page {0:N1} s later with no complaint" -f $skipTook)
+    }
 
     $said = Get-Content $transcript -Raw -Encoding UTF8
     foreach ($expected in @('Folder for the voice models', 'Which models should be downloaded now?', $models, 'Voice models to download:',
@@ -166,6 +220,13 @@ try {
         if ($said -notlike "*$expected*") { Fail "no page of the wizard said '$expected'" }
     }
     Pass 'the pages for the folder of the models, for the models and for the download were shown'
+    if ($FailDownload) {
+        foreach ($expected in @('The program is installed, but a voice model was not downloaded', 'Open the reader and choose Models')) {
+            if ($said -notlike "*$expected*") { Fail "the download could not work, and the installer did not say '$expected'" }
+        }
+        if ((Get-Content $log -Raw) -notlike '*the download ended in state "failed"*') { Fail "the installer's log does not say that the download failed: $log" }
+        Pass 'the download failed, and the installer said so, said where the model is downloaded later, and went on to its last page'
+    }
 
     Start-Sleep -Seconds 1
     $reader = @(Get-OwnProcesses | Where-Object { $_.ProcessName -eq 'utts-reader' })
@@ -177,11 +238,17 @@ try {
     if (-not (Test-Path $utts)) { Fail "no utts.exe in $app" }
     $install = Get-Content (Join-Path $app 'install.json') -Raw | ConvertFrom-Json
     if ($install.models_dir -ne $models) { Fail "install.json names '$($install.models_dir)', not '$models'" }
-    if (-not (Get-ChildItem $models -Recurse -Filter '*.gguf')) { Fail "no model was downloaded into $models" }
     $listed = (& $utts models) -join "`n"
-    if ($listed -notmatch "(?m)^$([regex]::Escape($Model))\s+installed") { Fail "the service does not list $Model as installed:`n$listed" }
+    $isInstalled = $listed -match "(?m)^$([regex]::Escape($Model))\s+installed"
     & $utts --no-autostart stop --own | Out-Null
-    Pass "the programs are in '$app', and $Model in '$models', where the installed service finds it"
+    if ($SkipDownload -or $FailDownload) {
+        if ($isInstalled -or (Get-ChildItem $models -Recurse -Filter '*.gguf')) { Fail "there was no download, and $Model is installed all the same" }
+        Pass "the programs are in '$app', and no model: the reader is where it is downloaded from now on"
+    } else {
+        if (-not (Get-ChildItem $models -Recurse -Filter '*.gguf')) { Fail "no model was downloaded into $models" }
+        if (-not $isInstalled) { Fail "the service does not list $Model as installed:`n$listed" }
+        Pass "the programs are in '$app', and $Model in '$models', where the installed service finds it"
+    }
 
     # ---- Removing ------------------------------------------------------------------------------
     $uninstaller = Join-Path $app 'unins000.exe'
@@ -230,5 +297,6 @@ try {
 } finally {
     try { Stop-Leftovers } catch { [Console]::Error.WriteLine("while cleaning up: $_") }
     $desktop.Dispose()
+    if ($exitCode -ne 0) { Remove-Installation $app }
 }
 exit $exitCode
