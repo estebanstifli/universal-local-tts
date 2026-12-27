@@ -43,7 +43,7 @@ through them ([workflow](.github/workflows/ci.yml)).
 | VoiceGarden-SAPI and other SAPI providers | Done | [docs/research/windows-sapi.md](docs/research/windows-sapi.md) |
 | Speech Dispatcher and its neural modules | Done | [docs/research/speech-dispatcher.md](docs/research/speech-dispatcher.md) |
 | Apple's API and existing providers | Done, from documentation only: there is no Mac | [docs/research/macos-avspeech.md](docs/research/macos-avspeech.md) |
-| Project license | Proposal: Apache-2.0. **Pending confirmation**; there is no `LICENSE` file | [LICENSES.md](LICENSES.md) |
+| Project license | Done: Apache-2.0 | [LICENSE](LICENSE), [LICENSES.md](LICENSES.md) |
 | Planning documents | Done | The seven documents in the root |
 
 ## Phase 1 — Engine MVP

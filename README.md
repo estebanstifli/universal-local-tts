@@ -251,8 +251,8 @@ Without any configuration it works with conservative values. The file is `config
 
 ## License
 
-The code of this project will be published under **Apache-2.0** (reasoned proposal in
-[LICENSES.md](LICENSES.md); the `LICENSE` file will be added once it is confirmed). The binaries
+The code of this project is under the **Apache License 2.0** ([LICENSE](LICENSE); the reasons
+are in [LICENSES.md](LICENSES.md)). The binaries
 that include eSpeak-ng, which is required for Kokoro's phonemization, are distributed under
 **GPL-3.0-or-later**. Each model has its own license, which the catalog shows before the model is
 downloaded.

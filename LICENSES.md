@@ -8,7 +8,7 @@ This is not legal advice. It records what the licenses of each component say and
 taken on the basis of them; before a public distribution it should be reviewed by someone with
 legal training.
 
-## Proposal: Apache-2.0 for the code, GPL-3.0-or-later for the binaries with eSpeak-ng
+## Apache-2.0 for the code, GPL-3.0-or-later for the binaries with eSpeak-ng
 
 **Source code of the project: Apache-2.0.** Reasons:
 
@@ -52,7 +52,7 @@ permissively licensed phonemizer of equivalent quality appears.
 
 | Component | Use | License | How it is included |
 |---|---|---|---|
-| This project | Service, CLI, SDK, reader, SAPI engine | Apache-2.0 (proposal) | Own code |
+| This project | Service, CLI, SDK, reader, SAPI engine | Apache-2.0 ([LICENSE](LICENSE)) | Own code |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) | Inference engine | Apache-2.0 | Dynamic library built separately, unmodified |
 | [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | Inside the engine library |
 | [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Phonemization | **GPL-3.0-or-later** | Statically linked into the engine library; data in `espeak-ng-data.bin` |
