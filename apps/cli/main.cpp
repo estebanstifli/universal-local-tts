@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,6 +43,7 @@ namespace {
 constexpr int kExitOk = 0;
 constexpr int kExitFailure = 1;
 constexpr int kExitUsage = 2;
+constexpr int kExitOtherCopy = 3;
 constexpr int kExitInterrupted = 130;
 
 struct Options {
@@ -111,6 +113,9 @@ void print_usage() {
         "Global options\n"
         "  --endpoint <name>   Talk to a service on a non-default endpoint\n"
         "  --no-autostart      Fail instead of starting the service when it is not running\n"
+        "  --own               Only with the service of this copy of the program: when the one\n"
+        "                      that runs was started from another folder, do nothing and end\n"
+        "                      with exit code 3. What an installer passes\n"
         "  --version, --help");
 }
 
@@ -186,11 +191,34 @@ std::filesystem::path service_executable() {
     return executable_directory() / ipc::service_executable_name();
 }
 
+// The service that answers was started from another folder than this program: under --own, a
+// reason to leave it alone.
+class OtherCopy : public Error {
+public:
+    explicit OtherCopy(const std::string & folder)
+        : Error(ErrorCode::Busy, "the service that is running belongs to another copy of the program" +
+                                     (folder.empty() ? std::string() : ", in " + folder)) {}
+};
+
+// The folder of the service that answers, when that is not the folder of this program.
+std::optional<std::string> other_copy(ipc::Client & client) {
+    const std::string folder = client.call("status").value("program_dir", "");
+    if (!folder.empty() && same_folder(apps::utf8_path(folder), executable_directory())) return std::nullopt;
+    return folder;
+}
+
 std::unique_ptr<ipc::Client> connect(const Options & options) {
     ipc::ConnectOptions connect_options;
     connect_options.endpoint = options.endpoint;
     connect_options.client_name = "utts-cli";
-    return ipc::connect_or_start(connect_options, options.autostart ? service_executable() : std::filesystem::path());
+    auto client = ipc::connect_or_start(connect_options, options.autostart ? service_executable() : std::filesystem::path());
+    // An installer downloads, moves and deletes models through this program. It must do that to
+    // the copy it installs or removes, and never to one that somebody runs from another folder
+    // and that happens to be the service that answers.
+    if (options.own && options.command != "stop") {
+        if (const auto folder = other_copy(*client)) throw OtherCopy(*folder);
+    }
+    return client;
 }
 
 std::string pad(const std::string & text, size_t width) {
@@ -458,16 +486,23 @@ void write_status(const std::filesystem::path & file, const std::vector<std::pai
 // Asks the service to download models and follows each one to its end. Ctrl+C stops the
 // download; what was received is kept, and the next pull goes on from there.
 int pull(const Options & options) {
-    auto client = connect(options);
     if (options.cancel) {
         // Every download, whoever started it: another `utts pull` that is waiting ends with it.
-        const json result = client->call("cancel_download");
+        const json result = connect(options)->call("cancel_download");
         std::printf("stopped %d download(s)\n", result.value("cancelled", 0));
         return kExitOk;
     }
     std::vector<std::string> wanted = options.positional;
     if (wanted.empty()) wanted.push_back(options.model);  // none named: the default model
     const std::filesystem::path status_file = options.status_file.empty() ? std::filesystem::path() : apps::utf8_path(options.status_file);
+    std::unique_ptr<ipc::Client> client;
+    try {
+        client = connect(options);
+    } catch (const Error & e) {
+        // Whoever follows the file is told how it ended also when the service was never reached.
+        write_status(status_file, {{"state", "failed"}, {"error", e.what()}});
+        throw;
+    }
     const bool show = !options.as_json;
     std::atomic<bool> interrupted{false};
     apps::on_interrupt([&] { interrupted.store(true); });
@@ -714,11 +749,11 @@ int run(const Options & options) {
             const json status = client->call("status");
             if (options.own) {
                 // An installer that replaces or removes this copy of the program stops its
-                // service, and leaves alone one that somebody runs from another folder.
-                const std::string folder = status.value("program_dir", "");
-                if (folder.empty() || !same_folder(apps::utf8_path(folder), executable_directory())) {
+                // service, and leaves alone one that somebody runs from another folder. That
+                // is all it wanted, so it is not told of a failure.
+                if (const auto folder = other_copy(*client)) {
                     std::printf("the service that is running belongs to another copy of the program%s%s; it was left alone\n",
-                                folder.empty() ? "" : ", in ", folder.c_str());
+                                folder->empty() ? "" : ", in ", folder->c_str());
                     return kExitOk;
                 }
             }
@@ -859,6 +894,9 @@ int main(int argc, char ** argv) {
 
     try {
         return run(options);
+    } catch (const OtherCopy & e) {
+        std::fprintf(stderr, "utts: %s; nothing was done\n", e.what());
+        return kExitOtherCopy;
     } catch (const Error & e) {
         std::fprintf(stderr, "utts: %s\n", e.what());
         if (e.code() == ErrorCode::NotConnected) {

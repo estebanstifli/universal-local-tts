@@ -4,6 +4,8 @@
 //
 // Commands, which a copy that is already running carries out for the one that was just started:
 // --show, --read-selection, --read-clipboard, --read-file <path>, --pause, --stop, --quit.
+// With --own, --quit ends the running copy only when it was started from the folder of this one:
+// what an installer asks before it replaces or removes the program.
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -55,6 +57,14 @@ int main(int argc, char ** argv) {
     if (!single.acquired()) {
         QStringList forwarded = arguments;
         forwarded.removeAll(QStringLiteral("--minimized"));
+        if (forwarded.removeAll(QStringLiteral("--own")) > 0) {
+            // The running copy is told where the request comes from, and decides.
+            const qsizetype quit = forwarded.indexOf(QStringLiteral("--quit"));
+            if (quit >= 0) {
+                forwarded[quit] = QStringLiteral("--quit-from");
+                forwarded.insert(quit + 1, QCoreApplication::applicationDirPath());
+            }
+        }
         if (forwarded.isEmpty()) forwarded.append(QStringLiteral("--show"));
         return utts::reader::NativeEvents::sendToRunning(instance, forwarded) ? 0 : 1;
     }

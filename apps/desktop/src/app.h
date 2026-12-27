@@ -40,8 +40,11 @@ public:
     // Shows the icon in the notification area and carries out the command line.
     void start(const QStringList & arguments);
     // Options as on the command line: --show, --read-selection, --read-clipboard,
-    // --read-file <path>, --pause, --stop, --quit. Also what another copy hands over.
+    // --read-file <path>, --pause, --stop, --quit. Also what another copy hands over, which
+    // may be --quit-from <folder>: quit if that is the folder this copy was started from.
     void handleArguments(const QStringList & arguments);
+    // Whether `folder` is the one this program runs from.
+    static bool isThisCopy(const QString & folder);
 
     void readSelection();
     void readClipboard();

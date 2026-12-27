@@ -1338,6 +1338,18 @@ TEST_CASE("app: pictures of the windows") {
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
 }
 
+TEST_CASE("app: a request to quit that an installer makes is for the copy in its folder only") {
+    const QString here = QCoreApplication::applicationDirPath();
+    CHECK(App::isThisCopy(here));
+    CHECK(App::isThisCopy(QDir::toNativeSeparators(here) + QDir::separator()));
+#ifdef Q_OS_WIN
+    CHECK(App::isThisCopy(here.toUpper()));
+#endif
+    CHECK_FALSE(App::isThisCopy(QDir(here).absoluteFilePath(QStringLiteral(".."))));
+    CHECK_FALSE(App::isThisCopy(QDir::tempPath()));
+    CHECK_FALSE(App::isThisCopy(QString()));
+}
+
 TEST_CASE("app: the clipboard is read on request") {
     NEEDS_SERVICE();
     ClipboardSnapshot users;

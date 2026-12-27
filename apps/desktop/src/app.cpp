@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QStandardPaths>
@@ -271,8 +272,24 @@ void App::handleArguments(const QStringList & arguments) {
             reader_.stop();
         } else if (argument == QLatin1String("--quit")) {
             QApplication::quit();
+        } else if (argument == QLatin1String("--quit-from") && i + 1 < arguments.size()) {
+            // An installer that replaces or removes one copy of the program does not end another.
+            if (isThisCopy(arguments.at(++i))) QApplication::quit();
         }
     }
+}
+
+bool App::isThisCopy(const QString & folder) {
+    const auto real = [](const QString & path) {
+        const QString canonical = QFileInfo(path).canonicalFilePath();
+        return QDir::cleanPath(canonical.isEmpty() ? path : canonical);
+    };
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity sensitivity = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity sensitivity = Qt::CaseSensitive;
+#endif
+    return !folder.isEmpty() && real(folder).compare(real(QCoreApplication::applicationDirPath()), sensitivity) == 0;
 }
 
 // ---- Reading ----------------------------------------------------------------------------------
