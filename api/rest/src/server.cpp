@@ -364,6 +364,12 @@ void Server::Impl::configure() {
     http.Post("/api/models/remove", [this](const httplib::Request & request, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.remove(parse_body(request).value("model", std::string()))); });
     });
+    http.Get("/api/config", [this](const httplib::Request &, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.config()); });
+    });
+    http.Post("/api/config", [this](const httplib::Request & request, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.set_config(parse_body(request))); });
+    });
     http.Get("/api/downloads", [this](const httplib::Request &, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.downloads()); });
     });

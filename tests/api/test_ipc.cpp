@@ -576,6 +576,75 @@ TEST_CASE("ipc: one connection cannot queue unlimited work") {
     }
 }
 
+TEST_CASE("ipc: the settings are read, and changed while the service runs") {
+    const auto file = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(6) + ".json");
+    {
+        ServiceConfig config;
+        config.file = file;
+        IpcFixture t({}, config);
+        const auto client = t.connect();
+
+        json settings = client->call("config");
+        CHECK(settings.value("default_model", "") == "alpha");
+        CHECK(settings.value("backend", "") == "cpu");
+        CHECK(settings.value("device", -1) == 0);
+        CHECK(settings.value("threads", -1) == 0);  // left to the service
+        CHECK(settings.value("effective_threads", 0) >= 1);
+        CHECK(settings.value("max_loaded_models", 0) == 1);
+        CHECK(settings.value("idle_unload_seconds", 0) == 300);
+        CHECK(settings.value("min_free_memory_mb", -1) == 0);
+        CHECK(settings["backends"].size() > 1);
+        CHECK(settings["engine_backends"] == json::array({"cpu"}));
+        CHECK(settings.value("file", "") == platform::utf8_from_path(file));
+        CHECK_FALSE(std::filesystem::exists(file));  // reading the settings writes nothing
+
+        // A name clients use for a model does as well as its id. Fewer threads mean the loaded
+        // model is loaded again when it is next needed.
+        CHECK(client->call("load", {{"model", "alpha"}}).value("loaded", "") == "alpha");
+        settings = client->call("set_config", {{"default_model", "beta"}, {"threads", 3}, {"idle_unload_seconds", 90}});
+        CHECK(settings.value("default_model", "") == "beta");
+        CHECK(settings.value("threads", 0) == 3);
+        CHECK(settings.value("effective_threads", 0) == 3);
+        CHECK(settings.value("idle_unload_seconds", 0) == 90);
+        CHECK(settings.value("max_loaded_models", 0) == 1);  // not named, not changed
+        CHECK(client->call("status")["loaded_models"].empty());
+        for (const json & model : client->call("models")["models"]) {
+            CHECK(model.value("default", false) == (model.value("id", "") == "beta"));
+        }
+        CHECK(client->call("load").value("loaded", "") == "beta");  // no model named: the default one
+        const json in_use = client->call("devices")["in_use"];
+        REQUIRE(in_use.size() == 1);
+        CHECK(in_use[0].value("model", "") == "beta");
+        CHECK(in_use[0].value("threads", 0) == 3);
+
+        // What is refused changes nothing, in the service or in the file.
+        const json before = client->call("config");
+        CHECK(code_of([&] { client->call("set_config", {{"rest_port", 80}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"threads", "many"}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"threads", 2.5}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"threads", 100000}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"device", 5000000000}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"backend", "quantum"}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"backend", 3}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"default_model", ""}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config", {{"default_model", "no-such-model"}}); }) == ErrorCode::NotFound);
+        CHECK(code_of([&] { client->call("set_config", {{"threads", 5}, {"max_loaded_models", -1}}); }) == ErrorCode::InvalidArgument);
+        CHECK(code_of([&] { client->call("set_config"); }) == ErrorCode::InvalidArgument);
+        CHECK(client->call("config") == before);
+        CHECK(client->call("status")["loaded_models"].size() == 1);
+    }
+    // The file holds what was changed and nothing else, and a service started from it starts there.
+    const ServiceConfig kept = load_config(file);
+    CHECK(kept.default_model == "beta");
+    CHECK(kept.threads == 3);
+    CHECK(kept.idle_unload_seconds == 90);
+    std::ifstream stream(file, std::ios::binary);
+    const json written = json::parse(stream);
+    stream.close();
+    CHECK(written.size() == 3);
+    std::filesystem::remove(file);
+}
+
 TEST_CASE("ipc: connections over the limit are refused with Busy") {
     ipc::ServerOptions options;
     options.max_connections = 2;

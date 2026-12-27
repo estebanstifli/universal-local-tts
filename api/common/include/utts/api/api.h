@@ -20,7 +20,9 @@ public:
     // Dispatches a control method by name:
     //   status, models, voices {model?, language?}, languages, devices, memory, metrics,
     //   load {model?}, unload {model?}, cancel {id? | client?}, refresh,
-    //   download {model?}, downloads, cancel_download {model?}, remove {model}
+    //   download {model?}, downloads, cancel_download {model?}, remove {model},
+    //   config, set_config {default_model?, backend?, device?, threads?, max_loaded_models?,
+    //                       idle_unload_seconds?, min_free_memory_mb?}
     // Throws Error(NotFound) for an unknown method and whatever the operation itself throws.
     json call(const std::string & method, const json & params);
 
@@ -41,6 +43,10 @@ public:
     json downloads();
     json cancel_download(const std::string & model);  // empty: every download
     json remove(const std::string & model);
+    // The settings that can be changed while the service runs, and changing them. `set_config`
+    // answers with what `config` would: the settings as they are afterwards.
+    json config();
+    json set_config(const json & changes);
 
     TtsService & service() noexcept { return service_; }
 

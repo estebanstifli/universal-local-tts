@@ -1,6 +1,7 @@
 #include "utts/api/api.h"
 
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <map>
 #include <set>
@@ -136,6 +137,8 @@ json Api::call(const std::string & method, const json & params) {
     if (method == "downloads") return downloads();
     if (method == "cancel_download") return cancel_download(string_field(args, "model"));
     if (method == "remove") return remove(string_field(args, "model"));
+    if (method == "config") return config();
+    if (method == "set_config") return set_config(args);
     throw Error(ErrorCode::NotFound, "unknown method '" + method + "'");
 }
 
@@ -163,6 +166,7 @@ json Api::models() {
     std::set<std::string> loaded;
     for (const LoadedModelStatus & model : service_.loaded_models()) loaded.insert(model.id);
     const std::string default_model = service_.catalog().default_model();
+    const std::string download_base = service_.config().download_base_url;
     json list = json::array();
     for (const auto & model : service_.catalog().models()) {
         list.push_back({
@@ -183,7 +187,7 @@ json Api::models() {
             {"capabilities", {{"streaming", model->streaming}, {"voice_cloning", model->voice_cloning}}},
             {"download_bytes", model->download_bytes},
             // Where a download comes from, to show before asking for one.
-            {"source", model->repo.empty() ? std::string() : service_.config().download_base_url + "/" + model->repo},
+            {"source", model->repo.empty() ? std::string() : download_base + "/" + model->repo},
             {"memory", {{"ram_mb", model->ram_mb}, {"vram_mb", model->vram_mb}}},
             {"default_voice", model->default_voice},
             {"voice_count", model->voices.size()},
@@ -375,6 +379,72 @@ json to_json(const DownloadStatus & status) {
     };
     if (status.state == DownloadStatus::State::Failed) result["error"] = error_body(status.code, status.error);
     return result;
+}
+
+json Api::config() {
+    const ServiceConfig settings = service_.config();
+    json engine_backends = json::array({"cpu"});
+    if (engine_build_.is_object()) {
+        const std::string built = engine_build_.value("backend", "cpu");
+        if (built != "cpu") engine_backends.push_back(built);
+    }
+    return {
+        {"default_model", service_.catalog().default_model()},
+        {"backend", settings.backend},
+        {"device", settings.device},
+        {"threads", settings.threads},  // 0: chosen by the service
+        {"effective_threads", settings.effective_threads()},
+        {"max_loaded_models", settings.max_loaded_models},
+        {"idle_unload_seconds", settings.idle_unload_seconds},
+        {"min_free_memory_mb", settings.min_free_memory_mb},
+        // What `backend` may be set to, and which of those the engine library was built with.
+        {"backends", known_backends()},
+        {"engine_backends", engine_backends},
+        // Where changes are kept. Empty: they last until the service stops.
+        {"file", platform::utf8_from_path(settings.file)},
+    };
+}
+
+json Api::set_config(const json & changes) {
+    if (!changes.is_object() || changes.empty()) {
+        throw Error(ErrorCode::InvalidArgument, "set_config needs an object with the settings to change");
+    }
+    SettingsChange change;
+    const auto number = [](const json & value, const std::string & key) {
+        if (!value.is_number_integer()) throw Error(ErrorCode::InvalidArgument, key + " must be a whole number");
+        const int64_t wide = value.get<int64_t>();
+        if (wide < INT32_MIN || wide > INT32_MAX) throw Error(ErrorCode::InvalidArgument, key + " is out of range");
+        return static_cast<int>(wide);
+    };
+    const auto text = [](const json & value, const std::string & key) {
+        if (!value.is_string()) throw Error(ErrorCode::InvalidArgument, key + " must be a string");
+        return value.get<std::string>();
+    };
+    for (const auto & [key, value] : changes.items()) {
+        if (key == "default_model") {
+            // A name clients may use for a model, such as an alias, is as good as its id.
+            const std::string name = text(value, key);
+            change.default_model = name.empty() ? name : service_.catalog().named_model(name)->id;
+        } else if (key == "backend") {
+            change.backend = text(value, key);
+        } else if (key == "device") {
+            change.device = number(value, key);
+        } else if (key == "threads") {
+            change.threads = number(value, key);
+        } else if (key == "max_loaded_models") {
+            change.max_loaded_models = number(value, key);
+        } else if (key == "idle_unload_seconds") {
+            change.idle_unload_seconds = number(value, key);
+        } else if (key == "min_free_memory_mb") {
+            change.min_free_memory_mb = number(value, key);
+        } else {
+            throw Error(ErrorCode::InvalidArgument,
+                        "'" + key + "' cannot be changed while the service runs. What can: default_model, backend, device, "
+                                    "threads, max_loaded_models, idle_unload_seconds, min_free_memory_mb");
+        }
+    }
+    service_.change_settings(change);
+    return config();
 }
 
 json Api::download(const std::string & model) { return to_json(service_.downloads().start(model)); }

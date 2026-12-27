@@ -747,6 +747,64 @@ TEST_CASE("rest: downloading and removing models need the token; watching a down
     CHECK(json::parse(result->body).value("cancelled", 1) == 0);
 }
 
+TEST_CASE("rest: anybody local reads the settings; changing them needs the token") {
+    RestFixture t;
+    Http http(t);
+
+    auto result = http.get("/api/config");
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    json settings = json::parse(result->body);
+    CHECK(settings.value("default_model", "") == "alpha");
+    CHECK(settings.value("backend", "") == "cpu");
+    CHECK(settings.value("file", "x").empty());  // this service was started without a file
+
+    result = http.post("/api/config", {{"default_model", "beta"}});
+    REQUIRE(result);
+    CHECK(result->status == 401);
+    result = http.post("/api/config", {{"default_model", "beta"}},
+                       bearer("0000000000000000000000000000000000000000000000000000000000000000"));
+    REQUIRE(result);
+    CHECK(result->status == 401);
+    // A page cannot change them either, with or without the token.
+    httplib::Headers from_a_page = bearer();
+    from_a_page.emplace("Origin", "https://example.com");
+    result = http.post("/api/config", {{"default_model", "beta"}}, from_a_page);
+    REQUIRE(result);
+    CHECK(result->status == 403);
+    result = http.get("/api/config");
+    REQUIRE(result);
+    CHECK(json::parse(result->body).value("default_model", "") == "alpha");
+
+    result = http.post("/api/config", {{"default_model", "beta"}, {"max_loaded_models", 2}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    settings = json::parse(result->body);
+    CHECK(settings.value("default_model", "") == "beta");
+    CHECK(settings.value("max_loaded_models", 0) == 2);
+
+    // A request that names no model now gets the new default one.
+    result = http.speech({{"input", "Hello."}, {"response_format", "wav"}});
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    result = http.get("/api/status");
+    REQUIRE(result);
+    const json loaded = json::parse(result->body)["loaded_models"];
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0] == "beta");
+
+    result = http.post("/api/config", {{"rest_allow_remote", true}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 400);
+    CHECK(error_of(result).value("code", "") == "invalid_argument");
+    result = http.post("/api/config", {{"default_model", "no-such-model"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 404);
+    result = http.post("/api/config", {{"threads", -1}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 400);
+}
+
 TEST_CASE("rest: require_token extends the token to every call") {
     rest::ServerOptions options;
     options.require_token = true;
