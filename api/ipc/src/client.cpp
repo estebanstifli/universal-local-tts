@@ -78,25 +78,28 @@ void Client::send(uint8_t type, uint32_t request_id, const std::string & payload
 json Client::call(const std::string & method, const json & params, int timeout_ms) {
     std::lock_guard operation(operation_mutex_);
     const uint32_t id = next_request_id_++;
+    Frame frame;
     try {
         send(static_cast<uint8_t>(FrameType::Request), id, json{{"method", method}, {"params", params}}.dump());
-        Frame frame;
         for (;;) {
             if (!read_frame(*stream_, frame, timeout_ms)) {
                 throw Error(ErrorCode::NotConnected, "the service closed the connection");
             }
             if (frame.request_id != id) continue;  // a leftover from an earlier cancelled synthesis
-            if (frame.type == FrameType::Response) return parse_body(frame);
-            if (frame.type == FrameType::Error) throw_remote(frame);
+            if (frame.type == FrameType::Response || frame.type == FrameType::Error) break;
         }
     } catch (const Error & e) {
-        // A transport failure leaves the stream out of step; a service-side error does not.
+        // What fails on the way leaves the stream out of step.
         if (e.code() == ErrorCode::Timeout || e.code() == ErrorCode::IoError || e.code() == ErrorCode::Protocol ||
             e.code() == ErrorCode::NotConnected) {
             stream_->close();
         }
         throw;
     }
+    // An answer arrived whole, so the connection is as good as it was, whatever the answer says:
+    // "cannot write that file" from the service has the code of a failed read here, and is not one.
+    if (frame.type == FrameType::Error) throw_remote(frame);
+    return parse_body(frame);
 }
 
 json Client::synthesize(const json & params, const Handlers & handlers, int idle_timeout_ms) {
@@ -109,6 +112,7 @@ json Client::synthesize(const json & params, const Handlers & handlers, int idle
     active_synthesis_.store(id);
 
     bool cancel_sent = false;
+    bool answered = false;  // the request ran to its last frame: the stream is in step
     std::exception_ptr handler_failure;
     const auto stop = [&] {
         if (cancel_sent) return;
@@ -155,6 +159,7 @@ json Client::synthesize(const json & params, const Handlers & handlers, int idle
                     break;
                 }
                 case FrameType::End: {
+                    answered = true;
                     if (handler_failure) std::rethrow_exception(handler_failure);
                     json result = parse_body(frame);
                     // A handler that said stop cut the request short whatever the service had
@@ -165,6 +170,7 @@ json Client::synthesize(const json & params, const Handlers & handlers, int idle
                     return result;
                 }
                 case FrameType::Error:
+                    answered = true;
                     if (handler_failure) std::rethrow_exception(handler_failure);
                     throw_remote(frame);
                 default:
@@ -172,8 +178,9 @@ json Client::synthesize(const json & params, const Handlers & handlers, int idle
             }
         }
     } catch (const Error & e) {
-        if (e.code() == ErrorCode::Timeout || e.code() == ErrorCode::IoError || e.code() == ErrorCode::Protocol ||
-            e.code() == ErrorCode::NotConnected) {
+        // As in call(): an error the service answered with is not a failure of the connection.
+        if (!answered && (e.code() == ErrorCode::Timeout || e.code() == ErrorCode::IoError || e.code() == ErrorCode::Protocol ||
+                          e.code() == ErrorCode::NotConnected)) {
             stream_->close();
         }
         throw;

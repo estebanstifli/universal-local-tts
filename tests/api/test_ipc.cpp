@@ -691,6 +691,14 @@ TEST_CASE("ipc: the models folder is a setting, and changing it says what became
         CHECK(code_of([&] { client->call("set_config", {{"models_dir", 7}}); }) == ErrorCode::InvalidArgument);
         CHECK(code_of([&] { client->call("set_config", {{"model_dirs", json::array({"x"})}}); }) == ErrorCode::InvalidArgument);
         CHECK(client->call("config") == before);
+
+        // A folder that cannot be made is the service's answer, with the code of a failed
+        // write. It is not the connection that failed: the next call goes through it.
+        std::ofstream(there / "a-file") << "x";
+        CHECK(code_of([&] { client->call("set_config", {{"models_dir", platform::utf8_from_path(there / "a-file" / "models")}}); }) ==
+              ErrorCode::IoError);
+        CHECK(client->call("config") == before);
+        CHECK(client->call("status")["loaded_models"].size() == 1);
     }
     std::error_code ec;
     std::filesystem::remove_all(elsewhere, ec);
