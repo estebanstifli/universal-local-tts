@@ -81,6 +81,10 @@ point them at another directory: `.\scripts\build.ps1 -Test -ModelsDir D:\modelo
 .\build\release\bin\utts-reader.exe
 ```
 
+The reader speaks with the model of step 2 above (`python scripts\fetch_model.py`). Without
+one it has no voices to offer: its window says so, and finds the model as soon as it is
+installed.
+
 Select text in any application and press **Ctrl+Alt+R**. While a text is being read,
 **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
 the rest of the time. The shortcuts, the voice, the speed and everything else are in *Settings*,

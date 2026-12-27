@@ -147,7 +147,7 @@ The sources for each claim are in [docs/research/](docs/research/).
 
 | System | Status |
 |---|---|
-| Windows 10 22H2 x64, Qt 6.8.3 | ✅ the `desktop` suite (74 test cases), and the real program run by hand: started in the notification area, commands from a second copy, quit |
+| Windows 10 22H2 x64, Qt 6.8.3 | ✅ the `desktop` suite (75 test cases), and the real program run by hand: started in the notification area, commands from a second copy, quit |
 | Windows Server 2022 **in CI**, Qt 6.8.3 | ✅ the `desktop` suite, with the real service. In the run that was looked at, the tests that need a window in front did get it: Notepad's selection through UI Automation, the copy keystroke, and the shortcut that reads the selection. When Windows refuses the foreground they say "not checked" instead |
 | Windows 11 | ⬜ |
 | Linux, macOS | ❌ not implemented: the shortcuts and the capture of the selection only have Windows code |

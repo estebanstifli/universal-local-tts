@@ -24,7 +24,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | `unit` | Text, audio, catalog, configuration and the scheduler with a test engine | 74 test cases, 1245 assertions | same |
 | `api` | Real IPC and REST servers, access rules, SDK | 81 test cases, 1019 assertions | same |
 | `integration` | Real audio.cpp and Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory | 11 test cases, 409 assertions | same |
-| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, and reading and exporting with the real service | 74 test cases, 867 assertions | — (Windows only) |
+| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, and reading and exporting with the real service | 75 test cases, 901 assertions | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
@@ -99,7 +99,7 @@ run on Windows 10 22H2; in CI the same tests run on `windows-2022`.
 | History | Done | SQLite in the user's data folder, on by default with 30 days of retention, can be turned off; deleted texts are overwritten in the file (checked by reading the file) |
 | WAV export | Done | The file is checked: header, duration, level. **MP3 is not included**: it would need an encoder under another license (LAME, LGPL) |
 | Autostart, light and dark appearance | Done | The `HKCU\…\Run` entry is written and removed (tested with an entry of the test's own). Light and dark are tested by setting them; following a change of the *system's* setting is left to Qt and was not tested |
-| Accessibility of the interface | **Partly** | The 42 controls of the five windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
+| Accessibility of the interface | **Partly** | The 43 controls of the five windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
 
 Capture of the selection in real applications, Windows 10 22H2, measured with the script:
 
@@ -131,6 +131,11 @@ What came out of testing and was not in the plan:
 - **Qt's dark palette on Windows paints empty check boxes filled** with the accent color under
   the Fusion style, and its media symbols are black on the dark player. Both are corrected in the
   application; the windows were reviewed in pictures drawn off the screen, in light and in dark.
+- **The first person who tried the reader had no model installed**, and all the reader showed
+  was an empty list of voices. It now says that no model is installed, which one to install and
+  how, and where the service looks for models; and it finds a model that is installed while it is
+  running, without restarting anything. Tested with a service started over an empty folder.
+  Downloading the model from the reader itself is still missing (phase 4).
 - The history refused every reading made with the default voice (an unset string was stored as
   NULL). Found by its test before the application ever ran.
 - An open audio device keeps Windows from going to sleep, so the reader closes it twenty seconds
@@ -224,16 +229,21 @@ third-party SAPI application has been tried.
 
 1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
    machine cannot do.
-2. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
+2. Downloading models from the reader (phase 4). Today the model is installed with a script
+   from the source tree, which is no way to install anything for someone who only has the
+   program.
+3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
    reader's windows with NVDA and Narrator, and the capture in Word.
-3. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
+4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
    the user chooses the models.
-4. Downloads from the service and more lightweight models (phase 4).
-5. A build with CUDA to measure the RTX 3070.
-6. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
+5. More lightweight models in the catalog (phase 4).
+6. A build with CUDA to measure the RTX 3070.
+7. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
 
 ## Known limitations
 
+- Models are not downloaded by the program: `scripts/fetch_model.py`, from the source tree,
+  installs the one in the catalog. The reader says so when it finds none.
 - No MP3 or other compressed formats, in the REST API or in the reader's export.
 - The reader exists for Windows only: the shortcuts and the capture of the selection have no
   Linux or macOS code yet.
