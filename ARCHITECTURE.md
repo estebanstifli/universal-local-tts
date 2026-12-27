@@ -150,6 +150,56 @@ worker thread and a queue, so one file travels at a time.
   `model_dirs`), and from nowhere else. A model in the middle of a reading is not deleted; one
   that is only loaded is unloaded first.
 
+#### The models folder
+
+Models are data that the user places: several hundred megabytes each, which need not be on the
+drive of the program or of the user's profile. One folder is where models are installed, and it
+is the first of `model_dirs`; the others in the list are only looked into.
+
+- **Where it comes from**, the first that applies: `--models-dir` on the command line; the
+  user's `config.json`; `install.json` next to the executables, which an installer leaves with
+  the choice of whoever installed the program; the per-user default. `install.json` is read by
+  the service alone and only when the user's own settings name no folder, so a user who moves
+  their models is never overruled by it.
+- **Changing it** is a setting like the others that change while the service runs
+  (`models_dir`, over IPC and REST, with the token). `ModelDownloader::relocate` makes the new
+  folder, checks that it can be written to, and moves what the old one has of each model of the
+  catalog: its files and the beginnings of files that a download left. Within a drive it
+  renames. To another drive it copies every file of a model under a temporary name, gives them
+  their names when all of them are there, and only then deletes the originals; anything that
+  goes wrong on the way puts that model back as it was, and the others still move. A file that
+  is already in the new folder is never written over. The move runs on the inference thread:
+  it is refused while a download is in progress or something is being read, and the models in
+  memory are unloaded first, because the engine keeps their files open. Before the first file
+  moves, the configuration is made to name both folders, so that a service that is stopped
+  half way finds every model when it starts again.
+- **What it leaves.** The old folder is removed when it is empty. A model that could not be
+  moved stays where it was, and that folder stays in the list, so it is still found. Only files
+  that the catalog names are touched: whatever else the user keeps in either folder is theirs.
+- **Paths in any script.** audio.cpp takes the path of a model as narrow text and reads it in
+  the code page of the process. On Windows the programs that embed the engine carry a manifest
+  that makes that code page UTF-8 ([core/resources/](core/resources/utf8-code-page.manifest)),
+  which Windows 10 version 1903 and later honor; `platform::path_for_narrow_api` covers older
+  versions with the system's code page when the name fits in it and with the short file name
+  otherwise, and refuses with a message that says why when neither exists.
+
+#### Several copies of the program on one machine
+
+A developer's build tree, an installed copy and the copy that a test installs can be on the same
+machine at once. Three mechanisms keep them apart:
+
+- `UTTS_DATA_DIR` replaces the per-user folders (settings, token, default models folder, the
+  reader's data) with one folder, for every program of the project.
+- An endpoint of its own (`--endpoint`, `UTTS_ENDPOINT`) is a service of its own: the
+  single-instance lock is per endpoint.
+- The service says, in its status, which folder its executable is in (`program_dir`).
+  `utts --own` compares that with its own folder before doing anything, and ends with exit
+  code 3, having done nothing, when another copy's service is the one that answers; `utts stop
+  --own` leaves such a service running. `utts-reader --quit --own` passes its folder to the
+  reader that is running, which quits only when it is the same copy. Everything the installer
+  asks of the programs goes through these, so installing, updating or removing one copy never
+  stops another copy's service, moves its models or deletes them.
+
 ### Flow of a synthesis
 
 ```mermaid
@@ -499,6 +549,41 @@ multimedia and networking in a single dependency. The memory cost is mitigated b
 graphical application separate from the service: someone who only uses SAPI or REST does not need
 it open.
 
+### `packaging/` — the Windows installer
+
+[scripts/package-windows.ps1](scripts/package-windows.ps1) and
+[packaging/windows/installer.iss](packaging/windows/installer.iss), an Inno Setup 6 script.
+Inno Setup is a build tool: it is downloaded by a script, checked against a pinned SHA-256 and
+its signature, and nothing of it is kept in the repository.
+
+- **The package is made from a list, not from the build folder.** The script copies the named
+  files into a staging folder, then reads the import tables of every executable and DLL there
+  and requires each DLL they load to be in the package or to be a signed part of Windows. A
+  program that works on the build machine because of something installed there fails the
+  packaging, not the user. It also refuses an engine built for the local processor only or for
+  a graphics card, an engine from another audio.cpp commit than the license notices are for,
+  and a package with a license missing.
+- **Per-user by default.** The installer needs no administrator rights; `/ALLUSERS` is the
+  exception and then installs the programs and nothing else, because it runs as an
+  administrator who may not be the person who will use them.
+- **The installer does not know how models work.** It asks for the folder and for the models,
+  and then drives the installed `utts`: `utts --own config models_dir <folder>` starts the
+  service (which is also the check that the program runs on this computer) and
+  `utts --own pull <models> --status-file <file>` downloads, with the progress read from that
+  file. Verification, resuming and moving are the service's, the same code the reader uses.
+  The service is stopped at the end.
+- **Removing** stops the reader and the service of this copy, asks the service to delete the
+  models it installed when the user wants that (`utts --own rm --all`), and keeps models and
+  settings otherwise, leaving a one-line note of where the models are when that is not the
+  default folder.
+- **Tests.** `tests/packaging/install-silently.ps1` runs the unattended paths.
+  `tests/packaging/drive-installer.ps1` drives the wizard itself: it creates a second Windows
+  desktop (`CreateDesktop`), starts the installer on it, reads the texts of each page, takes a
+  picture of it (`PrintWindow`) and presses its buttons by posting them the message a click
+  sends. Nothing appears on the desktop of whoever runs it, so it runs on a developer's
+  machine as well as in CI. Both give the installed programs a data folder, an endpoint and a
+  port of their own.
+
 ## Repository structure
 
 ```
@@ -507,9 +592,10 @@ core/        utts_common (errors, logging), utts_core (inference, text, audio, m
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
 platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine)
-tests/       unit/, api/, integration/, desktop/, sapi/, benchmarks/
+tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, benchmarks/
 catalog/     catalog of models and voices
-scripts/     engine build and utilities
+packaging/   windows/ (the installer), licenses/ (notices of what a package carries besides what the build leaves)
+scripts/     engine build, packaging and utilities
 docs/        research, API, proposals
 third_party/ single-header dependencies and the LAME encoder, with their licenses
 ```
@@ -529,8 +615,9 @@ Changes with respect to the structure initially proposed:
 - The system adapters live under `platform/<system>/` instead of a separate `adapters/`
   directory. The Linux and macOS ones will join `platform/windows/sapi/` there (phases 5 and 6).
 - The reader's own Windows code is in `apps/desktop/src/platform/`: nothing else uses it.
-- The tests of the transports and of the SDK are in `tests/api/`. `tests/compatibility/` and
-  `packaging/` will be created with the phases that fill them (3 and 7).
+- The tests of the transports and of the SDK are in `tests/api/`. There is no
+  `tests/compatibility/`: what was checked against other programs is in
+  [COMPATIBILITY.md](COMPATIBILITY.md), and the scripts that did it are in `scripts/`.
 - `catalog/` is added so that the catalog data can be edited without touching code.
 - audio.cpp is not copied into `third_party/`: it is built separately with
   `scripts/build-audiocpp.*` or a prebuilt package is used, and it is located with
@@ -548,6 +635,7 @@ Changes with respect to the structure initially proposed:
 | LAME 3.100 (encoder library only) | MP3 output in the service, the CLI and the reader | LGPL-2.0-or-later, linked statically; see [LICENSES.md](LICENSES.md) |
 | The system's HTTP client: WinHTTP, or libcurl loaded at run time | Model downloads | Part of the system; not distributed |
 | Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only) | Graphical interface, history | LGPL-3.0, linked dynamically |
+| Microsoft Visual C++ and OpenMP runtime (Windows) | The compiler's libraries | Microsoft's redistribution terms. The installer puts them next to the programs; see the open question in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 
 There is no Electron, Tauri, Rust, Python, Node.js or WebView at runtime. The license analysis is
 in [LICENSES.md](LICENSES.md).

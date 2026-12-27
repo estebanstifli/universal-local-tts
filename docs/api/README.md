@@ -50,17 +50,29 @@ curl http://127.0.0.1:7701/api/downloads
 ```
 
 **Changing settings** without a restart is possible for the default model, the backend, the
-device, the threads and the three memory limits, and for nothing else: what decides who may call
-the API (`rest_*`) is read when the service starts and cannot be changed through the API. A
-change is written into `config.json` first, next to what the file already had, and is not made
-when that fails. `utts config` does the same from the command line, and the reader from its
-settings.
+device, the threads, the three memory limits and the folder the models are installed in, and
+for nothing else: what decides who may call the API (`rest_*`) is read when the service starts
+and cannot be changed through the API. A change is written into `config.json` first, next to
+what the file already had, and is not made when that fails. `utts config` does the same from
+the command line, and the reader from its settings.
 
 ```sh
 curl http://127.0.0.1:7701/api/config
 curl -X POST http://127.0.0.1:7701/api/config \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      -d '{"default_model": "supertonic-3", "idle_unload_seconds": 600}'
+```
+
+**The models folder** is the setting `models_dir`, a full path on any drive. Changing it moves
+the installed models and the unfinished downloads there, so the request lasts as long as the
+move does: no time within a drive, the time of a copy to another one. The answer lists, in
+`models_moved`, the models that moved and the ones that stayed where they were, which are
+still found. It is refused with 429 while something is being read or downloaded.
+
+```sh
+curl -X POST http://127.0.0.1:7701/api/config --max-time 3600 \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"models_dir": "E:\\Speech\\models"}'
 ```
 
 ### `POST /v1/audio/speech` compared with OpenAI

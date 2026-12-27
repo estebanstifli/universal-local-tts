@@ -64,13 +64,76 @@ permissively licensed phonemizer of equivalent quality appears.
 | [doctest](https://github.com/doctest/doctest) 2.5.3 | Tests | MIT | Only in the test executables; not distributed |
 | [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql | The reader's interface and its history | LGPL-3.0 | Dynamic linking, unmodified libraries from the Qt Project's servers. See below |
 | SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
-| MSVC runtime and OpenMP | Compiler libraries | Microsoft redistributables | Visual C++ Redistributable installer |
+| Microsoft Visual C++ runtime and OpenMP runtime | Compiler libraries | Microsoft's terms for redistributable code; **not free software** | In the Windows installer, as DLLs next to the programs. **An open question:** see [below](#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
+| [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.4 | Builds the Windows installer; the installer and the uninstaller are its code | Inno Setup License (permissive) | Downloaded at build time by [scripts/install-innosetup.ps1](scripts/install-innosetup.ps1), checked against a pinned SHA-256 and its signature |
 | NVIDIA CUDA libraries (cuBLAS) | Only with an engine library built for CUDA | NVIDIA's license for the CUDA toolkit | **Not included.** Loaded from the user's own installation of the toolkit. Whether they may go into an installer has not been looked into |
 
 The license texts of what is in `third_party/` are next to each header, and the build copies
 them, with this project's own `LICENSE` and `NOTICE`, into a `licenses/` folder next to the
-programs. audio.cpp brings in other dependencies of its own; their list and their notices are
-taken from the upstream project for each version that is packaged.
+programs. audio.cpp brings in other dependencies of its own (cJSON, ggml, libyaml, lz4,
+sentencepiece, utf8proc): their licenses are kept in
+[packaging/licenses/audio.cpp/](packaging/licenses/audio.cpp/README.txt), copied from the
+audio.cpp commit that its `COMMIT` file names, and the packaging script refuses an engine
+library built from any other commit.
+
+### What the Windows installer carries
+
+[scripts/package-windows.ps1](scripts/package-windows.ps1) puts a `licenses` folder into the
+package, and refuses to build an installer in which a piece of it is missing:
+
+- This project's `LICENSE` and `NOTICE`, and the licenses of cpp-httplib, nlohmann/json,
+  miniaudio and LAME, as the build leaves them.
+- `licenses\espeak-ng`: the GPL-3.0, the source archive of eSpeak NG 1.52.0 that the engine
+  was built from and the patch applied to it, as the engine build leaves them. The source goes
+  with the binary; there is no written offer to rely on.
+- `licenses\audio.cpp`: its license and those of the libraries built into it.
+- `licenses\qt`: the LGPL-3.0, a note that says which libraries are Qt's, that they are
+  unmodified and replaceable and where their source is, and `qtbase-6.8.3.spdx`, the Qt
+  Project's own list of the third-party code inside its libraries with the copyright and the
+  license of each piece, taken from the Qt installation the reader was built with.
+- `licenses\msvc-runtime` and `licenses\inno-setup`: notes on Microsoft's runtime and on
+  the installer itself, with Inno Setup's license.
+- `licenses\README.txt`, a summary of all of it in plain words
+  ([packaging/windows/license-notice.txt](packaging/windows/license-notice.txt)). The installer
+  shows it on its second page, before anything is installed: it says that the package as a
+  whole is under the GPL-3.0-or-later, where the source is, and that the models are not part
+  of the package and have licenses of their own.
+
+The installer does not ask anybody to accept anything: the GPL does not require acceptance to
+receive or run a program, and the models' licenses are shown where a model is chosen.
+
+**Not done:** the full texts of the licenses of the third-party code inside Qt are not
+reproduced one by one; Qt's document names them by their SPDX identifiers. The installer
+itself is not signed.
+
+### The Visual C++ runtime next to GPL programs: an open question
+
+The programs are built with Microsoft's compiler and need its runtime libraries
+(`vcruntime140.dll`, `msvcp140.dll` and their companions, and `vcomp140.dll` for OpenMP). The
+installer carries them and puts them in the program's folder, taken unmodified from the
+redistributable files of the Visual Studio that built the programs. That is what lets the
+program be installed without administrator rights and run with the runtime it was tested with,
+whatever the computer has; Microsoft's terms allow it for programs built with Visual Studio.
+
+Those libraries are not free software, and `utts-service.exe` with `audiocpp.dll` is a work
+under the GPL-3.0-or-later. Two things are true at the same time, and they pull apart:
+
+- The GPL-3.0 leaves "System Libraries" out of the source that has to be provided, and its
+  definition (section 1) covers the libraries that come with "a compiler used to produce the
+  work". The text of version 3 sets no condition about whether such a library travels with
+  the program. Free programs that ship these DLLs in their Windows packages are common.
+- The Free Software Foundation, which wrote the license, says otherwise in its
+  [FAQ](https://www.gnu.org/licenses/gpl-faq.html#WindowsRuntimeAndGPL), about exactly this
+  case: linking to the Visual C++ runtime is fine, but "You may not distribute these libraries
+  in compiled DLL form with the program", because by its reading they stop being System
+  Libraries once they are distributed with it. (Read on 27 December 2026.)
+
+The copyright holders whose reading matters are those of eSpeak NG. **This has not been
+decided**, and no release has been published. The alternative that leaves no doubt is to take
+the DLLs out of the package and have the installer require Microsoft's own redistributable
+package on the computer: the user installs it once, with administrator rights, when it is
+missing or older than the compiler that built the programs. It costs the installation without
+an administrator on such computers. It is not implemented.
 
 ### LAME, for MP3
 
@@ -109,8 +172,10 @@ Only `utts-reader` uses Qt. The service, the CLI, the SDK and the SAPI DLLs do n
 - **What a binary distribution has to carry.** The texts of the LGPL-3.0 and of the GPL-3.0, a
   notice that the program uses Qt, where to get the source code of the Qt version that is
   shipped, and the notices of the third-party code inside those Qt libraries. Qt lists that code
-  for each module in its documentation and in the `sbom/` directory of its installation. This is
-  **not done yet**: there is no installer (phase 7).
+  for each module in its documentation and in the `sbom/` directory of its installation. The
+  Windows installer carries all of these; see
+  [What the Windows installer carries](#what-the-windows-installer-carries) for how, and for
+  what is left.
 - **aqtinstall** (MIT) is the tool that downloads Qt. It is used at build time, in a Python
   environment of its own, and is not distributed.
 

@@ -12,20 +12,21 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, and the four models on an NVIDIA graphics card, on one machine (see below) |
+| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
-| 7 Distribution | Started: CI on the three platforms and API documentation; no installer and no packages |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. No published release, no code signing, no packages for Linux or macOS |
 
 **Automated tests, latest run:**
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, and the scheduler with a test engine | 105 test cases, 3125 assertions | same |
-| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 95 test cases, 1294 or 1296 assertions (two are made only when a race goes one way) | same, and six runs in a row with every processor core kept busy |
-| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another | 19 test cases, 1049 assertions on the processor; 1077 with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA), where one more test checks that ggml's CUDA graphs stay off | same, on the processor |
-| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 82 test cases, 2937 assertions with the four models installed and the pictures of the windows drawn | — (Windows only) |
+| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, moving the models to another folder and to another drive, and the scheduler with a test engine | 119 test cases, 3343 assertions, with a folder on another drive given to the tests | 119 test cases, 3339 assertions, with another file system given to them |
+| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 97 test cases, 1339 or 1341 assertions (two are made only when a race goes one way) | same |
+| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another. A model in a folder named with letters of several scripts | 20 test cases, 1059 assertions on the processor. The run with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA, where one more test checks that ggml's CUDA graphs stay off) was made before the last test case was added: 1077 assertions then | same, on the processor |
+| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, downloading a model from a server on the same machine, and changing the models folder | 84 test cases, 3015 assertions with the four models installed and the pictures of the windows drawn | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
+| `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6 | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
 `macos-15` (arm64), with the engine built there and the four models downloaded by
@@ -204,6 +205,7 @@ third-party SAPI application has been tried.
 | MP3 | **Done**: the REST API (its default, as in OpenAI), `utts speak -o file.mp3` and the reader's export |
 | More models in the catalog | **Done**: Supertonic 3, KittenTTS Mini 0.8 and Phonon 31m besides Kokoro, each verified with real audio. See below |
 | Choosing the default model, the backend, the device, the threads and the memory limits without editing `config.json` | **Done** for the CPU: `utts config`, `/api/config` and the *Speech engine* page of the reader's settings. See below |
+| A models folder that the user chooses, on any drive | **Done** on Windows and on Linux: the installer asks for it, and `utts config models_dir`, `/api/config` and *Change folder...* in the reader's Models window change it and move the installed models. See below |
 | Weights in RAM with upload to VRAM | Only the proposal: [docs/proposals/](docs/proposals/audio-cpp-upstream.md) |
 
 Downloads, as they were checked:
@@ -313,6 +315,30 @@ What came out of it:
   Kokoro 82M (Q8) on the NVIDIA graphics card". What is asked for and what happens can differ,
   because the service falls back to the processor.
 
+The models folder, as it was checked:
+
+| Check | Result |
+|---|---|
+| The rules, with files of the test's own (`unit` suite) | Within a drive the files are renamed; to another drive they are copied and the originals deleted, with a real second drive on Windows (D: to C:) and a second file system on Linux (`/dev/shm`). What an interrupted download left moves and the download goes on. A file already in the new folder is not written over and that model stays behind, still found. A folder that cannot be made, a path that is not a full one, a change while something is being read: refused, with nothing changed. A copy that is cut short leaves the model whole where it was. The old folder goes when it is left empty |
+| Where the folder comes from (`unit` suite) | Command line, then the user's settings, then `install.json` next to the program, then the default; an `install.json` that cannot be used is reported and ignored |
+| Over IPC and REST (`api` suite) | `models_dir` is read by any local client and changed only with the token; the answer says what became of each model |
+| With the real service and a real model (the installer's unattended test) | Phonon moved from one folder to another on D:, and from D: to C:, by `utts config models_dir`; the installed copy speaks with it there, and the old folder is gone |
+| From the reader (`desktop` suite, against the real service) | *Change folder...* asks before moving, moves the installed model and shows the new folder |
+| A folder named in several scripts (`integration` suite, and the installer's tests) | The default model, linked into a folder named with Spanish and Japanese letters, loads and speaks; the installer's tests install the program, the models and the settings into such folders |
+
+What came out of it:
+
+- **A model in a folder with letters outside the system's code page could not be loaded**: the
+  engine was told the path in UTF-8 and read it in the code page of the process. Found when the
+  installer was first tried with a models folder named "modelos niño". It is the default folder
+  of anyone whose Windows user name has such letters. Fixed with a manifest that makes the code
+  page of the programs that embed the engine UTF-8, and a fallback for Windows versions before
+  10 1903, which has not been tried on such a version.
+- **`utts` did not know its own folder on macOS**: it asked `/proc`, which macOS does not have,
+  and took the current folder instead. It showed when the end-to-end test first compared the
+  folder of `utts` with that of the service (`utts --own`), on the macOS runner. Until then it
+  meant that `utts` could only start the service by itself when run from the folder it is in.
+
 MP3, as it was checked:
 
 - LAME 3.100 is built from source with the project (its encoder library only), with MSVC, GCC
@@ -346,14 +372,65 @@ MP3, as it was checked:
 
 | Task | Status |
 |---|---|
-| CI | Done: build, tests and end-to-end test on the three platforms on every change. No releases from tags |
+| CI | Done: build, tests and end-to-end test on the three platforms on every change, and on Windows the installer built, installed and removed. No releases from tags |
 | API documentation | Done in phase 1 |
-| Windows installer, Linux and macOS packages | Not started |
+| Windows installer | **Done**, with caveats: see below |
+| Linux and macOS packages | Not started |
+| Code signing, a published release, checksums published with it | Not started |
+
+The installer ([packaging/windows/](packaging/windows/installer.iss), built by
+[scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
+checked. Everything below was run on Windows 10 22H2 with an installer of another name and
+identity, into folders of the test's own, with no administrator rights. The same two test scripts then passed on GitHub's `windows-2022` runner with the real installer, built there with the portable engine; that job is already administrator, and the installation for all users was run there as well.
+
+| Task | Status | Evidence |
+|---|---|---|
+| A package that does not depend on the build machine | Done | The script copies a fixed list of files and reads the import tables of the 20 executables and DLLs of the package: every DLL they load is in the package or is a signed part of Windows. It refuses an engine built for this processor only, or for a graphics card. 56 files, 71.5 MB; the installer is 35.9 MB |
+| For one user, without administrator rights | Done | Installed, updated and removed with elevation forbidden to the process (`__COMPAT_LAYER=RunAsInvoker`) |
+| The folder of the program and, apart from it, the folder of the models, on any drive | Done | Both chosen in the wizard and with `/DIR` and `/MODELSDIR`; names with spaces, ñ, é and Japanese letters; the models then moved from D: to C: by the installed copy |
+| Choosing the models; Kokoro by default | Done | The page lists the four with size and license; the download is the service's own, with its checks. Kokoro and Phonon were downloaded by the installer (275 MB in 10 s), and both then spoke |
+| The service tried once, and nothing left running | Done | After every installation and removal the test looks for processes of the installed copy |
+| Update | Done | Over a running service of that copy: it is stopped, the files replaced, the models untouched |
+| Removal | Done | Keeps models and settings unless asked; installing again finds the models, also when the settings were deleted; with `/DELETEMODELS /DELETESETTINGS` nothing is left in the three folders |
+| Other copies of the program are left alone | Done | Everything the installer asks goes through `utts --own` and `utts-reader --quit --own`; tried by hand from a second copy while the first one's service ran, and in the end-to-end tests |
+| The wizard | Done, **by a script and not by a person** | Every page and message box walked on a hidden desktop, its texts checked and its picture looked at: welcome, licenses, folder, models folder, models, tasks, summary, progress of the download, end; the three questions of the uninstaller |
+| For all users (`/ALLUSERS`) | Done **in CI only** | On the runner: installed under `Program Files` with a models folder shared by all users, which the group of users can write to; no model downloaded and no service started on anybody's behalf; removed with nothing left. Never run on the development machine, where no administrator rights are asked for |
+| Licenses in the package | Done, with one open question | A `licenses` folder with every notice, the source of eSpeak NG and Qt's own list of the third-party code in its libraries; a summary shown before installing. Whether Microsoft's runtime DLLs may go next to GPL programs is **not settled**: [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
+
+Caveats of the installer:
+
+- **Nobody has installed it the way a user would**: on another computer, on a clean Windows or
+  on Windows 11, with the mouse, from a download. The wizard was driven by a script on a desktop
+  that is not shown, and the reader was never started from an installed copy.
+- **It is not signed**, so Windows SmartScreen warns before running it, and there is no
+  published release: the installer exists as a build product and as an artifact of CI.
+- Not tried: the *Skip the download* button, a download that fails or a computer with no
+  network, the autostart and desktop shortcut tasks, removal with the system voices registered
+  from the installed copy, a computer without the Visual C++ runtime, a screen reader on the
+  wizard.
+- The installer does not register the system voices. An installation for all users puts the
+  files where registering them is safe, and `utts-sapi register` is then run by hand.
+- English only. No icon of its own: the wizard has Inno Setup's pictures.
+- The engine writes its eSpeak NG data, 18 MB, into `%LOCALAPPDATA%\audio.cpp`, outside the
+  folders the installer knows; removing the program leaves it.
 
 ## What is left to do
 
 Written down on 27 December 2026, with the author of the project, so that none of it is lost.
-Under way now: the Windows installer (phase 7), and a models folder that the user chooses.
+
+**Before a release is published.**
+- Decide whether Microsoft's runtime DLLs stay in the installer. The Free Software Foundation
+  says they may not be distributed with a GPL program; the text of the GPL-3.0 does not say
+  so, and other free programs ship them. The alternative is to require Microsoft's
+  redistributable package on the computer, which costs the installation without an
+  administrator where it is missing. Both sides are in
+  [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).
+- Sign the installer, or say plainly on the download page that it is not signed and give its
+  SHA-256.
+- Install it by hand on a clean Windows 10 and on Windows 11, start the reader from its
+  shortcut, and try what the scripts did not: skipping the download, no network, the autostart
+  task, removal with the system voices registered.
+- Releases made from tags, with the installer and its checksum attached.
 
 **Listening.** The author has heard it once and found it good. Still to be listened to, one by
 one and with a note of what was heard: each of the four models and a sample of their voices; the
@@ -384,9 +461,14 @@ program; what the graphics card produces against what the processor does.
 **Systems.** Windows 11 has not been tried, nor a clean machine following the README from start
 to finish, nor a real Mac, nor a Linux desktop with real hardware.
 
+**The installer, later.** Registering the system voices from it, for installations made for
+all users. Its texts in other languages, Spanish first. An icon and pictures of its own.
+Deleting the engine's eSpeak NG data on removal, once it is known that no other program of the
+user shares it.
+
 **Later phases.** Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
 macOS: the speech synthesis extension, signing and notarization (phase 6). Packages for Linux
-and macOS, and releases made from tags (phase 7).
+and macOS (phase 7).
 
 **Models.** Pocket TTS, once the license of each of its voices is established; smaller graph
 arenas for KittenTTS and Phonon, as was done for Kokoro; keeping weights in RAM and uploading

@@ -8,13 +8,14 @@ models only once and offers them to the whole machine over local IPC, over an Op
 REST API, to a reader for the text selected in any application and as native operating system
 voices. No telemetry, no accounts, and offline once the models are installed.
 
-> **Status: phases 1 to 4 of 7 finished.** What exists and is tested today is the service, the
-> command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
-> selected-text reader and the SAPI 5 voices. On macOS the service builds and passes the tests
-> in CI, but nobody has used it on a Mac. **These do not exist yet:** the installer, the Speech
-> Dispatcher module, the reader for Linux and macOS and the macOS extension. **It has been
-> listened to once, by its author, who found that it sounds very good; nobody else has, and no
-> screen reader has been tried.**
+> **Status: phases 1 to 4 of 7 finished, and of phase 7 the Windows installer.** What exists and
+> is tested today is the service, the command line, the REST API and the SDK, on Windows and on
+> Linux, and on Windows also the selected-text reader, the SAPI 5 voices and an installer. On
+> macOS the service builds and passes the tests in CI, but nobody has used it on a Mac. **These
+> do not exist yet:** a published release (the installer is built from this repository, or
+> taken from a CI run), the Speech Dispatcher module, the reader for Linux and macOS, the macOS
+> extension and packages for those two systems. **It has been listened to once, by its author,
+> who found that it sounds very good; nobody else has, and no screen reader has been tried.**
 > The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
 > with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
@@ -32,6 +33,12 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 - **Model downloads** from the program itself: `utts pull`, or the Download button of the
   reader, fetches a model of the catalog from Hugging Face. A download can be stopped and
   continued, and every file is checked against its SHA-256 before it is installed.
+- **The models go where the user wants them**, on any drive and in any folder, apart from the
+  program: the installer asks, and the folder can be changed later, with the installed models
+  moving to the new one. See [Where the models are kept](#where-the-models-are-kept).
+- **A Windows installer** that needs no administrator rights, asks for the two folders and for
+  the models to download, and removes what it installed. See
+  [Install on Windows](#install-on-windows).
 - **REST API** on `127.0.0.1:7701`, compatible with OpenAI's `POST /v1/audio/speech`, with
   checks against requests forged from the browser. See [docs/api/](docs/api/README.md).
 - **Native SDK** in C, with a header-only C++ wrapper. See [sdk/](sdk/).
@@ -56,10 +63,103 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 [BENCHMARKS.md](BENCHMARKS.md). They say how fast a model is, not how good it sounds: the models have
 not been listened to one by one.
 
+## Install on Windows
+
+**There is no published release yet.** The installer,
+`UniversalLocalTTS-<version>-windows-x64-setup.exe` (about 36 MB, without the models), is built
+by [continuous integration](#continuous-integration) on every change and kept with the run for
+14 days, as the `windows-installer` artifact; or [build it yourself](#building-the-installer).
+It is **not signed**: Windows SmartScreen warns about it before it lets it run, and the SHA-256
+that the build prints is the only way to tell that a copy is the one that was built. It needs
+64-bit Windows 10 version 1809 or later, and a processor with AVX2 when it comes from CI.
+
+What it does:
+
+- It installs **for the user who runs it, without administrator rights**, into
+  `%LOCALAPPDATA%\Programs\Universal Local TTS` or the folder you choose, on any drive.
+- It asks, on a page of its own, for **the folder of the voice models**, which is apart from
+  the program and can be on any drive. See
+  [Where the models are kept](#where-the-models-are-kept).
+- It asks **which models to download**: Kokoro is ticked, and the other three of the catalog
+  are listed with their size and license. They are downloaded once the program is in place, by
+  the service itself, which checks every file against its SHA-256. The download shows how far
+  it is and can be skipped; the reader continues it later.
+- It starts the service once, to see that it works on this computer, and stops it again:
+  nothing is left running that you did not start. The last page offers to start the reader.
+- A desktop shortcut and starting the reader when you sign in are offered, both unticked.
+
+Running a newer installer updates the program: the reader and the service of that copy are
+asked to end, the files are replaced, and the models stay as they are and where they are.
+
+Removing it, from Windows' list of installed programs, asks two questions: whether to delete
+the voice models, and whether to delete the settings and the reader's history. Both are kept
+unless you say otherwise. Two things stay behind in any case: when the models are kept in a
+folder that is not the default one, a one-line file `%LOCALAPPDATA%\UniversalTTS\models-folder.txt`
+that names it, so that the next installation finds them; and the engine's own copy of the
+eSpeak NG data, about 18 MB in `%LOCALAPPDATA%\audio.cpp\espeak-data`, which the engine writes
+by itself and can be deleted by hand.
+
+Without questions, for scripts:
+
+```powershell
+.\UniversalLocalTTS-0.1.0-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
+    /DIR="D:\Programs\Universal Local TTS" /MODELSDIR="E:\Speech\models" /MODELS=kokoro-82m,phonon-31m-en
+```
+
+| Parameter | What it does |
+|---|---|
+| `/DIR="..."` | The folder of the program |
+| `/MODELSDIR="..."` | The folder of the voice models, as a full path |
+| `/MODELS=a,b` | The models to download, by their names in the catalog; `/MODELS=none` for none. Without it: Kokoro on a first installation, nothing on an update |
+| `/TASKS="desktopicon,autostart"` | The desktop shortcut, and the reader started at sign-in |
+| `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/LOG="file"` | Inno Setup's own: no wizard, no window at all, no message boxes, and a log |
+| `/ALLUSERS` | Install for every user of the computer; see below |
+| `/DELETEMODELS`, `/DELETESETTINGS` | For the uninstaller (`unins000.exe` in the program's folder): what a removal without questions deletes besides the program |
+
+`/ALLUSERS` asks for an administrator and installs the programs under `C:\Program Files`. It
+does nothing on anybody's behalf: no service is started and no model is downloaded, and each
+user gets their models from the reader, into a folder of their own. With `/MODELSDIR` as well,
+all users share that one folder instead, and all of them can write to it; that is for
+computers whose users trust each other, because a model one of them puts there is loaded by
+the others. An installation under `Program Files` is also the place from which
+[registering the system voices](#system-voices-sapi-5-windows) is safe; the installer does not
+register them itself.
+
+The installer is in English only. What was checked, and where, is in
+[COMPATIBILITY.md](COMPATIBILITY.md#the-windows-installer).
+
+### Building the installer
+
+After the steps of the next section, with the engine built for processors other than this
+one's, the reader and the system voices:
+
+```powershell
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2
+.\scripts\install-qt.ps1
+.\scripts\build.ps1 -Desktop -Sapi
+.\scripts\install-innosetup.ps1      # Inno Setup 6.7.4 into build\tools\innosetup, once
+.\scripts\package-windows.ps1        # build\package\UniversalLocalTTS-<version>-windows-x64-setup.exe
+```
+
+`package-windows.ps1` copies into a staging folder exactly what gets installed, reads the
+import tables of every program and DLL to check that each DLL they load is either in the
+package or a part of Windows, puts the Visual C++ runtime next to the programs, and refuses an
+engine built for this machine's processor only or for a graphics card. Inno Setup is
+downloaded from its project's releases and checked against a pinned SHA-256 and its signature
+before it is run.
+
+Two tests install what was built, into folders of their own and with a service on its own port,
+without touching a copy of the program that the machine already has:
+`tests\packaging\install-silently.ps1` installs, speaks, moves the models, updates and removes
+without questions, and `tests\packaging\drive-installer.ps1` goes through the wizard and the
+uninstaller page by page on a second Windows desktop that nobody sees, and keeps a picture of
+every page.
+
 ## Try it on Windows
 
-Requirements: 64-bit Windows 10 or 11, Visual Studio 2022 Build Tools with the C++ workload,
-CMake 3.21 or later and Git. Python 3 is needed only for the reader, to download Qt.
+This is the way from the source code. Requirements: 64-bit Windows 10 or 11, Visual Studio
+2022 Build Tools with the C++ workload, CMake 3.21 or later and Git. Python 3 is needed only
+for the reader, to download Qt.
 
 ```powershell
 # 1. The engine. audio.cpp is built separately as a C library, without modifying it.
@@ -133,7 +233,8 @@ environment leaves it on.
 The reader speaks with the models of the service. When none is installed its window says so and
 offers to download the default one; *Tools > Models* (Ctrl+M) shows every model of the catalog
 with its license, its size and where it comes from, and downloads, stops, continues and deletes
-them.
+them. The same window says which folder the models are installed in, and *Change folder...*
+moves them to another one, on any drive.
 
 Select text in any application and press **Ctrl+Alt+R**. While a text is being read,
 **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
@@ -159,6 +260,7 @@ A second `utts-reader` hands its command line to the one that is running:
 | `--show` | Open the window (also what starting it again does) |
 | `--read-selection`, `--read-clipboard`, `--read-file <path>` | Read that |
 | `--pause`, `--stop`, `--quit` | Pause or resume, stop, close the reader |
+| `--quit --own` | Close the reader only when it is the copy in this folder; what the installer asks before it replaces the program |
 | `--data-dir <dir>` | Keep the settings and the history somewhere else; a copy per folder |
 
 ### System voices, SAPI 5 (Windows)
@@ -254,6 +356,10 @@ service, which builds audio.cpp, downloads Kokoro, runs the real-audio tests and
 end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, which also work
 locally). On Windows it also builds the reader and the SAPI 5 engine, runs their tests, registers
 the voices in the system's list of the runner and speaks through them (`scripts/smoke-sapi.ps1`).
+It then builds the installer and, on that throwaway machine, installs it, uses it and removes
+it: without questions, with the models moved to another drive and an installation for all
+users, and through the wizard page by page. The installer and the pictures of the wizard's
+pages are kept with the run for 14 days.
 
 The tests of the reader open small windows, type a key combination no keyboard has
 (Ctrl+Alt+F22) and borrow the clipboard for an instant, putting it back. They play into a silent
@@ -301,6 +407,54 @@ The reader has the same under *Settings*, on the *Speech engine* page, and the R
 `/api/config`. Everything else, the keys of the REST API among them, is read when the service
 starts.
 
+### Where the models are kept
+
+In the folder of the table above unless something says otherwise. What says otherwise, the
+first that applies:
+
+1. `--models-dir <dir>` on the command line of `utts-service`, which can be given more than once.
+2. `model_dirs` in the user's `config.json`. Models are installed into the first folder of the
+   list; the others are only looked into.
+3. `install.json` next to the programs, which the Windows installer writes with the folder
+   that was chosen in it, when that is not the default one:
+   `{"models_dir": "E:\\Speech\\models"}`.
+
+The folder can be changed while the service runs, and the models that are installed move with
+it:
+
+```sh
+utts config models_dir                       # where they are now
+utts config models_dir "E:\Speech\models"    # move them there; any drive, the folder is created
+```
+
+The reader does the same from *Tools > Models > Change folder...*, and the REST API with
+`models_dir` in `POST /api/config`. Within a drive the files are renamed, which takes no time;
+to another drive they are copied, and the originals are deleted once every file of the model
+is in place, so a model that cannot be moved whole stays whole where it was. What an
+interrupted download left moves as well, and goes on from where it was. Nothing that is
+already in the new folder is written over: a model whose files are there stays where it was,
+and is still found. The old folder is removed when nothing is left in it. The change is
+refused while a model is being downloaded, and is written into `config.json` as the first
+folder of `model_dirs`.
+
+The folder may have any letters in its name (`D:\modelos niño`, `E:\音声`) on Windows 10
+version 1903 and later, which is where it was tried. The engine reads the names of its files
+in the code page of its process, and the service makes that UTF-8, which older versions of
+Windows do not let a program do; there the service falls back on the system's code page and
+on short file names, and says so when a folder cannot be used. That fallback has not been
+tried on such a version.
+
+### Several copies on one machine
+
+Three things keep a copy of the program from getting in another's way, and are what the tests
+and the installer use:
+
+| | What it does |
+|---|---|
+| `UTTS_DATA_DIR=<full path>` | One folder for everything the programs keep for the user: `config.json`, the token, the default models folder and the reader's settings and history |
+| `UTTS_ENDPOINT=<name>`, or `--endpoint` | A service of its own, next to the usual one. It still needs a REST port of its own (`rest_port`) |
+| `utts --own <command>` | Talk only to a service that was started from the folder this `utts` is in; when the one that runs is another copy's, do nothing and end with exit code 3. `utts stop --own` leaves another copy's service running |
+
 ## Documentation
 
 | Document | Contents |
@@ -322,4 +476,7 @@ are in [LICENSES.md](LICENSES.md)). The binaries
 that include eSpeak-ng, which is required for Kokoro's phonemization, are distributed under
 **GPL-3.0-or-later**. MP3 is written with the LAME encoder (LGPL). Each model has its own
 license, which is shown before the model is downloaded. The license texts are staged next to the
-programs, in `licenses/`.
+programs, in `licenses/`; the Windows installer shows a summary of them before it installs
+anything, and carries the source of eSpeak-ng. It also carries Microsoft's Visual C++ runtime,
+which is not free software: whether that may go in the same package is an open question,
+explained in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).
