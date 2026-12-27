@@ -235,12 +235,14 @@ void Reader::run() {
         }
 
         QString error;
+        bool no_model = false;
         bool completed = false;
         bool heard = false;
         // A connection that dropped while idle (the service was stopped or restarted) shows on
         // the next use: that is retried once with a new connection, which starts the service.
         for (int attempt = 0; attempt < 2; ++attempt) {
             error.clear();
+            no_model = false;
             try {
                 if (!client) {
                     sdk::ConnectOptions options;
@@ -257,6 +259,7 @@ void Reader::run() {
                 break;
             } catch (const sdk::Error & e) {
                 error = QString::fromUtf8(e.what());
+                no_model = e.status() == UTTS_MODEL_NOT_INSTALLED;
                 const bool lost = connection_lost(e.status());
                 if (lost) drop_client();
                 if (!lost || heard) break;
@@ -269,12 +272,12 @@ void Reader::run() {
         if (job.warm_up) continue;  // best effort: a real reading reports what is wrong
         QMetaObject::invokeMethod(
             this,
-            [this, generation = job.generation, completed, error] {
+            [this, generation = job.generation, completed, error, no_model] {
                 if (generation != generation_.load()) return;  // replaced or stopped meanwhile
                 poll_.stop();
                 setState(State::Idle);
                 if (!error.isEmpty()) {
-                    emit failed(error);
+                    emit failed(error, no_model);
                 } else {
                     emit finished(completed);
                 }

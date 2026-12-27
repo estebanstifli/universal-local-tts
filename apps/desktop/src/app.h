@@ -73,6 +73,7 @@ private:
     void updateActions();
     void onCaptured(const Selection & selection);
     void onStateChanged(Reader::State state);
+    void onVoicesChanged();
     void notice(const QString & text);
     void openFile();
     void readWindowText();
@@ -103,6 +104,8 @@ private:
     QPointer<QProgressDialog> export_progress_;
     QHash<int, QString> shortcut_problems_;
     bool capturing_ = false;
+    bool model_missing_told_ = false;
+    bool model_check_asked_ = false;
     bool highlight_in_window_ = false;
     qsizetype highlight_base_ = 0;
 };

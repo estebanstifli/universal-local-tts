@@ -60,8 +60,9 @@ public:
 int run_probe(const QStringList & arguments);
 
 // Stops and starts the private service, for the tests of what happens when it goes away.
+// `models_dir` starts it with another models folder than the real one, an empty one for example.
 void stop_service();
-bool start_service();
+bool start_service(const QString & models_dir = QString());
 
 }  // namespace desktoptest
 

@@ -8,6 +8,7 @@
 
 class QAction;
 class QComboBox;
+class QFrame;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -61,14 +62,21 @@ public:
 signals:
     void voiceChosen(const QString & voice);
     void speedChosen(double speed);
+    // "Check again", in the note that says no model is installed.
+    void modelCheckRequested();
 
 protected:
     void closeEvent(QCloseEvent * event) override;
 
 private:
+    void syncModelNote();
+
     const Actions & actions_;
     Settings & settings_;
     VoiceCatalog & voices_;
+    QFrame * model_note_ = nullptr;
+    QLabel * model_note_text_ = nullptr;
+    QPushButton * model_check_ = nullptr;
     QPlainTextEdit * editor_ = nullptr;
     QComboBox * voice_ = nullptr;
     QSlider * speed_ = nullptr;

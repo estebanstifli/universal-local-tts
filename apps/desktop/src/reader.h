@@ -88,7 +88,8 @@ signals:
     void sentenceChanged(qsizetype offset, qsizetype length);
     // The reading ended: it was heard to the end, or it was stopped.
     void finished(bool completed);
-    void failed(const QString & message);
+    // `no_model`: the service has no model installed to read with, which no retry will fix.
+    void failed(const QString & message, bool no_model);
 
 private:
     struct Job {

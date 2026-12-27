@@ -26,6 +26,7 @@
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QScreen>
 #include <QScrollBar>
 #include <QStatusBar>
@@ -459,6 +460,88 @@ TEST_CASE("app: started minimized, it waits in the notification area with the vo
     app->read(QStringLiteral("Uno."), QStringLiteral("window"));
     CHECK(app->reader().request().voice == chosen);
     app->reader().stop();
+}
+
+// What someone sees who starts the reader before any model is installed. The private service is
+// started over an empty models folder for this, and put back as it was.
+TEST_CASE("app: without a model, the window says how to install one, and finds it once it is there") {
+    NEEDS_SERVICE();
+    struct NoModels {
+        NoModels() : folder(desktoptest::temp_dir()) {
+            desktoptest::stop_service();
+            started = desktoptest::start_service(folder);
+        }
+        ~NoModels() { restore(); }
+        bool restore() {
+            if (restored) return true;
+            restored = true;
+            desktoptest::stop_service();
+            return desktoptest::start_service();
+        }
+        QString folder;
+        bool started = false;
+        bool restored = false;
+    } service;
+    REQUIRE(service.started);
+
+    // Not started in the notification area: nothing of this is to pop up on the desktop.
+    TestApp app;
+    app->voices().refresh();
+    REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+    CHECK(app->voices().modelMissing());
+    CHECK(app->voices().voices().isEmpty());
+    const MissingModel missing = app->voices().missingModel();
+    CHECK_FALSE(missing.name.isEmpty());
+    CHECK_FALSE(missing.license.isEmpty());
+    CHECK(missing.bytes > 50'000'000);
+    CHECK(QDir(missing.folder) == QDir(service.folder));
+
+    auto * const note = app->window().findChild<QWidget *>(QStringLiteral("model_note"));
+    auto * const text = app->window().findChild<QLabel *>(QStringLiteral("model_note_text"));
+    auto * const check = app->window().findChild<QPushButton *>(QStringLiteral("model_check"));
+    REQUIRE(note != nullptr);
+    REQUIRE(text != nullptr);
+    REQUIRE(check != nullptr);
+    CHECK_FALSE(note->isHidden());
+    CHECK(text->text().contains(QLatin1String("No voice model is installed")));
+    CHECK(text->text().contains(QLatin1String("python scripts\\fetch_model.py")));
+    CHECK(text->text().contains(missing.name));
+    CHECK(text->text().contains(missing.folder));
+    // The button says what it is about to someone who cannot see the note next to it.
+    CHECK(check->accessibleDescription() == text->text());
+    if (const QString pictures = qEnvironmentVariable("UTTS_TEST_PICTURES"); !pictures.isEmpty()) {
+        REQUIRE(QDir().mkpath(pictures));
+        app->window().resize(720, 420);
+        CHECK(app->window().grab().save(QDir(pictures).filePath(QStringLiteral("main-window-no-model.png"))));
+    }
+
+    // A reading fails for that reason, and says so in words that lead somewhere.
+    desktoptest::Spy<QString, bool> failures(&app->reader(), &Reader::failed);
+    app->read(QStringLiteral("Nothing can read this yet."), QStringLiteral("window"));
+    REQUIRE(wait_until([&] { return failures.count() == 1; }, kPatience));
+    CHECK(std::get<1>(failures.calls[0]));
+    CHECK(std::get<0>(failures.calls[0]).contains(QLatin1String("not installed")));
+    CHECK(app->window().statusBar()->currentMessage().startsWith(QLatin1String("No voice model is installed")));
+    CHECK_FALSE(app->reader().active());
+    app->player().hide();
+
+    // Looking again with nothing new says where it looked.
+    check->click();
+    REQUIRE(wait_until(
+        [&] { return app->window().statusBar()->currentMessage().startsWith(QLatin1String("No model was found in")); }, kPatience));
+    CHECK(app->voices().modelMissing());
+    CHECK_FALSE(note->isHidden());
+
+    // With the model in its folder the same button finds it, and the voices are there.
+    REQUIRE(service.restore());
+    check->click();
+    REQUIRE(wait_until([&] { return !app->voices().modelMissing(); }, kPatience));
+    CHECK(note->isHidden());
+    CHECK_FALSE(app->voices().voices().isEmpty());
+    auto * const combo = app->window().findChild<QComboBox *>();
+    REQUIRE(combo != nullptr);
+    CHECK(combo->count() == app->voices().voices().size() + 1);
+    CHECK(app->window().statusBar()->currentMessage() == QLatin1String("A model is installed: the voices are ready."));
 }
 
 // Pictures of the windows, drawn off the screen, for whoever wants to look at them: set

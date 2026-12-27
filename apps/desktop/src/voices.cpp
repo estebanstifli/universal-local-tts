@@ -1,6 +1,10 @@
 #include "voices.h"
 
 #include <QComboBox>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QMetaObject>
 
@@ -32,11 +36,28 @@ void VoiceCatalog::refresh() {
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread([this] {
         QList<VoiceInfo> voices;
+        MissingModel missing;
+        bool model_missing = false;
         QString error;
         try {
             sdk::ConnectOptions options;
             options.client_name = "reader";
             sdk::Client client(options);
+            // The service knows what was installed when it last looked.
+            client.call("refresh");
+            model_missing = true;
+            for (const sdk::Model & model : client.models()) {
+                if (model.installed) model_missing = false;
+                if (model.is_default) {
+                    missing.name = QString::fromStdString(model.name);
+                    missing.license = QString::fromStdString(model.license);
+                    missing.bytes = model.download_bytes;
+                }
+            }
+            if (model_missing) {
+                const QJsonObject status = QJsonDocument::fromJson(QByteArray::fromStdString(client.call("status"))).object();
+                missing.folder = QDir::toNativeSeparators(status.value(QLatin1String("model_dirs")).toArray().at(0).toString());
+            }
             for (const sdk::Voice & voice : client.voices()) {
                 if (!voice.installed) continue;
                 voices.append(VoiceInfo{QString::fromStdString(voice.id), QString::fromStdString(voice.model),
@@ -52,13 +73,15 @@ void VoiceCatalog::refresh() {
         });
         QMetaObject::invokeMethod(
             this,
-            [this, voices, error] {
+            [this, voices, missing, model_missing, error] {
                 refreshing_ = false;
                 if (!error.isEmpty()) {
                     emit failed(error);
                     return;
                 }
                 voices_ = voices;
+                missing_ = missing;
+                model_missing_ = model_missing;
                 loaded_ = true;
                 emit changed();
             },

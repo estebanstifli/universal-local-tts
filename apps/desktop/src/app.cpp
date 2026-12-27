@@ -86,14 +86,22 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
         if (completed) player_->setProgress(1.0);
         player_->dismissSoon();
     });
-    connect(&reader_, &Reader::failed, this, [this](const QString & message) {
-        window_->showStatus(tr("Reading failed: %1").arg(message), 15000);
+    connect(&reader_, &Reader::failed, this, [this](const QString & message, bool no_model) {
+        QString text = tr("Reading failed: %1").arg(message);
+        if (no_model) {
+            // The service's words ("model 'x' is not installed") do not say what to do about it;
+            // the window does, in the note that the answer to this question brings up.
+            text = window_->isVisible() ? tr("No voice model is installed: see the note above the text.")
+                                        : tr("No voice model is installed. Open Universal TTS Reader to see how to install one.");
+            voices_.refresh();
+        }
+        window_->showStatus(text, 15000);
         if (window_->isVisible()) {
             player_->dismissSoon(0);
         } else {
-            notice(tr("Reading failed: %1").arg(message));
+            notice(text);
         }
-        tray_.showMessage(tr("Universal TTS Reader"), tr("Reading failed: %1").arg(message), QSystemTrayIcon::Warning);
+        tray_.showMessage(tr("Universal TTS Reader"), text, QSystemTrayIcon::Warning);
     });
 
     connect(player_.get(), &PlayerWindow::pauseToggled, &reader_, &Reader::togglePause);
@@ -108,9 +116,18 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
 
     connect(window_.get(), &MainWindow::voiceChosen, this, &App::setVoice);
     connect(window_.get(), &MainWindow::speedChosen, this, &App::setSpeed);
+    connect(window_.get(), &MainWindow::modelCheckRequested, this, [this] {
+        model_check_asked_ = true;
+        window_->showStatus(tr("Looking for an installed model..."));
+        voices_.refresh();
+    });
 
-    connect(&voices_, &VoiceCatalog::changed, this, [this] { player_->setVoiceName(voices_.displayName(reader_.request().voice)); });
+    connect(&voices_, &VoiceCatalog::changed, this, [this] {
+        player_->setVoiceName(voices_.displayName(reader_.request().voice));
+        onVoicesChanged();
+    });
     connect(&voices_, &VoiceCatalog::failed, this, [this](const QString & message) {
+        model_check_asked_ = false;
         window_->showStatus(tr("The speech service could not be reached: %1").arg(message), 15000);
     });
 
@@ -353,6 +370,23 @@ void App::notice(const QString & text) {
 
 // ---- State ------------------------------------------------------------------------------------
 
+// The service has answered. Without a model the window carries a note that says what to do;
+// someone who started the reader in the notification area is told that the note is there.
+void App::onVoicesChanged() {
+    const bool missing = voices_.modelMissing();
+    if (missing && !model_missing_told_ && !window_->isVisible()) {
+        tray_.showMessage(tr("No voice model is installed"),
+                          tr("Open Universal TTS Reader from this icon to see how to install one."), QSystemTrayIcon::Warning);
+    }
+    model_missing_told_ = missing;
+    if (model_check_asked_) {
+        model_check_asked_ = false;
+        window_->showStatus(missing ? tr("No model was found in %1").arg(voices_.missingModel().folder)
+                                    : tr("A model is installed: the voices are ready."),
+                            10000);
+    }
+}
+
 void App::onStateChanged(Reader::State state) {
     player_->setState(state);
     window_->setState(state);
@@ -475,6 +509,8 @@ void App::setSpeed(double speed) {
 // ---- Windows ----------------------------------------------------------------------------------
 
 void App::showWindow() {
+    // A model may have been installed since the service was last asked.
+    if (voices_.modelMissing()) voices_.refresh();
     window_->show();
     window_->setWindowState(window_->windowState() & ~Qt::WindowMinimized);
     window_->raise();

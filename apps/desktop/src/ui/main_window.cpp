@@ -3,8 +3,10 @@
 #include <QAction>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -39,6 +41,25 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
 
     auto * const central = new QWidget(this);
     auto * const layout = new QVBoxLayout(central);
+
+    // Only shown while the service has no model to read with; see syncModelNote().
+    model_note_ = new QFrame(central);
+    model_note_->setObjectName(QStringLiteral("model_note"));
+    model_note_->setFrameShape(QFrame::StyledPanel);
+    model_note_text_ = new QLabel(model_note_);
+    model_note_text_->setObjectName(QStringLiteral("model_note_text"));
+    model_note_text_->setTextFormat(Qt::PlainText);
+    model_note_text_->setWordWrap(true);
+    // The command in the note can be selected and copied.
+    model_note_text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    model_check_ = new QPushButton(tr("Check &again"), model_note_);
+    model_check_->setObjectName(QStringLiteral("model_check"));
+    model_check_->setToolTip(tr("Look for an installed model again"));
+    auto * const note_layout = new QHBoxLayout(model_note_);
+    note_layout->addWidget(model_note_text_, 1);
+    note_layout->addWidget(model_check_, 0, Qt::AlignTop);
+    model_note_->hide();
+    connect(model_check_, &QPushButton::clicked, this, &MainWindow::modelCheckRequested);
 
     editor_ = new QPlainTextEdit(central);
     editor_->setAccessibleName(tr("Text to read"));
@@ -81,6 +102,7 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     controls->addWidget(pause_);
     controls->addWidget(stop_);
 
+    layout->addWidget(model_note_);
     layout->addWidget(editor_, 1);
     layout->addLayout(controls);
     setCentralWidget(central);
@@ -186,7 +208,32 @@ void MainWindow::clearHighlight() { editor_->setExtraSelections({}); }
 
 void MainWindow::showStatus(const QString & message, int milliseconds) { statusBar()->showMessage(message, milliseconds); }
 
+// Without a model the reader can do nothing, and nothing else in the window would say why.
+void MainWindow::syncModelNote() {
+    const bool missing = voices_.modelMissing();
+    if (missing) {
+        const MissingModel & model = voices_.missingModel();
+        const QString which = model.name.isEmpty()
+                                  ? tr("the default model")
+                                  : tr("%1 (%2, %3)")
+                                        .arg(model.name,
+                                             QLocale().formattedDataSize(static_cast<qint64>(model.bytes), 0, QLocale::DataSizeSIFormat),
+                                             model.license);
+        const QString text = tr("No voice model is installed, so nothing can be read yet.\n\n"
+                                "The reader cannot download models by itself yet. To install %1, run this in the folder of "
+                                "the project and then choose Check again:\n\n"
+                                "    python scripts\\fetch_model.py\n\n"
+                                "Models are looked for in %2")
+                                 .arg(which, model.folder);
+        model_note_text_->setText(text);
+        // A screen reader that lands on the button hears what it is about.
+        model_check_->setAccessibleDescription(text);
+    }
+    model_note_->setVisible(missing);
+}
+
 void MainWindow::syncControls() {
+    syncModelNote();
     voices_.fill(voice_, settings_.voice());
     const QSignalBlocker blocker(speed_);
     speed_->setValue(slider_from_speed(settings_.speed()));

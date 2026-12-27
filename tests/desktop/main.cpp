@@ -13,6 +13,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTemporaryDir>
@@ -36,7 +37,8 @@ HANDLE g_service = nullptr;
 std::vector<std::unique_ptr<QTemporaryDir>> g_directories;
 
 std::wstring g_program;
-std::wstring g_command;
+std::wstring g_endpoint;
+std::wstring g_models;
 
 // The service goes away with this process even when a test crashes: both are in a job that ends
 // its processes when the last handle to it is closed.
@@ -53,11 +55,11 @@ HANDLE job() {
     return handle;
 }
 
-bool launch() {
+bool launch(const std::wstring & models) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    std::wstring command = g_command;
+    std::wstring command = L"\"" + g_program + L"\" --endpoint " + g_endpoint + L" --no-rest --models-dir \"" + models + L"\"";
     if (!CreateProcessW(g_program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
                         nullptr, &startup, &process)) {
         g_environment.reason = "cannot start the service (error " + std::to_string(GetLastError()) + ")";
@@ -114,9 +116,9 @@ void set_up() {
     const std::wstring endpoint = L"utts-desktop-test-" + std::to_wstring(GetCurrentProcessId());
     SetEnvironmentVariableW(L"UTTS_ENDPOINT", endpoint.c_str());
     g_program = QString::fromLocal8Bit(service).toStdWString();
-    g_command = L"\"" + g_program + L"\" --endpoint " + endpoint + L" --no-rest --models-dir \"" +
-                QString::fromLocal8Bit(models).toStdWString() + L"\"";
-    g_environment.available = launch();
+    g_endpoint = endpoint;
+    g_models = QString::fromLocal8Bit(models).toStdWString();
+    g_environment.available = launch(g_models);
 }
 
 void tear_down() {
@@ -163,7 +165,9 @@ bool Foreground::held() const { return GetForegroundWindow() == reinterpret_cast
 
 void stop_service() { shut_down(); }
 
-bool start_service() { return launch(); }
+bool start_service(const QString & models_dir) {
+    return launch(models_dir.isEmpty() ? g_models : QDir::toNativeSeparators(models_dir).toStdWString());
+}
 
 }  // namespace desktoptest
 
