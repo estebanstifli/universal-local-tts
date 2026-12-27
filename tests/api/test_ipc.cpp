@@ -381,10 +381,15 @@ TEST_CASE("ipc: stopping the server releases clients that are waiting") {
         return code_of([&] { client->synthesize({{"text", kThreeSentences}}, received.handlers()); });
     });
     REQUIRE(t->f.state->wait_until_blocked());
-    t.reset();
+    // The server goes away while the engine is still busy with the request. Nothing of it has
+    // been sent, so the client can only see the connection drop. (Letting the engine go on
+    // first, as destroying the fixture does, would race with a reading that ends normally.)
+    t->server.reset();
     REQUIRE(result.wait_for(5s) == std::future_status::ready);
     const ErrorCode code = result.get();
+    INFO("the client was told: " << std::string(to_string(code)));
     CHECK((code == ErrorCode::NotConnected || code == ErrorCode::IoError));
+    t.reset();
 }
 
 TEST_CASE("ipc: a client with another protocol version is told so") {
