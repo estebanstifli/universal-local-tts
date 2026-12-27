@@ -29,6 +29,8 @@ REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other 
 | `/api/models/download`, `/api/models/remove` | POST | extension | yes |
 | `/api/downloads` | GET | extension | no |
 | `/api/downloads/cancel` | POST | extension | yes |
+| `/api/config` | GET | extension | no |
+| `/api/config` | POST | extension | yes |
 | `/api/cancel` | POST | extension | yes |
 | `/api/shutdown` | POST | extension | yes |
 | `/api/openapi.yaml` | GET | extension | no |
@@ -45,6 +47,20 @@ installed by copying them into the models directory and calling `/api/models/ref
 curl -X POST http://127.0.0.1:7701/api/models/download \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"model": "kokoro-82m"}'
 curl http://127.0.0.1:7701/api/downloads
+```
+
+**Changing settings** without a restart is possible for the default model, the backend, the
+device, the threads and the three memory limits, and for nothing else: what decides who may call
+the API (`rest_*`) is read when the service starts and cannot be changed through the API. A
+change is written into `config.json` first, next to what the file already had, and is not made
+when that fails. `utts config` does the same from the command line, and the reader from its
+settings.
+
+```sh
+curl http://127.0.0.1:7701/api/config
+curl -X POST http://127.0.0.1:7701/api/config \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"default_model": "supertonic-3", "idle_unload_seconds": 600}'
 ```
 
 ### `POST /v1/audio/speech` compared with OpenAI

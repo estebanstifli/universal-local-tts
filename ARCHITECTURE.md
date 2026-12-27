@@ -245,6 +245,27 @@ The service keeps the models loaded:
 - **Profiles**: `low-power` (CPU, few threads, one resident model, fast unload) and
   `performance` (best available backend, more threads, resident models).
 
+**Settings that change while the service runs.** The default model, the backend, the device, the
+threads and the three limits above can be changed without a restart (`set_config` over IPC,
+`POST /api/config`, `utts config`, the reader's settings). Nothing else can: what decides who
+may talk to the service is read once, when it starts. A change goes through three steps, and a
+step that fails stops it:
+
+1. It is validated as a whole: ranges, a backend name the service knows, a model of the catalog.
+2. It is written into the configuration file the service was started from. Only the changed keys
+   are touched; the file is written next to itself and renamed over the old one. A file that is
+   not valid JSON is left alone and the change is refused, so a setting never differs from what
+   the next start would read. (Comments in the file are not kept.)
+3. It is applied on the worker thread, the only one that loads and unloads models. Models that
+   were loaded with another backend, device or number of threads are unloaded and come back with
+   the new ones when they are next needed; a lower limit of resident models evicts the ones used
+   longest ago.
+
+A backend the engine library was not built with is accepted and falls back to the CPU when a
+model is loaded, as it does when it comes from the file; `utts config` and the reader say so.
+When the default model is not installed, a request that names no model is served by an installed
+one, so installing another model than the default is enough to hear something.
+
 Keeping weights in RAM and uploading them to VRAM on demand does not exist in audio.cpp. It remains
 a technical proposal in [docs/proposals/](docs/proposals/) and is not assumed in the design.
 
@@ -314,8 +335,8 @@ Security controls, applied in this order before the request body is read
    `<audio>` or links.
 5. **`Content-Type: application/json`** mandatory when there is a body: a form or a `fetch`
    without preflight cannot send it.
-6. **Token.** Calls that change state (load, unload, cancel, refresh, download, delete, shut
-   down) require
+6. **Token.** Calls that change state (load, unload, cancel, refresh, download, delete, change
+   settings, shut down) require
    `Authorization: Bearer <token>`. The token (256 random bits) is stored in a file readable only
    by the user. Reading the status and synthesizing do not require it by default, so that the
    OpenAI client libraries work without configuration; `rest_require_token` extends it to
@@ -440,6 +461,17 @@ flowchart LR
   settings.
 - **Data.** `settings.ini` and `history.sqlite` in `%LOCALAPPDATA%\UniversalTTS\Reader`. The
   history is plain SQLite with `secure_delete`, so removed texts are overwritten in the file.
+- **Settings window.** Four short pages. The last one, *Speech engine*, holds nothing of the
+  reader's: it shows the service's settings, as the service reports them together with the
+  processor, the memory and the graphics cards it sees, and sends changes back with `set_config`.
+  It offers the backends the engine library was built with and no others. What the service
+  refuses is said on the page and what was asked for stays in the controls; news from the service
+  never overwrites a value somebody is changing. The window is always as large as its tallest
+  page needs at its real width, and follows it when a note appears or a text arrives: a window
+  that keeps its first size has its rows squeezed when a page comes to need more room. Qt asks
+  only the page that is showing how tall it is, and a page that is not showing tells nobody that
+  it changed, so the pages answer for themselves and the window is told
+  ([settings_dialog.cpp](apps/desktop/src/ui/settings_dialog.cpp)).
 
 **Why Qt Widgets.** It was compared with lightweight C++ alternatives:
 

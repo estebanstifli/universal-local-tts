@@ -82,7 +82,8 @@ cd build\release\bin
 ```
 
 `utts models` lists the catalog with what is installed, `utts pull supertonic-3` downloads
-another model, `utts rm <model>` deletes one, and `-o` writes MP3 or WAV depending on the name of
+another model, `utts rm <model>` deletes one, `utts config default_model supertonic-3` makes it
+the one that speaks when no model is named, and `-o` writes MP3 or WAV depending on the name of
 the file. A voice chooses its model: `.\utts speak "Hola." --voice es-F1` speaks with Supertonic
 when it is installed, and the model that was loaded gives way to it.
 
@@ -110,7 +111,9 @@ them.
 Select text in any application and press **Ctrl+Alt+R**. While a text is being read,
 **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
 the rest of the time. The shortcuts, the voice, the speed and everything else are in *Settings*,
-from the icon in the notification area or from the window.
+from the icon in the notification area or from the window. Its *Speech engine* page holds what
+belongs to the service and not to the reader: the default model, the processor threads and how
+long a model stays in memory.
 
 - The selection is read through the system's accessibility interface, which changes nothing in
   the application. Only when an application exposes no text at all does the reader send it
@@ -257,6 +260,19 @@ Without any configuration it works with conservative values. The file is `config
 | `rest_allow_remote` | `false` | Allow listening outside `127.0.0.1` (always with the token) |
 
 `utts-service --profile low-power` and `--profile performance` apply two presets.
+
+The default model, `backend`, `device`, `threads` and the three memory limits can also be changed
+while the service runs, and the change is written into `config.json` next to what was there:
+
+```sh
+utts config                                  # what they are now, and where they are kept
+utts config default_model supertonic-3       # the model that speaks when none is named
+utts config threads 4 idle_unload_seconds=600
+```
+
+The reader has the same under *Settings*, on the *Speech engine* page, and the REST API as
+`/api/config`. Everything else, the keys of the REST API among them, is read when the service
+starts.
 
 ## Documentation
 

@@ -12,7 +12,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **In progress**: model downloads, MP3 and a catalog of four verified models are done; there is no window for devices and memory |
+| 4 Advanced management | **Done on the CPU**: model downloads, MP3, a catalog of four verified models, and the service's settings changed from the reader, the command line and the API. No GPU backend has been run (see below) |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
 | 7 Distribution | Started: CI on the three platforms and API documentation; no installer and no packages |
@@ -21,16 +21,15 @@ and their criteria are in [PLAN.md](PLAN.md).
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration, model downloads from a test server, and the scheduler with a test engine | 100 test cases, 3087 assertions | same |
-| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 92 test cases, 1221 or 1223 assertions (two are made only when a race goes one way) | same |
+| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, and the scheduler with a test engine | 104 test cases, 3121 assertions | same |
+| `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 95 test cases, 1294 or 1296 assertions (two are made only when a race goes one way) | same, and six runs in a row with every processor core kept busy |
 | `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another | 18 test cases, 1046 assertions | same |
-| `desktop` | The reader application: settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 79 test cases, 2741 assertions with the four models installed (2103 with Kokoro alone) | — (Windows only) |
+| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, and downloading a model from a server on the same machine | 80 test cases, 2841 assertions with the four models installed (2203 with Kokoro alone) | — (Windows only) |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
 `macos-15` (arm64), with the engine built there and the four models downloaded by
-`scripts/fetch_model.py --all`; `desktop` and `sapi` run there on `windows-2022`. The `sapi` figures are
-from its last run; its code has not changed since. After that an
+`scripts/fetch_model.py --all`; `desktop` and `sapi` run there on `windows-2022`. After that an
 end-to-end test is run with the real service: `scripts/smoke.ps1` and `scripts/smoke.sh`, and on
 Windows `scripts/smoke-sapi.ps1`, which registers the voices in the system's list and speaks
 through them ([workflow](.github/workflows/ci.yml)).
@@ -100,7 +99,7 @@ run on Windows 10 22H2; in CI the same tests run on `windows-2022`.
 | History | Done | SQLite in the user's data folder, on by default with 30 days of retention, can be turned off; deleted texts are overwritten in the file (checked by reading the file) |
 | MP3 and WAV export | Done | The save dialog offers both and remembers the last one. The WAV file is checked: header, duration, level. The MP3 file, written with LAME, is checked frame by frame and has the duration of the WAV: 5.14 s take 41 088 bytes instead of 243 424 |
 | Autostart, light and dark appearance | Done | The `HKCU\…\Run` entry is written and removed (tested with an entry of the test's own). Light and dark are tested by setting them; following a change of the *system's* setting is left to Qt and was not tested |
-| Accessibility of the interface | **Partly** | The 51 controls of the six windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
+| Accessibility of the interface | **Partly** | The 58 controls of the six windows have accessible names and all but the floating player's are reachable with Tab (automated test). **Not checked with NVDA or Narrator** |
 
 Capture of the selection in real applications, Windows 10 22H2, measured with the script:
 
@@ -201,7 +200,7 @@ third-party SAPI application has been tried.
 | Models window in the reader | **Done**: every model of the catalog with its license, size and source; download, stop, continue, delete |
 | MP3 | **Done**: the REST API (its default, as in OpenAI), `utts speak -o file.mp3` and the reader's export |
 | More models in the catalog | **Done**: Supertonic 3, KittenTTS Mini 0.8 and Phonon 31m besides Kokoro, each verified with real audio. See below |
-| Choosing the backend, the device and the memory limits from the reader | **No.** They are in `config.json` only |
+| Choosing the default model, the backend, the device, the threads and the memory limits without editing `config.json` | **Done** for the CPU: `utts config`, `/api/config` and the *Speech engine* page of the reader's settings. See below |
 | Weights in RAM with upload to VRAM | Only the proposal: [docs/proposals/](docs/proposals/audio-cpp-upstream.md) |
 
 Downloads, as they were checked:
@@ -254,6 +253,38 @@ What came out of adding models:
 - KittenTTS and Phonon commit 2.9 and 2.4 GiB with the engine's default sizes; Supertonic 0.6
   ([BENCHMARKS.md](BENCHMARKS.md)).
 
+Settings that change while the service runs, as they were checked:
+
+| Check | Result |
+|---|---|
+| The rules, with the test engine (`unit` suite) | A change of threads, backend or device unloads what was loaded with the old ones; a lower limit of resident models evicts the one used longest ago; a value out of range or an unknown model changes nothing; the configuration file keeps the keys it had, and a file that is not JSON is left alone and the change refused |
+| Over IPC and REST (`api` suite) | Reading needs no token and writes nothing; changing needs the token and is refused to a web page even with it; keys that need a restart (`rest_port`, `rest_allow_remote`…) are refused by name |
+| With the real service and Kokoro, Windows 10 and Ubuntu 24.04 under WSL2 (`scripts/smoke.ps1`, `scripts/smoke.sh`) | `utts config threads 3` while it runs; the model is then loaded with 3 threads; the service is stopped and started again and still has them |
+| From the reader (`desktop` suite, against the real service) | The page shows what the service has; default model, threads and the three limits are changed and found again in the service and in its file; a change made from elsewhere shows up; a refusal is said on the page and what was asked for stays |
+| A backend the engine was not built with | Accepted, and the model is loaded on the CPU: `utts config backend cuda`, then `utts load` says "on cpu". The reader offers only what the engine has |
+| **A GPU backend** | **Not run.** The engine library used here and in CI is built for the CPU, so `backend` and `device` have only been seen to be stored, reported and handed to the engine |
+
+What came out of it:
+
+- **A request stopped by the program that asked for it could be reported as complete.** The SDK
+  promises `cancelled` for a request whose callback said stop. With a short text and a fast
+  engine the service has synthesized and sent everything before the cancellation reaches it, and
+  it answers that the request ran to its end; the client had thrown the rest of the audio away
+  all the same. It showed as one test of the SDK failing on Linux once in seventeen runs, and
+  four times in five with every core kept busy. The client now reports what it did; a test
+  forces the case, and the suite passed six times in a row under that load.
+- **The settings window squeezed one of its rows** once it had two pages. A window keeps the size
+  it was first given; when a page later needs more room, for a note that appears or a text that
+  arrives from the service, Qt lays its rows out in less than they ask for. Seen in the pictures
+  the tests draw off the screen. The single column of settings had also grown to 716 pixels,
+  which is more than the two thirds of the screen that Qt gives a window on anything smaller
+  than 1080 lines; that part is Qt's documented rule and was not tried on a small screen. The
+  settings are now four short pages, and the window has the size its tallest page needs at all
+  times: a test compares the size of the window on every page.
+- **The end-to-end tests read the configuration of whoever ran them**, because they started the
+  service without naming a file. Harmless until the service could write to it; they now give it
+  a file of their own, and so do the reader's tests.
+
 MP3, as it was checked:
 
 - LAME 3.100 is built from source with the project (its encoder library only), with MSVC, GCC
@@ -295,13 +326,13 @@ MP3, as it was checked:
 
 1. Listen to the result: the reader, the command line and a SAPI voice. It is the one check a
    machine cannot do.
-2. The settings for devices and memory in the reader (the rest of phase 4).
+2. A build of the engine with CUDA, to run a model on a graphics card for the first time and to
+   measure it.
 3. Register the voices on a real desktop and try them in Balabolka, NVDA and Narrator; check the
    reader's windows with NVDA and Narrator, and the capture in Word.
 4. A Windows installer (phase 7): it is what makes registering the voices safe, and it is where
    the user chooses the models.
-5. A build with CUDA to measure the RTX 3070.
-6. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
+5. Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
 
 ## Known limitations
 

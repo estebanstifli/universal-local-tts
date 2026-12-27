@@ -540,6 +540,55 @@ paths:
                 properties:
                   cancelled: {type: integer}
         '401': {$ref: '#/components/responses/Error'}
+  /api/config:
+    get:
+      tags: [Extensions]
+      summary: The settings that can change while the service runs
+      responses:
+        '200':
+          description: The settings, and what `backend` may be set to.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+    post:
+      tags: [Extensions]
+      summary: Change settings without restarting the service
+      description: |
+        Only the settings named in the body change. A change is validated, written into the
+        configuration file the service was started from (the other keys of the file stay as they
+        were; comments in it are not kept) and then applied. When the file cannot be written the
+        change is not made. Models that were loaded with another backend, device or number of
+        threads are unloaded and loaded again when they are next needed; with a lower
+        `max_loaded_models` the models used longest ago are unloaded.
+
+        Every other key of the configuration, the ones of the REST API among them, needs a
+        restart and is refused here.
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                default_model: {type: string, description: Model id or alias. The model does not have to be installed.}
+                backend: {type: string, enum: [cpu, cuda, vulkan, metal, hip, best], description: A backend the engine library was not built with is accepted; models are then loaded on the CPU.}
+                device: {type: integer, minimum: 0, maximum: 63}
+                threads: {type: integer, minimum: 0, maximum: 256, description: 0 leaves the number to the service.}
+                max_loaded_models: {type: integer, minimum: 0, maximum: 16, description: 0 is no limit.}
+                idle_unload_seconds: {type: integer, minimum: 0, maximum: 604800, description: 0 keeps models loaded.}
+                min_free_memory_mb: {type: integer, minimum: 0, maximum: 1048576, description: 0 disables the check.}
+      responses:
+        '200':
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /api/cancel:
     post:
       tags: [Extensions]
@@ -743,6 +792,26 @@ components:
             vram_mb: {type: integer, description: 0 when not measured.}
         default_voice: {type: string}
         voice_count: {type: integer}
+    Settings:
+      type: object
+      properties:
+        default_model: {type: string, description: The model that speaks when a request names none.}
+        backend: {type: string}
+        device: {type: integer}
+        threads: {type: integer, description: As configured. 0 leaves the number to the service.}
+        effective_threads: {type: integer, description: The number of threads models are loaded with.}
+        max_loaded_models: {type: integer}
+        idle_unload_seconds: {type: integer}
+        min_free_memory_mb: {type: integer}
+        backends:
+          type: array
+          items: {type: string}
+          description: What `backend` may be set to.
+        engine_backends:
+          type: array
+          items: {type: string}
+          description: Which of those the engine library was built with.
+        file: {type: string, description: The configuration file changes are written to. Empty when the service has none; changes then last until it stops.}
     Download:
       type: object
       properties:
