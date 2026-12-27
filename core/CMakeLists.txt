@@ -33,6 +33,13 @@ target_link_libraries(utts_core
     PUBLIC utts_common Threads::Threads
     PRIVATE utts_build_flags utts_json)
 
+# MP3 output, encoded by LAME. A library of its own: LAME is LGPL, and only the programs that
+# write MP3 are to contain it.
+add_library(utts_mp3 STATIC src/audio/mp3.cpp)
+target_link_libraries(utts_mp3
+    PUBLIC utts_common
+    PRIVATE utts_lame utts_build_flags)
+
 # The audio.cpp adapter: the only code that links the engine library.
 if(UTTS_BUILD_SERVICE)
     add_library(utts_engine_audiocpp STATIC src/inference/audiocpp_engine.cpp)

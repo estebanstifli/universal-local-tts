@@ -6,8 +6,10 @@ add_executable(utts_unit_tests
     unit/test_catalog.cpp
     unit/test_config.cpp
     unit/test_downloads.cpp
+    unit/test_mp3.cpp
+    unit/mp3_decoder.cpp
     unit/test_service.cpp)
-target_link_libraries(utts_unit_tests PRIVATE utts_core utts_json utts_doctest utts_build_flags)
+target_link_libraries(utts_unit_tests PRIVATE utts_core utts_mp3 utts_miniaudio utts_json utts_doctest utts_build_flags)
 add_test(NAME unit COMMAND utts_unit_tests)
 
 # Transport tests: the real IPC and REST servers, the REST access rules and the client SDK, in

@@ -16,7 +16,8 @@ legal training.
   avoids friction when proposing improvements to the upstream project.
 - It grants a patent license, which is relevant in speech synthesis.
 - It is compatible with everything that is linked: MIT (cpp-httplib, nlohmann/json, doctest,
-  ggml), MIT-0 (miniaudio) and Qt under LGPL-3.0 with dynamic linking.
+  ggml), MIT-0 (miniaudio), LAME under the LGPL-2.0-or-later and Qt under LGPL-3.0 with dynamic
+  linking.
 - It lets third parties integrate the SDK into applications under any license, including
   proprietary ones, which is what is expected of a system voice provider.
 - It is compatible in one direction with the GPL-3.0: Apache-2.0 code can be part of a GPL-3.0
@@ -59,14 +60,39 @@ permissively licensed phonemizer of equivalent quality appears.
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.72.0 | REST server | MIT | One header in `third_party/` |
 | [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 | JSON | MIT | Header in `third_party/` |
 | [miniaudio](https://miniaud.io) 0.11.26 | Audio playback | MIT-0 or public domain | One header in `third_party/` |
+| [LAME](https://lame.sourceforge.io) 3.100 | MP3 encoding | **LGPL-2.0-or-later** | Encoder library in `third_party/lame`, unmodified, linked statically into the service, the CLI and the reader. See below |
 | [doctest](https://github.com/doctest/doctest) 2.5.3 | Tests | MIT | Only in the test executables; not distributed |
 | [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql | The reader's interface and its history | LGPL-3.0 | Dynamic linking, unmodified libraries from the Qt Project's servers. See below |
 | SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
 | MSVC runtime and OpenMP | Compiler libraries | Microsoft redistributables | Visual C++ Redistributable installer |
 
-The license texts of what is in `third_party/` are next to each header. audio.cpp brings in
-other dependencies of its own; their list and their notices are taken from the upstream project
-for each version that is packaged.
+The license texts of what is in `third_party/` are next to each header, and the build copies
+them, with this project's own `LICENSE` and `NOTICE`, into a `licenses/` folder next to the
+programs. audio.cpp brings in other dependencies of its own; their list and their notices are
+taken from the upstream project for each version that is packaged.
+
+### LAME, for MP3
+
+MP3 output (the reader's "Save as audio", `utts speak -o file.mp3` and `response_format: mp3` in
+the REST API) is encoded by [LAME](https://lame.sourceforge.io) 3.100.
+
+- **What is included.** The encoder library only (`libmp3lame`), as plain C: no decoder, no
+  assembly, no command-line program. The files are taken unchanged from `lame-3.100.tar.gz`
+  (SHA-256 `ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e`);
+  [third_party/lame/UTTS-README.txt](third_party/lame/UTTS-README.txt) lists them and says which
+  two files were written for this project (the configuration header and that note).
+- **License.** GNU Library General Public License, version 2 or later
+  ([third_party/lame/COPYING](third_party/lame/COPYING)). The library is linked statically. What
+  the LGPL asks for in that case is that the recipient can relink the program with a modified
+  version of the library: the complete source code of this project and its build scripts are
+  public, so anyone can change the files in `third_party/lame` and build again. A binary
+  distribution carries the license text (`licenses/lame/`) and says where the source is.
+- **Who contains it.** `utts-service`, `utts` and `utts-reader`. The client library
+  (`utts_client`), the SDK and the SAPI DLLs do not: an application that links the SDK takes on
+  no LGPL obligation. The encoder is in a library of its own (`utts_mp3`) for that reason.
+- **Patents.** The patents on MP3 that were enforced through the Fraunhofer/Technicolor
+  licensing program expired, and the program was closed in April 2017. This is the generally
+  reported state of things and not a legal opinion.
 
 ### Qt in the reader
 
@@ -86,9 +112,6 @@ Only `utts-reader` uses Qt. The service, the CLI, the SDK and the SAPI DLLs do n
   **not done yet**: there is no installer (phase 7).
 - **aqtinstall** (MIT) is the tool that downloads Qt. It is used at build time, in a Python
   environment of its own, and is not distributed.
-
-The reader exports WAV only. MP3 would need an encoder, one more dependency with a license of
-its own (LAME, the usual one, is under the LGPL), and none is included.
 
 ## Reference projects
 

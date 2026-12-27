@@ -109,6 +109,46 @@ endif()
 add_library(utts_doctest INTERFACE)
 target_include_directories(utts_doctest SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/third_party/doctest")
 
+# LAME's encoder library, for MP3 output. LGPL-2.0-or-later: linked only into the programs that
+# write MP3 (through utts_mp3), never into the client library or the SAPI engine. See
+# third_party/lame/UTTS-README.txt for what is there and where it came from.
+if(NOT UTTS_SAPI_ONLY)
+    set(UTTS_LAME_DIR "${CMAKE_SOURCE_DIR}/third_party/lame")
+    add_library(utts_lame STATIC
+        "${UTTS_LAME_DIR}/libmp3lame/VbrTag.c"
+        "${UTTS_LAME_DIR}/libmp3lame/bitstream.c"
+        "${UTTS_LAME_DIR}/libmp3lame/encoder.c"
+        "${UTTS_LAME_DIR}/libmp3lame/fft.c"
+        "${UTTS_LAME_DIR}/libmp3lame/gain_analysis.c"
+        "${UTTS_LAME_DIR}/libmp3lame/id3tag.c"
+        "${UTTS_LAME_DIR}/libmp3lame/lame.c"
+        "${UTTS_LAME_DIR}/libmp3lame/mpglib_interface.c"
+        "${UTTS_LAME_DIR}/libmp3lame/newmdct.c"
+        "${UTTS_LAME_DIR}/libmp3lame/presets.c"
+        "${UTTS_LAME_DIR}/libmp3lame/psymodel.c"
+        "${UTTS_LAME_DIR}/libmp3lame/quantize.c"
+        "${UTTS_LAME_DIR}/libmp3lame/quantize_pvt.c"
+        "${UTTS_LAME_DIR}/libmp3lame/reservoir.c"
+        "${UTTS_LAME_DIR}/libmp3lame/set_get.c"
+        "${UTTS_LAME_DIR}/libmp3lame/tables.c"
+        "${UTTS_LAME_DIR}/libmp3lame/takehiro.c"
+        "${UTTS_LAME_DIR}/libmp3lame/util.c"
+        "${UTTS_LAME_DIR}/libmp3lame/vbrquantize.c"
+        "${UTTS_LAME_DIR}/libmp3lame/version.c")
+    target_include_directories(utts_lame
+        PRIVATE "${UTTS_LAME_DIR}" "${UTTS_LAME_DIR}/libmp3lame"
+        SYSTEM PUBLIC "${UTTS_LAME_DIR}/include")
+    target_compile_definitions(utts_lame PRIVATE HAVE_CONFIG_H)
+    # Somebody else's code, built as it is: its warnings are not ours to fix.
+    if(MSVC)
+        target_compile_options(utts_lame PRIVATE /W0)
+        target_compile_definitions(utts_lame PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(utts_lame PRIVATE -w)
+        target_link_libraries(utts_lame PUBLIC m)
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # audio.cpp C library (imported)
 # ---------------------------------------------------------------------------
@@ -224,6 +264,27 @@ endif()
 if(UTTS_BUILD_DESKTOP)
     add_subdirectory(apps/desktop)
 endif()
+
+# The license texts of what the programs contain, next to them.
+add_custom_target(utts_licenses ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/universal-local-tts"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/lame"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/cpp-httplib"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/nlohmann-json"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/miniaudio"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/NOTICE"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/universal-local-tts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/lame/COPYING"
+            "${CMAKE_SOURCE_DIR}/third_party/lame/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/lame/UTTS-README.txt"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/lame"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/cpp-httplib/LICENSE"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/cpp-httplib"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/nlohmann-json/LICENSE.MIT"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/nlohmann-json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/miniaudio/LICENSE"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/miniaudio"
+    COMMENT "Staging license texts")
 
 if(UTTS_BUILD_TESTS)
     enable_testing()
