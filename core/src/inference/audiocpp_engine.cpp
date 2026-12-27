@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 
@@ -63,6 +64,29 @@ void log_bridge(audiocpp_log_level level, const char * text, void *) {
         case AUDIOCPP_LOG_LEVEL_WARN: log::warn("[engine] ", line); break;
         default: log::debug("[engine] ", line); break;
     }
+}
+
+// ggml can replay a compute graph it has met twice through CUDA's own "graph" calls, and audio.cpp
+// builds with that turned on. On the one card this has been run on, an RTX 3070, five of thirteen
+// processes that synthesized thirty to sixty texts in a row died inside NVIDIA's driver, called
+// from ggml's capture of such a graph; with it off, none of thirty did. Off, the models are as
+// fast or up to a third slower, which on a graphics card still leaves them many times faster than
+// real time, and the process holds less memory. BENCHMARKS.md has the figures. A service that
+// stays up is worth more than that.
+//
+// The environment variable is ggml's own switch and the only one there is at run time. ggml reads
+// it once, the first time a graph is computed, so it has to be in place before any model is
+// loaded. UTTS_CUDA_GRAPHS=1 leaves the engine library as it was built.
+void turn_cuda_graphs_off() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char * keep = std::getenv("UTTS_CUDA_GRAPHS");
+        if (keep && std::string(keep) == "1") {
+            log::info("UTTS_CUDA_GRAPHS=1: ggml's CUDA graphs are left as the engine library has them");
+            return;
+        }
+        platform::set_environment_for_libraries("GGML_CUDA_DISABLE_GRAPHS", "1");
+    });
 }
 
 class AudioCppSession final : public IEngineSession {
@@ -198,6 +222,7 @@ public:
         if ((abi & 0xFFFF) < 0x0600) {
             throw Error(ErrorCode::Internal, "audio.cpp library is too old: ABI 0.6 or newer is required");
         }
+        turn_cuda_graphs_off();
         audiocpp_log_set(&log_bridge, nullptr);
         const audiocpp_status status = audiocpp_registry_create(nullptr, &registry_);
         if (status != AUDIOCPP_OK) throw_engine(ErrorCode::Internal, "cannot create the audio.cpp registry", status);

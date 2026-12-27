@@ -78,4 +78,9 @@ std::string random_hex(size_t bytes);
 // Creates or replaces a file readable and writable only by the current user.
 void write_private_file(const std::filesystem::path & path, const std::string & contents);
 
+// Sets an environment variable of this process so that a library loaded into it reads the new
+// value with getenv(), whichever C runtime that library was built with. Not for use while other
+// threads may be reading the environment.
+void set_environment_for_libraries(const std::string & name, const std::string & value);
+
 }  // namespace utts::platform

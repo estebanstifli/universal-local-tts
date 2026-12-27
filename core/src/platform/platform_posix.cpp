@@ -240,6 +240,10 @@ void write_private_file(const std::filesystem::path & path, const std::string & 
     }
 }
 
+void set_environment_for_libraries(const std::string & name, const std::string & value) {
+    setenv(name.c_str(), value.c_str(), 1);
+}
+
 }  // namespace utts::platform
 
 #endif  // !_WIN32

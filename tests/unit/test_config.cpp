@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <doctest/doctest.h>
 
 #include <filesystem>
@@ -108,4 +109,15 @@ TEST_CASE("save_config round-trips") {
     REQUIRE(loaded.model_dirs.size() == 1);
     CHECK(loaded.model_dirs[0] == config.model_dirs[0]);
     std::filesystem::remove_all(path.parent_path());
+}
+
+TEST_CASE("an environment variable set for libraries is the one getenv() answers") {
+    const std::string name = "UTTS_TEST_" + platform::random_hex(4);
+    CHECK(std::getenv(name.c_str()) == nullptr);
+    platform::set_environment_for_libraries(name, "one");
+    const char * value = std::getenv(name.c_str());
+    REQUIRE(value != nullptr);
+    CHECK(std::string(value) == "one");
+    platform::set_environment_for_libraries(name, "two");
+    CHECK(std::string(std::getenv(name.c_str())) == "two");
 }

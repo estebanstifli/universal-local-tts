@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <shlobj.h>
 
+#include <cstdlib>
 #include <fstream>
 
 #include "utts/core/error.h"
@@ -227,6 +228,18 @@ void write_private_file(const std::filesystem::path & path, const std::string & 
     CloseHandle(file);
     if (!ok || written != contents.size()) {
         throw Error(ErrorCode::IoError, "cannot write " + utf8_from_path(path));
+    }
+}
+
+void set_environment_for_libraries(const std::string & name, const std::string & value) {
+    _putenv_s(name.c_str(), value.c_str());
+    // Every C runtime keeps a copy of the environment of its own. A library built with the shared
+    // release runtime does not see what a program built with another one sets (a debug build, or
+    // one with the runtime linked in), so that runtime is told as well.
+    if (const HMODULE runtime = GetModuleHandleW(L"ucrtbase.dll")) {
+        using PutEnv = int(__cdecl *)(const char *, const char *);
+        const auto put = reinterpret_cast<PutEnv>(reinterpret_cast<void *>(GetProcAddress(runtime, "_putenv_s")));
+        if (put) put(name.c_str(), value.c_str());
     }
 }
 
