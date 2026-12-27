@@ -69,7 +69,9 @@ void VoiceCatalog::refresh() {
         }
         std::sort(voices.begin(), voices.end(), [](const VoiceInfo & a, const VoiceInfo & b) {
             const int by_language = languageName(a.language).localeAwareCompare(languageName(b.language));
-            return by_language != 0 ? by_language < 0 : a.name.localeAwareCompare(b.name) < 0;
+            if (by_language != 0) return by_language < 0;
+            const int by_name = a.name.localeAwareCompare(b.name);
+            return by_name != 0 ? by_name < 0 : a.model < b.model;
         });
         QMetaObject::invokeMethod(
             this,
@@ -100,15 +102,25 @@ QString VoiceCatalog::displayName(const QString & id) const {
     if (id.isEmpty()) return tr("Default voice");
     const VoiceInfo * const voice = find(id);
     if (!voice) return id;
-    return tr("%1 - %2").arg(voice->name, languageName(voice->language));
+    const QString name = tr("%1 - %2").arg(voice->name, languageName(voice->language));
+    return severalModels() ? tr("%1 (%2)").arg(name, voice->model) : name;
+}
+
+bool VoiceCatalog::severalModels() const {
+    for (const VoiceInfo & voice : voices_) {
+        if (voice.model != voices_.first().model) return true;
+    }
+    return false;
 }
 
 void VoiceCatalog::fill(QComboBox * combo, const QString & current) const {
     const QSignalBlocker blocker(combo);
     combo->clear();
     combo->addItem(tr("Default voice"), QString());
+    const bool several = severalModels();
     for (const VoiceInfo & voice : voices_) {
-        combo->addItem(tr("%1 - %2").arg(languageName(voice.language), voice.name), voice.id);
+        const QString label = tr("%1 - %2").arg(languageName(voice.language), voice.name);
+        combo->addItem(several ? tr("%1 (%2)").arg(label, voice.model) : label, voice.id);
     }
     int index = combo->findData(current);
     if (index < 0 && !current.isEmpty()) {

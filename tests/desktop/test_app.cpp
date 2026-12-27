@@ -442,13 +442,16 @@ TEST_CASE("app: started minimized, it waits in the notification area with the vo
     REQUIRE_FALSE(voices.isEmpty());
     int defaults = 0;
     QStringList languages;
+    QStringList models;
     for (const VoiceInfo & voice : voices) {
         CHECK_FALSE(voice.id.isEmpty());
         CHECK_FALSE(voice.name.isEmpty());
         if (voice.is_default) ++defaults;
         if (!languages.contains(voice.language)) languages.append(voice.language);
+        if (!models.contains(voice.model)) models.append(voice.model);
     }
-    CHECK(defaults == 1);
+    CHECK(defaults == models.size());  // each installed model has one default voice
+    CHECK(app->voices().severalModels() == (models.size() > 1));
     // The window's list: the default voice, and every voice of the service.
     auto * const combo = app->window().findChild<QComboBox *>();
     REQUIRE(combo != nullptr);

@@ -34,6 +34,8 @@ public:
 
     // What the list says about a model, e.g. "Installed" or "Downloading, 45 %".
     static QString stateText(const ModelEntry & model);
+    // What the catalog says about using the model commercially, as a line of text.
+    static QString commercialUse(const ModelEntry & model);
 
 private:
     void reload();

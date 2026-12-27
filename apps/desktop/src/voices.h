@@ -49,6 +49,8 @@ public:
     // Installed voices, ordered by language and name.
     const QList<VoiceInfo> & voices() const { return voices_; }
     const VoiceInfo * find(const QString & id) const;
+    // The voices come from more than one model.
+    bool severalModels() const;
     // What to call a voice in the interface: "Dora - Spanish (Spain)", or "Default voice" for "".
     QString displayName(const QString & id) const;
 

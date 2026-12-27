@@ -34,6 +34,13 @@ QString megabytes(quint64 bytes) { return QLocale().toString(static_cast<double>
 
 }  // namespace
 
+QString ModelsDialog::commercialUse(const ModelEntry & model) {
+    if (model.commercial_use == QLatin1String("yes")) return tr("Commercial use: allowed");
+    if (model.commercial_use == QLatin1String("conditional")) return tr("Commercial use: allowed with conditions, see the license");
+    if (model.commercial_use == QLatin1String("no")) return tr("Commercial use: not allowed");
+    return tr("Commercial use: not stated, see the license");
+}
+
 QString ModelsDialog::stateText(const ModelEntry & model) {
     if (model.download == QLatin1String("queued")) return tr("Waiting to download");
     if (model.download == QLatin1String("downloading")) return tr("Downloading, %1 %").arg(percent_of(model));
@@ -232,8 +239,9 @@ void ModelsDialog::showSelected() {
     lines << tr("Voices: %1").arg(model->voices);
     if (!languages.isEmpty()) lines << tr("Languages: %1").arg(languages.join(tr(", ")));
     lines << tr("License: %1").arg(model->license.isEmpty() ? tr("not stated") : model->license);
+    lines << commercialUse(*model);
     if (!model->license_notes.isEmpty()) lines << model->license_notes;
-    if (!model->license_url.isEmpty()) lines << tr("About the model: %1").arg(model->license_url);
+    if (!model->license_url.isEmpty()) lines << tr("About the model and its license: %1").arg(model->license_url);
     if (!model->source.isEmpty()) lines << tr("Downloaded from: %1").arg(model->source);
     if (!model->verified) lines << QString() << tr("This model has not been tried with this version of the program.");
     if (model->download == QLatin1String("failed") && !model->download_error.isEmpty()) {
@@ -272,6 +280,7 @@ void ModelsDialog::askDownload() {
     lines << tr("Download %1?").arg(model.name) << QString();
     lines << tr("Size: %1").arg(dataSize(model.bytes));
     lines << tr("License: %1").arg(model.license.isEmpty() ? tr("not stated") : model.license);
+    lines << commercialUse(model);
     lines << tr("From: %1").arg(model.source);
     if (!store_.folder().isEmpty()) lines << tr("Into: %1").arg(store_.folder());
     if (!model.license_notes.isEmpty()) lines << QString() << model.license_notes;

@@ -53,8 +53,10 @@ void VoicePicker::fill() {
         if (id == wanted) list_->setCurrentItem(item);
     };
     add(tr("Default voice"), QString());
+    const bool several = voices_.severalModels();
     for (const VoiceInfo & voice : voices_.voices()) {
-        add(tr("%1 - %2").arg(languageName(voice.language), voice.name), voice.id);
+        const QString label = tr("%1 - %2").arg(languageName(voice.language), voice.name);
+        add(several ? tr("%1 (%2)").arg(label, voice.model) : label, voice.id);
     }
     if (!list_->currentItem() && list_->count() > 0) list_->setCurrentRow(0);
 }

@@ -28,6 +28,7 @@ struct ModelEntry {
     QString license;        // SPDX identifier
     QString license_url;
     QString license_notes;
+    QString commercial_use;  // "yes", "conditional", "no" or "unclear", as the catalog says
     QString source;         // where a download comes from; empty when the catalog names no source
     QStringList languages;  // BCP 47
     int voices = 0;

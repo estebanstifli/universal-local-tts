@@ -121,6 +121,7 @@ void ModelStore::run() {
                 entry.license = license.value(QLatin1String("spdx")).toString();
                 entry.license_url = license.value(QLatin1String("url")).toString();
                 entry.license_notes = license.value(QLatin1String("notes")).toString();
+                entry.commercial_use = license.value(QLatin1String("commercial_use")).toString();
                 entry.source = model.value(QLatin1String("source")).toString();
                 for (const QJsonValue & language : model.value(QLatin1String("languages")).toArray()) {
                     entry.languages.append(language.toString());
