@@ -554,7 +554,8 @@ TEST_CASE("models folder: what an interrupted download left moves too, and the d
     CHECK(moved.left.empty());
     REQUIRE(moved.roots.size() == 1);
     CHECK(std::filesystem::file_size(other.path / "Delta" / "delta.bin.part") == kept);
-    CHECK_FALSE(std::filesystem::exists(t.root / "Delta"));
+    // The old folder had nothing else in it, and is not left behind empty.
+    CHECK_FALSE(std::filesystem::exists(t.root));
 
     t.downloader->start("delta");
     REQUIRE(t.finished().state == State::Done);

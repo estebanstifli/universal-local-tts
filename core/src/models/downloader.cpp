@@ -448,6 +448,9 @@ Relocation ModelDownloader::relocate(const std::filesystem::path & folder, const
                 result.left.push_back({model->id, e.what()});
             }
         }
+        // The old folder itself goes when the models were all there was in it.
+        ec.clear();
+        std::filesystem::remove(result.from, ec);
     }
 
     // The new folder first; then the others models were looked for in.
