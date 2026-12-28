@@ -8,7 +8,7 @@ from the command line, from an OpenAI-compatible local API, or as Windows system
 free software built on [audio.cpp](https://github.com/0xShug0/audio.cpp): no accounts, no
 telemetry, nothing sent anywhere, and offline once a voice model is installed.
 
-> **Status: version 0.1.0 is the first one, and it is for Windows only**; it is on the
+> **Status: the first versions, 0.1.x, are for Windows only**; the latest one is on the
 > [Releases page](https://github.com/estebanstifli/universal-local-tts/releases). What exists and is tested today is the service, the
 > command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
 > selected-text reader, the SAPI 5 voices and the installer. On macOS the service builds and
@@ -16,13 +16,13 @@ telemetry, nothing sent anywhere, and offline once a voice model is installed.
 > Speech Dispatcher module, the reader for Linux and macOS, the macOS extension and packages
 > for those two systems. **It has been listened to once, by its author, who found that it
 > sounds very good; nobody else has, and no screen reader has been tried. The installer has
-> been installed and removed many times by test scripts, and not yet by a person.** The
+> been installed and removed many times by test scripts, and by hand by its author only.** The
 > details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and with
 > each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Install on Windows
 
-1. **Download** `UniversalLocalTTS-0.1.0-windows-x64-setup.exe` (36 MB) from the
+1. **Download** `UniversalLocalTTS-<version>-windows-x64-setup.exe` (36 MB) from the
    [latest release](https://github.com/estebanstifli/universal-local-tts/releases/latest).
 2. **Run it.** It does not ask for administrator rights.
 3. **Press *Next*** through its pages, or change what they propose: the folder of the program,
@@ -55,7 +55,9 @@ what each page does, installing without questions, and installing for all users.
   clipboard and text files, and saves them as MP3 or WAV.
 - **More voices:** *Tools > Models* (Ctrl+M) lists the models of the catalog, with their size
   and license, and downloads or deletes them. The same window moves them to another folder.
-- **Voice, speed and shortcuts:** *Settings*, from the icon in the notification area.
+- **Choose a voice:** the *Voice* button opens the voices grouped by language, with a search
+  box (a name, a language or a model) and a *Listen* button to hear one before choosing it.
+- **Speed and shortcuts:** *Settings*, from the icon in the notification area.
 - **From a terminal**, in the folder of the program: `.\utts speak "Hello."`,
   `.\utts speak "To a file." --no-play -o hello.mp3`, `.\utts voices`.
 - **From your own programs:** the service answers OpenAI's `POST /v1/audio/speech` on

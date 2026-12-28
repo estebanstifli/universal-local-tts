@@ -7,7 +7,7 @@ if(POLICY CMP0156)
 endif()
 
 project(universal_local_tts
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"
     LANGUAGES C CXX)
 

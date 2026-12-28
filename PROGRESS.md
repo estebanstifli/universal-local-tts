@@ -99,6 +99,7 @@ run on Windows 10 22H2; in CI the same tests run on `windows-2022`.
 | Configurable system-wide shortcut | Done | `RegisterHotKey`. A test types the combination with `SendInput` and the application receives it; a combination that another program holds is reported in the settings window instead of failing silently. Pause and stop are only registered while a text is being read |
 | Capture of the selected text | Done, **Word not tested** (it is not installed on the test machine) | [scripts/check-selection.ps1](scripts/check-selection.ps1) against the real applications: see the table below |
 | Floating player | Done | Shown without activation (`WS_EX_NOACTIVATE`, the window in front does not change, a click is answered with "do not activate"). Pause, resume, stop, previous and next sentence, speed, voice |
+| Choosing a voice among many | Done, **not tried by hand** | Asked for by the author, who found the list of voices far too long with several models installed. The window and the settings show the voice on a button; it opens a window with a search box (name, language, model) and the voices under their languages, which start closed when there are more than 12 voices and say how many they hold, with the gender and, when several models are installed, the model in columns of their own, and a *Listen* button. Automated test: every voice is listed under its language, a language cannot be chosen, the search narrows the list, and a chosen voice is found selected with its language open. Pictures of it were looked at. Nobody has used it with the mouse or with a screen reader |
 | Reading the clipboard and text files | Done | UTF-8, UTF-16 and the system's encoding; Markdown is read without its markup |
 | History | Done | SQLite in the user's data folder, on by default with 30 days of retention, can be turned off; deleted texts are overwritten in the file (checked by reading the file) |
 | MP3 and WAV export | Done | The save dialog offers both and remembers the last one. The WAV file is checked: header, duration, level. The MP3 file, written with LAME, is checked frame by frame and has the duration of the WAV: 5.14 s take 41 088 bytes instead of 243 424 |
@@ -409,13 +410,25 @@ that copy and the installer's two tasks.
 
 Caveats of the installer:
 
-- **Nobody has installed it the way a user would**: on another computer, on a clean Windows or
-  on Windows 11, with the mouse, from a download. The wizard was driven by a script on a desktop
-  that is not shown, and the reader was never started from an installed copy.
-- **The signed installer of the real identity has not been run**: the tests on the development
-  machine run one of another identity, built from the same files, and CI runs the real one
-  unsigned. What Windows SmartScreen says about it is not known; a certificate like this one
-  does not by itself keep SmartScreen from warning about a program few people have downloaded.
+- **One person has installed it the way a user would: its author**, on 28 December 2026, with
+  the signed installer of 0.1.0 downloaded from the release, on another computer (thought to
+  be Windows 11; not confirmed). SmartScreen did not warn. The installation ended with a false
+  alarm, "the service that is running belongs to another copy of the program", and no model
+  downloaded: see the next point. What the reader did there afterwards was not reported.
+  Nobody else has installed it.
+- **A bug of 0.1.0 that no test had caught, fixed in 0.1.1.** The service accepted connections
+  before it had in place what `status` says of it, the folder of its program among that. A
+  `utts --own` that asked in that instant, which is what the installer does right after it
+  starts the service, took the service for another copy's. On the development machine and in
+  CI the instant was too short to fall into; it was reproduced by starting the service at idle
+  priority with every core busy (one start in four). The service now has that answer ready
+  before it listens, and `utts --own` asks again when a service does not say where it is. No
+  automated test catches the race itself: after the fix, eight starts under the same load gave
+  no false alarm, and four of them gave no answer at all within a minute. The same message,
+  without a folder, is also what an installer gets when the service of an older copy without
+  `program_dir` is running, which is correct then.
+- The tests on the development machine run a signed installer of another identity, built from
+  the same files, and CI runs the real one unsigned.
 - CI cannot make a release, because the key of the certificate is not a file that it could be
   given: version 0.1.0 was built, signed and published from the author's machine.
 - Not tried: a download that stops half way, or a computer with no network; the reader started

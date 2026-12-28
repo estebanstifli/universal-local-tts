@@ -61,7 +61,7 @@ installed.
 |---|---|---|
 | Signing, `package-windows.ps1 -Sign`: the programs built here, the uninstaller and the installer, each signature with a time on it | ✅ with Windows PowerShell 5.1 and with PowerShell 7.6, with a certificate issued by Certum. Windows calls every signature valid | ⬜ CI has no certificate, and builds the installer unsigned |
 | A signed installer, installed: the programs and the uninstaller it leaves are signed by the same certificate, and everything else works as with an unsigned one | ✅ of the test identity, with the engine built for AVX2: the unattended test and the wizard's, both shells | ⬜ |
-| The signed installer of a release, run by a person; what Windows SmartScreen says about it | ⬜ verified with `signtool verify`, never run | ⬜ |
+| The signed installer of a release, run by a person; what Windows SmartScreen says about it | ⬜ verified with `signtool verify`; not run by the tests. **By its author, on another computer** (thought to be Windows 11, not confirmed), 0.1.0 downloaded from the release: SmartScreen did not warn; the installation ended with a false "another copy" alarm and no model downloaded, a bug of 0.1.0 fixed in 0.1.1 | ⬜ |
 | Building: the staging folder, the check of every imported DLL, the installer | ✅ with Windows PowerShell 5.1 and with PowerShell 7.6; the two give the same installer, byte for byte | ✅ with PowerShell 7 |
 | Unattended, for one user: install into folders with spaces, ñ, é and Japanese letters; a model downloaded; the installed copy speaks; the shortcut in the Start menu starts the installed reader; nothing left running | ✅ | ✅ |
 | The models moved to another folder, and to another drive (D: to C:), by the installed copy | ✅ | ✅ D: to C: |
