@@ -161,8 +161,7 @@ Architecture: $ARCH
 Maintainer: Universal Local TTS <noreply@users.noreply.github.com>
 Installed-Size: $SIZE
 Depends: $DEPENDS
-Recommends: speech-dispatcher
-Suggests: wl-clipboard
+Recommends: speech-dispatcher, wl-clipboard
 Section: sound
 Priority: optional
 Homepage: https://github.com/estebanstifli/universal-local-tts
