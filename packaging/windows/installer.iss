@@ -9,6 +9,8 @@
 ;   ModelsInclude  the generated file that lists the models of the catalog
 ;   TestFlavor     (optional) builds an installer with another identity, which can be installed
 ;                  and removed on a developer's machine without being taken for the real one
+;   Sign           (optional) signs the installer and its uninstaller, with the sign tool that
+;                  the script names "utts" on the compiler's command line
 ;
 ; What it does that Inno Setup does not do by itself:
 ;
@@ -91,6 +93,10 @@ UninstallDisplayIcon={app}\utts-reader.exe
 CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
+#ifdef Sign
+SignTool=utts /d $q{#AppName}$q /du $q{#Site}$q $f
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

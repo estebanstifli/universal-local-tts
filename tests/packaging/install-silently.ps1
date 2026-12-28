@@ -223,6 +223,21 @@ try {
     if (-not $listed -or "$($listed.InstallLocation)".TrimEnd('\') -ne $app) { Fail "Windows' list of programs does not have the installation in $app" }
     Pass "installed for this user, with no administrator prompt, into '$app'; $Model downloaded into '$models'; the reader is in the Start menu"
 
+    # A signed installer leaves signed programs, and an uninstaller signed by the same publisher.
+    $signer = (Get-AuthenticodeSignature -LiteralPath $Installer).SignerCertificate
+    if ($signer) {
+        foreach ($file in @('utts.exe', 'utts-service.exe', 'utts-reader.exe', 'utts-sapi.exe', 'utts-sapi64.dll', 'utts-sapi32.dll', 'utts_client.dll',
+                            'audiocpp.dll', 'unins000.exe')) {
+            $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $app $file)
+            if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $signer.Thumbprint) { Fail "the installer is signed, and the installed $file is not signed by the same certificate" }
+            if ($signature.Status -in 'NotSigned', 'HashMismatch') { Fail "the signature of the installed $file is not in order: $($signature.Status)" }
+        }
+        foreach ($file in @(Get-ChildItem $app -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' })) {
+            if ((Get-AuthenticodeSignature -LiteralPath $file.FullName).Status -in 'NotSigned', 'HashMismatch') { Fail "the installer is signed, and the installed $($file.Name) carries no signature that is in order" }
+        }
+        Pass "the installer is signed ($((Get-AuthenticodeSignature -LiteralPath $Installer).Status)), and so are the programs it installed and its uninstaller, by the same certificate"
+    }
+
     $version = Invoke-Cli @('--version')
     Assert-Installed 'after installing'
     Assert-Speaks 'after installing'

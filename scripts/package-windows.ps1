@@ -10,10 +10,16 @@
     depend on what happens to be on the machine that built it. Then compiles
     packaging\windows\installer.iss with Inno Setup 6.
 
+    With -Sign, the programs, the installer and its uninstaller are signed with a code signing
+    certificate of the user's certificate store. The key of such a certificate is on a token or
+    in its issuer's cloud service, which has to be connected while this runs: that is why a
+    signed installer is made on its publisher's machine, and not by continuous integration.
+
     Works in Windows PowerShell 5.1 and in PowerShell 7.
 
 .EXAMPLE
     .\scripts\package-windows.ps1
+    .\scripts\package-windows.ps1 -Sign
     .\scripts\package-windows.ps1 -BinDir build\dev\bin -AllowNativeEngine -TestFlavor
 #>
 param(
@@ -35,7 +41,18 @@ param(
     # An installer with another name and identity, which can be installed next to the real one.
     [switch]$TestFlavor,
     # Stop after the staging folder is made and checked.
-    [switch]$StageOnly
+    [switch]$StageOnly,
+    # Sign every program and DLL of the package that does not come signed by its own publisher,
+    # then the installer and the uninstaller inside it.
+    [switch]$Sign,
+    # The SHA-1 thumbprint of the certificate to sign with. Without it: the code signing
+    # certificate of the user's store, when there is exactly one that has its key and is in date.
+    [string]$SignThumbprint = '',
+    # The server that countersigns the time of each signature, which keeps it valid after the
+    # certificate expires. Any RFC 3161 server will do; an empty value leaves the time out.
+    [string]$TimestampUrl = 'http://time.certum.pl',
+    # signtool.exe of the Windows SDK. Looked for in the installed SDKs and on PATH.
+    [string]$SignTool = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,6 +88,55 @@ if ($engine.cpu_arch -eq 'native' -and -not $AllowNativeEngine) {
     throw "The engine in $BinDir was built for the processor of this machine (cpu_arch: native) and would crash on others. Build it with scripts\build-audiocpp.ps1 -CpuArch avx2, or pass -AllowNativeEngine for an installer that stays on this machine."
 }
 Write-Host "Packaging Universal Local TTS $version (engine $($engine.commit.Substring(0, 7)), $($engine.cpu_arch))"
+
+# ---- The certificate, when the package is signed -----------------------------------------------------
+
+# Found before anything is staged: a certificate that is missing should not cost a build.
+$certificate = $null
+$signArguments = @()
+if ($Sign) {
+    $usable = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and $_.NotBefore -le (Get-Date) })
+    if ($SignThumbprint) {
+        $wanted = ($SignThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+        $certificate = $usable | Where-Object { $_.Thumbprint -eq $wanted } | Select-Object -First 1
+        if (-not $certificate) { throw "No code signing certificate with the thumbprint $wanted, its key and a date that is good today, in the certificate store of this user." }
+    } elseif ($usable.Count -eq 1) {
+        $certificate = $usable[0]
+    } elseif ($usable.Count -eq 0) {
+        throw 'No code signing certificate with its key in the certificate store of this user. A certificate kept on a token or in a cloud service shows up there once its program is connected.'
+    } else {
+        throw ("There are $($usable.Count) code signing certificates in the certificate store of this user. Pass -SignThumbprint with one of:`n  " +
+            (($usable | ForEach-Object { "$($_.Thumbprint)  until $($_.NotAfter.ToString('yyyy-MM-dd'))  $($_.Subject)" }) -join "`n  "))
+    }
+    if (-not $SignTool) {
+        $SignTool = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d+(\.\d+){3}$' -and (Test-Path (Join-Path $_.FullName 'x64\signtool.exe')) } |
+            Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } | Select-Object -First 1
+        if (-not $SignTool) {
+            $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            if ($onPath) { $SignTool = $onPath.Source }
+        }
+    }
+    if (-not $SignTool -or -not (Test-Path $SignTool)) { throw 'signtool.exe of the Windows SDK was not found. Pass -SignTool <path to signtool.exe>.' }
+    $SignTool = (Resolve-Path $SignTool).Path
+    $signArguments = @('sign', '/sha1', $certificate.Thumbprint, '/fd', 'sha256')
+    if ($TimestampUrl) { $signArguments += @('/tr', $TimestampUrl, '/td', 'sha256') }
+    # A certificate that this machine does not trust signs all the same, and Windows then calls
+    # the signature untrusted: good for trying this script, and for nothing else.
+    $certificateTrusted = $certificate.Verify()
+    Write-Host "Signing as $($certificate.GetNameInfo('SimpleName', $false)) (certificate $($certificate.Thumbprint), until $($certificate.NotAfter.ToString('yyyy-MM-dd')))"
+    if (-not $certificateTrusted) { Write-Warning 'This machine does not trust that certificate: Windows will not accept the signatures as valid.' }
+}
+
+# Whether a file carries a signature made just now with that certificate.
+function Assert-Signed([string]$Path) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    $name = Split-Path -Leaf $Path
+    if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $certificate.Thumbprint) { throw "$name does not carry a signature of the certificate it was to be signed with." }
+    if ($certificateTrusted -and $signature.Status -ne 'Valid') { throw "The signature of $name is not valid: $($signature.Status), $($signature.StatusMessage)" }
+    if (-not $certificateTrusted -and $signature.Status -in 'NotSigned', 'HashMismatch') { throw "The signature of $name is not in order: $($signature.Status)." }
+    if ($TimestampUrl -and -not $signature.TimeStamperCertificate) { throw "The signature of $name has no time on it from $TimestampUrl." }
+}
 
 # ---- The staging folder --------------------------------------------------------------------------
 
@@ -265,6 +331,26 @@ if ($runtimeNeeded.Count) {
     Write-Host "Visual C++ runtime from ${taken}: $(($runtimeNeeded.Keys | Sort-Object) -join ', ')"
 }
 
+# ---- The signatures of the programs --------------------------------------------------------------------
+
+# What comes signed by its publisher (Qt's libraries, Microsoft's runtime) stays as it came; what
+# was built here, the engine among it, is signed. A file whose signature is broken is not ours
+# to sign over.
+if ($Sign) {
+    $unsigned = @()
+    foreach ($binary in @(Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' })) {
+        $status = (Get-AuthenticodeSignature -LiteralPath $binary.FullName).Status
+        if ($status -eq 'NotSigned') { $unsigned += $binary.FullName }
+        elseif ($status -ne 'Valid') { throw "$($binary.Name) comes with a signature that is not valid ($status)." }
+    }
+    if ($unsigned) {
+        & $SignTool @signArguments /d 'Universal Local TTS' /du 'https://github.com/estebanstifli/universal-local-tts' @unsigned
+        if ($LASTEXITCODE -ne 0) { throw "signtool ended with code $LASTEXITCODE. When the key of the certificate is on a token or in a cloud service, see that it is connected." }
+        foreach ($file in $unsigned) { Assert-Signed $file }
+    }
+    Write-Host "Signed $($unsigned.Count) files: $((($unsigned | ForEach-Object { Split-Path -Leaf $_ }) | Sort-Object) -join ', ')"
+}
+
 $size = (Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ('Staged {0} files, {1:N1} MB, in {2}' -f (Get-ChildItem $stage -Recurse -File).Count, ($size / 1MB), $stage)
 if ($StageOnly) { exit 0 }
@@ -309,12 +395,20 @@ if (-not $InnoSetup -or -not (Test-Path $InnoSetup)) { throw 'ISCC.exe of Inno S
 
 $definitions = @("/DAppVersion=$version", "/DStageDir=$stage", "/DOutputDir=$OutputDir", "/DModelsInclude=$modelsInclude")
 if ($TestFlavor) { $definitions += '/DTestFlavor=1' }
+if ($Sign) {
+    # The compiler signs the uninstaller before it packs it, and the installer at the end, with
+    # the command given here. In it, $q stands for a quotation mark and $p for what the script
+    # of the installer adds: the name to show, and the file.
+    $definitions += '/DSign=1'
+    $definitions += ('/Sutts=$q' + $SignTool + '$q ' + ($signArguments -join ' ') + ' $p')
+}
 & $InnoSetup /Q @definitions (Join-Path $packaging 'windows\installer.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with code $LASTEXITCODE." }
 
 $baseName = if ($TestFlavor) { 'UniversalLocalTTS-test' } else { 'UniversalLocalTTS' }
 $installer = Join-Path $OutputDir "$baseName-$version-windows-x64-setup.exe"
 if (-not (Test-Path $installer)) { throw "Inno Setup did not leave $installer." }
+if ($Sign) { Assert-Signed $installer }
 $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host ('{0}  {1:N1} MB' -f $installer, ((Get-Item $installer).Length / 1MB))
 Write-Host "SHA-256: $hash"
