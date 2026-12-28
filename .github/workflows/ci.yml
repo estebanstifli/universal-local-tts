@@ -101,7 +101,7 @@ jobs:
         if: steps.model.outputs.cache-hit != 'true'
         run: python3 scripts/fetch_model.py --all --models-dir models
 
-      # Qt for the desktop application, which so far exists for Windows only.
+      # Qt for the desktop application, which exists for Windows and for Linux.
       - name: Restore Qt (Windows)
         if: runner.os == 'Windows'
         id: qt
@@ -129,13 +129,31 @@ jobs:
           if ($other) { $env:UTTS_TEST_OTHER_DRIVE = (New-Item -ItemType Directory -Force (Join-Path $other 'utts-other-drive')).FullName }
           ./scripts/build.ps1 -Test -Desktop -AudioCppRoot build/engine -ModelsDir models
 
+      # On Linux the Qt of the system, with what the reader's tests need to run without a
+      # screen (an X server that draws nowhere, a window manager, a notification area), and
+      # what the package and its test need: Speech Dispatcher and a sound system.
+      - name: Install Qt and the test desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config qt6-base-dev qt6-qpa-plugins libqt6sql6-sqlite \
+            libxcb1-dev libxcb-keysyms1-dev libxcb-xtest0-dev \
+            xvfb openbox stalonetray xdotool xclip dbus-x11 \
+            speech-dispatcher pulseaudio pulseaudio-utils sox dpkg-dev desktop-file-utils
+
+      # On Linux this includes utts-reader and its tests, which ctest runs in a virtual desktop
+      # (tests/linux/run-desktop-tests.sh): the shortcuts are typed into that X server and the
+      # selected text is its primary selection.
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
           if [ -d /dev/shm ] && [ "$(df -P /dev/shm | tail -1 | cut -d' ' -f1)" != "$(df -P "${TMPDIR:-/tmp}" | tail -1 | cut -d' ' -f1)" ]; then
             export UTTS_TEST_OTHER_DRIVE=/dev/shm
           fi
-          sh scripts/build.sh --test --audiocpp-root build/engine --models-dir models
+          desktop=""
+          if [ "$RUNNER_OS" = Linux ]; then desktop=--desktop; fi
+          sh scripts/build.sh --test $desktop --audiocpp-root build/engine --models-dir models
 
       # The SAPI 5 engine, built for 64-bit and for 32-bit applications. Its tests drive it
       # through the system's own voice object, with the service built above doing the speaking.
@@ -154,6 +172,28 @@ jobs:
       - name: End-to-end smoke test (Linux, macOS)
         if: runner.os != 'Windows'
         run: sh scripts/smoke.sh --models-dir "$PWD/models"
+
+      # The Debian package: built, then installed, used and removed on this throwaway machine.
+      # The command line speaks through the sound system (a sink that plays nowhere, recorded
+      # and measured), a real Speech Dispatcher speaks through the module the package installed,
+      # the reader is started by its name and reads a file, and after the removal nothing of
+      # the package is left running or on the disk.
+      - name: Build the Debian package (Linux)
+        if: runner.os == 'Linux'
+        run: sh scripts/package-linux.sh --build-dir build/release
+
+      - name: Install, use and remove the package (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sh tests/linux/smoke-package.sh --deb build/release/package/universal-local-tts_*.deb --models-dir "$PWD/models" --user "$USER"
+
+      - name: Keep the Debian package (Linux)
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-package
+          path: build/release/package/universal-local-tts_*.deb
+          if-no-files-found: warn
+          retention-days: 14
 
       # The voices in the system's voice list of this throwaway machine, where the job already
       # runs as administrator: a 64-bit and a 32-bit application find them through SAPI and
