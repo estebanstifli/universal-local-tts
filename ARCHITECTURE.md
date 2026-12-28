@@ -332,9 +332,12 @@ a technical proposal in [docs/proposals/](docs/proposals/) and is not assumed in
 
 Transport: named pipe `\\.\pipe\utts-<user SID>` on Windows; Unix socket at
 `$XDG_RUNTIME_DIR/universal-tts/service.sock` on Linux and at
-`$TMPDIR/universal-tts-<uid>/service.sock` on macOS (it will move to the app group container when
-the extension exists, phase 6). The `UTTS_ENDPOINT` variable overrides it, which is how the tests
-bring up isolated instances.
+`$TMPDIR/universal-tts-<uid>/service.sock` on macOS. The `UTTS_ENDPOINT` variable overrides it,
+which is how the tests bring up isolated instances. On macOS a client can also name an endpoint
+`mach:<service name>`: the same byte stream carried by XPC messages to a Mach service of the
+user's session ([transport_mach.cpp](api/ipc/src/transport_mach.cpp)). The service does not
+listen that way; it is how the one client that runs in a sandbox reaches a relay, described
+under the macOS voices below.
 
 Access is limited to the owning user:
 
@@ -431,14 +434,13 @@ flowchart TB
         B1["spd-say, Orca"] --> B2["speech-dispatcher"] --> B3["sd_utts\n(output module)"]
     end
     subgraph macOS
-        C1["AVSpeechSynthesizer,\nVoiceOver"] --> C2["Audio Unit extension\nAVSpeechSynthesisProviderAudioUnit"]
+        C1["say, AVSpeechSynthesizer,\nVoiceOver"] --> C2["Audio Unit extension\nAVSpeechSynthesisProviderAudioUnit\n(in a sandbox)"] -->|XPC| C3["utts-voices-relay\n(started by launchd)"]
     end
-    A2 & B3 & C2 --> S["utts-service"]
+    A2 & B3 & C3 --> S["utts-service"]
 ```
 
-The Windows and the Linux adapters exist; the macOS one does not. The details and limitations
-of each integration are in [COMPATIBILITY.md](COMPATIBILITY.md) and in
-[docs/research/](docs/research/).
+The three exist. The details and limitations of each integration are in
+[COMPATIBILITY.md](COMPATIBILITY.md) and in [docs/research/](docs/research/).
 
 ### `platform/linux/speechd/` — Speech Dispatcher module
 
@@ -495,6 +497,70 @@ cover the 64-bit and the 32-bit registry views. The program asks the service for
 without elevation, writes a plan to a file, and starts itself elevated to apply it. The elevated
 half takes nothing else from the caller: it computes the paths of the DLLs from its own location,
 checks the size and the shape of the plan, and reports through its exit code.
+
+### `platform/macos/voices/` and `apps/voices-relay/` — the macOS voices
+
+macOS takes voices from a *speech synthesis provider*: an Audio Unit extension inside an
+application, which the system starts in a process of its own whenever something speaks with one
+of its voices, and which it runs in a sandbox
+([docs/research/macos-avspeech.md](docs/research/macos-avspeech.md)). Ours
+([extension.mm](platform/macos/voices/src/extension.mm), Objective-C++) holds no engine and no
+model: it is a client of the SDK, like the other two adapters.
+
+```mermaid
+flowchart LR
+    Y["macOS speech\n(say, VoiceOver, applications)"] -->|"SSML, pulls audio"| E["UniversalTTSVoices.appex\nsandbox"]
+    E -->|"XPC: mach:&lt;group&gt;.relay"| L["utts-voices-relay\nlaunch agent, on demand"]
+    L -->|"the service's socket"| S["utts-service"]
+    R["utts-reader"] -.->|"gives launchd the agent,\nstarts the service"| L
+```
+
+- **The sandbox decides the route.** The extension can open no socket of the user's, no port of
+  the machine (measured: both fail with `EPERM`) and start no program. It can look up a Mach
+  service whose name begins with the identifier of the application group it is signed with. So
+  the SDK is given an endpoint named `mach:<group>.relay`, and the IPC library carries the
+  byte stream of the protocol in XPC messages.
+- **`utts-voices-relay` is the other end** ([main.cpp](apps/voices-relay/main.cpp)): a launch
+  agent of the user that declares that name, which makes launchd start it when the name is
+  first asked for. For each connection it opens one to the service's ordinary socket and
+  passes the frames along in both directions, unread; when the client goes, the service is
+  told at once. It starts the service, the one next to itself, when it is not running. With
+  nobody connected for a minute it ends. It serves a second name, `<group>.relay.running`,
+  through which it never starts the service.
+- **The service knows nothing of this.** The alternative, which Apple documents and other
+  projects use, is a socket in the folder of the application group, where the sandbox does
+  reach. On macOS 15 a program that opens that folder without an entitlement of its
+  developer's team has the user asked for permission, and a service started in the background
+  has nobody to ask. The relay needs no folder and no entitlement, and the service stays the
+  same program on the three systems, with one endpoint.
+- **The reader turns the voices on.** On its first start it writes the agent
+  (`~/Library/LaunchAgents/<bundle id>.voices-relay.plist`, with the two names under
+  `MachServices`) and gives it to launchd; a check box in its settings, or
+  `utts-reader --system-voices off`, takes it away. A copy that was told to keep its things
+  elsewhere (`UTTS_DATA_DIR`, `UTTS_ENDPOINT`) leaves the session alone.
+- **The list of voices** is asked of the service when the system asks for it, through the name
+  that starts nothing, and kept in the extension's own preferences for when the service does
+  not run: looking at the system's voices does not start a service. Only the first time, when
+  there is nothing to show, is the service started for it, after waiting a few seconds for the
+  relay, because the system asks the moment it learns of the extension, which can be before
+  the reader has installed the agent. With the relay gone the extension gives no voices: that
+  is what turning them off means. The reader tells the system that the voices changed
+  (`AVSpeechSynthesisProviderVoice.updateSpeechVoices`) when a model is installed or removed.
+- **Names.** `UTTS <model> <voice>`, as on Windows. macOS lists none of the voices that share
+  a name (measured), so a name that repeats gets its language after it, as the system's own
+  voices have: `UTTS Supertonic 3 (Q8) F1 (English)`. The identifier,
+  `<extension id>.<model>.<voice>`, is what a request brings back.
+- **A request** is SSML. [speech_request.cpp](platform/macos/voices/src/speech_request.cpp),
+  which has nothing of macOS in it and is tested on every system, turns it into stretches of
+  text with their speed and volume, and silences; the percentage macOS writes in `<prosody
+  rate>` is applied as it comes. A thread asks the service for each stretch and queues the
+  audio, converted to the unit's 24 000 Hz when the model speaks at another rate; the system
+  pulls it through the unit's render block, which waits for audio that is on its way instead
+  of handing over silence, since the system takes audio faster than it plays it. A
+  cancellation cancels the request in the service.
+- **Built without Xcode.** The extension is an executable that CMake links with
+  `NSExtensionMain` as its entry point; the packaging script makes the bundle around it and
+  signs it into its sandbox.
 
 ### `apps/desktop/` — the reader
 
@@ -568,6 +634,24 @@ flowchart LR
     minimized when it is closed instead of hidden, so that the program, which goes on waiting
     for its shortcuts, can still be found.
   - It uses the Qt of the system, 6.4 or later (Ubuntu 24.04 has 6.4.2).
+- **On macOS** (the `*_mac.*` files of the same folder):
+  - *Shortcuts*: the system's hot keys (`RegisterEventHotKey`), which need no permission. The
+    system gives one combination to every program that asks for it, unless they ask for it
+    exclusively, which the reader does: only then is a second request refused, and only when
+    the other program asked the same way.
+  - *The selected text*: asked of the focused element of the application in front through the
+    accessibility interface, which changes nothing; an application that does not expose its
+    text is sent Command+C, and the clipboard is put back. Both need the Accessibility
+    permission, and the reader says where to give it.
+  - *Second copies*: the socket and the lock file of the Linux code, in the user's temporary
+    folder.
+  - *Start with the session*: a launch agent in `~/Library/LaunchAgents`, which the user sees
+    and can turn off in the system's settings.
+  - *The floating player* is a panel that does not become the key window. Keeping a click on
+    it from bringing the reader to the front takes a method of the panel that Apple does not
+    document; it is called only where it exists.
+  - *The system's voices*: the launch agent of the relay, above.
+  - It carries its own Qt: see the application bundle, below.
 - **Settings window.** Four short pages. The last one, *Speech engine*, holds nothing of the
   reader's: it shows the service's settings, as the service reports them together with the
   processor, the memory and the graphics cards it sees, and sends changes back with `set_config`.
@@ -612,6 +696,42 @@ package's `prerm` ends the programs that run from it, found by the file each pro
 first the clients, which would start the service again, then the service. The script refuses an
 engine built for this machine only (`--cpu-arch native`) and license notices of another
 audio.cpp commit than the engine's, as the Windows one does. Qt is not in the package.
+
+### `packaging/macos/` — the macOS application
+
+[scripts/package-macos.sh](scripts/package-macos.sh) makes `Universal TTS Reader.app` and a
+disk image from a finished build, by hand: no `macdeployqt`, so that what goes in is a list.
+
+```
+Universal TTS Reader.app/Contents/
+  MacOS/       utts-reader (what the application starts), utts-service, utts, utts-voices-relay,
+               and links to what they read next to themselves
+  Frameworks/  the engine library, and the Qt frameworks the reader asks for
+  PlugIns/     Qt's Cocoa and SQLite plugins; UniversalTTSVoices.appex, the voice extension
+  Resources/   the icon, the catalog, the API description, eSpeak NG's data, the licenses
+```
+
+- The programs keep finding each other the way they do in a build: the service and the
+  clients are in one folder, and what they read next to themselves is reached through links
+  into `Resources`.
+- **Qt is the Qt Project's** ([scripts/install-qt.sh](scripts/install-qt.sh)), whose frameworks
+  name each other relative to the application and bring no other library. The frameworks are
+  found by following what the reader and its two plugins ask for, reduced to the processor
+  the programs were built for, and stripped of their headers.
+- The script requires every library that any file asks for to be in the application or a part
+  of macOS, and writes into the `Info.plist` the oldest macOS all of it was built for (13.3:
+  the engine library and our programs; Qt's own floor is 12).
+- **Signed from the inside out**, ad hoc by default: the libraries, the helper programs, the
+  extension with its sandbox and application group, then the application. `--identity` signs
+  with a Developer ID and the hardened runtime instead; that has not been tried.
+- It refuses an engine built for this machine only and license notices of another audio.cpp
+  commit, as the other two packaging scripts do.
+- **Tests.** [tests/macos/smoke-package.sh](tests/macos/smoke-package.sh) mounts the image,
+  copies the application out and uses it with folders and a service of its own, and checks
+  with `dyld` that every library that gets loaded comes from the application or from macOS.
+  [tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh) is the one test that uses the
+  real places of a user, because macOS runs the extension and starts the relay itself: it is
+  for a machine made for it, and refuses to run where the program is already in use.
 
 ### `packaging/windows/` — the Windows installer
 
@@ -662,14 +782,14 @@ its signature, and nothing of it is kept in the repository.
 ## Repository structure
 
 ```
-apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (utts-reader), sapi-tool/ (utts-sapi)
+apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals), desktop/ (utts-reader), sapi-tool/ (utts-sapi), voices-relay/ (utts-voices-relay, macOS)
 core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform), utts_mp3 and utts_engine_audiocpp
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
-platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine), linux/speechd/ (Speech Dispatcher module)
-tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, linux/, benchmarks/
+platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine), linux/speechd/ (Speech Dispatcher module), macos/voices/ (speech synthesis provider extension), markup/ (the XML helpers the last two share)
+tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, linux/, macos/, benchmarks/
 catalog/     catalog of models and voices
-packaging/   windows/ (the installer), linux/ (what the Debian package adds), licenses/ (notices of what a package carries besides what the build leaves)
+packaging/   windows/ (the installer), linux/ (what the Debian package adds), macos/ (what the application bundle adds), licenses/ (notices of what a package carries besides what the build leaves)
 scripts/     engine build, packaging and utilities
 docs/        research, API, proposals
 third_party/ single-header dependencies and the LAME encoder, with their licenses
@@ -688,10 +808,9 @@ Changes with respect to the structure initially proposed:
   adapters do not drag in the engine.
 - `api/common` contains the management API shared by IPC and REST.
 - The system adapters live under `platform/<system>/` instead of a separate `adapters/`
-  directory: `platform/windows/sapi/` and `platform/linux/speechd/`. The macOS one will join
-  them (phase 6).
-- The reader's own Windows and Linux code is in `apps/desktop/src/platform/`: nothing else
-  uses it.
+  directory: `platform/windows/sapi/`, `platform/linux/speechd/` and `platform/macos/voices/`.
+- The reader's own Windows, Linux and macOS code is in `apps/desktop/src/platform/`: nothing
+  else uses it.
 - The tests of the transports and of the SDK are in `tests/api/`. There is no
   `tests/compatibility/`: what was checked against other programs is in
   [COMPATIBILITY.md](COMPATIBILITY.md), and the scripts that did it are in `scripts/`.
@@ -711,7 +830,7 @@ Changes with respect to the structure initially proposed:
 | miniaudio | Playback in the CLI and in the reader | MIT-0 or public domain |
 | LAME 3.100 (encoder library only) | MP3 output in the service, the CLI and the reader | LGPL-2.0-or-later, linked statically; see [LICENSES.md](LICENSES.md) |
 | The system's HTTP client: WinHTTP, or libcurl loaded at run time | Model downloads | Part of the system; not distributed |
-| Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only); on Linux also Network, and the system's own Qt | Graphical interface, history, the socket between copies | LGPL-3.0, linked dynamically |
+| Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only); on Linux and macOS also Network. On Linux the system's own Qt; on Windows and macOS the Qt Project's, shipped with the program | Graphical interface, history, the socket between copies | LGPL-3.0, linked dynamically |
 | libxcb, libxcb-keysyms (`utts-reader` on Linux) | Shortcuts and the selected text, from the X server | MIT (X11); the system's, not distributed |
 | Microsoft Visual C++ and OpenMP runtime (Windows) | The compiler's libraries | Microsoft's redistribution terms. The installer puts them next to the programs; see the open question in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 
