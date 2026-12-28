@@ -59,6 +59,9 @@ installed.
 
 | What | Windows 10 22H2 (development machine) | Windows Server 2022 **in CI** |
 |---|---|---|
+| Signing, `package-windows.ps1 -Sign`: the programs built here, the uninstaller and the installer, each signature with a time on it | ✅ with Windows PowerShell 5.1 and with PowerShell 7.6, with a certificate issued by Certum. Windows calls every signature valid | ⬜ CI has no certificate, and builds the installer unsigned |
+| A signed installer, installed: the programs and the uninstaller it leaves are signed by the same certificate, and everything else works as with an unsigned one | ✅ of the test identity, with the engine built for AVX2: the unattended test and the wizard's, both shells | ⬜ |
+| The signed installer of a release, run by a person; what Windows SmartScreen says about it | ⬜ verified with `signtool verify`, never run | ⬜ |
 | Building: the staging folder, the check of every imported DLL, the installer | ✅ with Windows PowerShell 5.1 and with PowerShell 7.6; the two give the same installer, byte for byte | ✅ with PowerShell 7 |
 | Unattended, for one user: install into folders with spaces, ñ, é and Japanese letters; a model downloaded; the installed copy speaks; the shortcut in the Start menu starts the installed reader; nothing left running | ✅ | ✅ |
 | The models moved to another folder, and to another drive (D: to C:), by the installed copy | ✅ | ✅ D: to C: |

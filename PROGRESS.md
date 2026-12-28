@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. No published release, no code signing, no packages for Linux or macOS |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is built, signed and waiting to be published. No packages for Linux or macOS |
 
 **Automated tests, latest run:**
 
@@ -373,11 +373,12 @@ MP3, as it was checked:
 
 | Task | Status |
 |---|---|
-| CI | Done: build, tests and end-to-end test on the three platforms on every change, and on Windows the installer built, installed and removed. No releases from tags |
+| CI | Done: build, tests and end-to-end test on the three platforms on every change, and on Windows the installer built, installed and removed. CI does not make releases: it cannot sign, see below |
 | API documentation | Done in phase 1 |
 | Windows installer | **Done**, with caveats: see below |
 | Linux and macOS packages | Not started |
-| Code signing, a published release, checksums published with it | Not started |
+| Code signing | **Done** for Windows: `package-windows.ps1 -Sign` |
+| A published release, with its checksum | 0.1.0 for Windows is built and signed; **not published yet** |
 
 The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 [scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
@@ -396,6 +397,7 @@ that copy and the installer's two tasks.
 | Choosing the models; Kokoro by default | Done | The page lists the four with size and license; the download is the service's own, with its checks. Kokoro and Phonon were downloaded by the installer (275 MB in 10 s), and both then spoke |
 | The service tried once, and nothing left running | Done | After every installation and removal the test looks for processes of the installed copy |
 | Update | Done | Over a running service of that copy: it is stopped, the files replaced, the models untouched |
+| Signing | Done | `package-windows.ps1 -Sign`, with the author's code signing certificate (Certum, kept in its issuer's cloud service and reached through the certificate store) and a time from Certum's server on every signature: the 8 programs and DLLs built here, the uninstaller and the installer. Qt's libraries and Microsoft's runtime keep their publishers' signatures. With Windows PowerShell 5.1 and with PowerShell 7. A signed installer of the test identity, with the engine built for AVX2, passed the unattended test and the wizard's, which found the installed programs and the uninstaller signed by the same certificate and valid. The signed installer of the real identity was verified with `signtool verify` and **has not been run by anyone**. What SmartScreen says about it has not been seen |
 | Removal | Done | Keeps models and settings unless asked; installing again finds the models, also when the settings were deleted; with `/DELETEMODELS /DELETESETTINGS` nothing is left in the three folders, in the Start menu or in Windows' list of programs |
 | Other copies of the program are left alone | Done | Everything the installer asks goes through `utts --own` and `utts-reader --quit --own`; tried by hand from a second copy while the first one's service ran, and in the end-to-end tests |
 | The wizard | Done, **by a script and not by a person** | Every page and message box walked on a hidden desktop, its texts checked and its picture looked at: welcome, licenses, folder, models folder, models, tasks, summary, progress of the download, end; the three questions of the uninstaller |
@@ -410,8 +412,12 @@ Caveats of the installer:
 - **Nobody has installed it the way a user would**: on another computer, on a clean Windows or
   on Windows 11, with the mouse, from a download. The wizard was driven by a script on a desktop
   that is not shown, and the reader was never started from an installed copy.
-- **It is not signed**, so Windows SmartScreen warns before running it, and there is no
-  published release: the installer exists as a build product and as an artifact of CI.
+- **The signed installer of the real identity has not been run**: the tests on the development
+  machine run one of another identity, built from the same files, and CI runs the real one
+  unsigned. What Windows SmartScreen says about it is not known; a certificate like this one
+  does not by itself keep SmartScreen from warning about a program few people have downloaded.
+- **There is no published release yet.** Version 0.1.0 is built and signed; CI cannot make a
+  release, because the key of the certificate is not a file that it could be given.
 - Not tried: a download that stops half way, or a computer with no network; the reader started
   by Windows at sign-in (the entry is checked, in CI, and nobody signed in); removal with the
   system voices registered by a user who is not an administrator, where the uninstaller asks
@@ -435,13 +441,14 @@ Written down on 27 December 2026, with the author of the project, so that none o
   redistributable package on the computer, which costs the installation without an
   administrator where it is missing. Both sides are in
   [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).
-- Sign the installer, or say plainly on the download page that it is not signed and give its
-  SHA-256.
+- ~~Sign the installer.~~ Done on 28 December 2026.
 - Install it by hand on a clean Windows 10 and on Windows 11, start the reader from its
   shortcut, and try what the scripts did not: no network, signing in again with the autostart
   task ticked, removal with the system voices registered from an account that is not an
   administrator.
-- Releases made from tags, with the installer and its checksum attached.
+- Publish the release, with the installer and its SHA-256, and take out of the README the
+  note that says it is not published. A release is made on the author's machine, where the
+  certificate is: the steps are in the README, under *Signing, and making a release*.
 
 **Listening.** The author has heard it once and found it good. Still to be listened to, one by
 one and with a note of what was heard: each of the four models and a sample of their voices; the

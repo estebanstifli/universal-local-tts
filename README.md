@@ -2,22 +2,73 @@
 
 [![CI](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml/badge.svg)](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml)
 
-A local, free-software, cross-platform speech service built on
-[audio.cpp](https://github.com/0xShug0/audio.cpp): a single process per user loads the neural
-models only once and offers them to the whole machine over local IPC, over an OpenAI-compatible
-REST API, to a reader for the text selected in any application and as native operating system
-voices. No telemetry, no accounts, and offline once the models are installed.
+Neural text-to-speech that runs on your own computer, for every program on it. Select text in
+any application, press a shortcut and hear it read with a natural voice; or use the same voices
+from the command line, from an OpenAI-compatible local API, or as Windows system voices. It is
+free software built on [audio.cpp](https://github.com/0xShug0/audio.cpp): no accounts, no
+telemetry, nothing sent anywhere, and offline once a voice model is installed.
 
-> **Status: phases 1 to 4 of 7 finished, and of phase 7 the Windows installer.** What exists and
-> is tested today is the service, the command line, the REST API and the SDK, on Windows and on
-> Linux, and on Windows also the selected-text reader, the SAPI 5 voices and an installer. On
-> macOS the service builds and passes the tests in CI, but nobody has used it on a Mac. **These
-> do not exist yet:** a published release (the installer is built from this repository, or
-> taken from a CI run), the Speech Dispatcher module, the reader for Linux and macOS, the macOS
-> extension and packages for those two systems. **It has been listened to once, by its author,
-> who found that it sounds very good; nobody else has, and no screen reader has been tried.**
-> The details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and
-> with each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
+> **Status: the first version, 0.1.0, is being prepared, for Windows only.** It is not on the
+> [Releases page](https://github.com/estebanstifli/universal-local-tts/releases) yet. What exists and is tested today is the service, the
+> command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
+> selected-text reader, the SAPI 5 voices and the installer. On macOS the service builds and
+> passes the tests in CI, but nobody has used it on a Mac. **These do not exist yet:** the
+> Speech Dispatcher module, the reader for Linux and macOS, the macOS extension and packages
+> for those two systems. **It has been listened to once, by its author, who found that it
+> sounds very good; nobody else has, and no screen reader has been tried. The installer has
+> been installed and removed many times by test scripts, and not yet by a person.** The
+> details are in [PROGRESS.md](PROGRESS.md) and what has been tested on each platform and with
+> each application is in [COMPATIBILITY.md](COMPATIBILITY.md).
+
+## Install on Windows
+
+1. **Download** `UniversalLocalTTS-0.1.0-windows-x64-setup.exe` (36 MB) from the
+   [latest release](https://github.com/estebanstifli/universal-local-tts/releases/latest).
+2. **Run it.** It does not ask for administrator rights.
+3. **Press *Next*** through its pages, or change what they propose: the folder of the program,
+   the folder of the voice models (they are the big part, and can go on any drive), and the
+   voices to download. Kokoro is already ticked: 190 MB, 49 voices in 7 languages.
+4. **Let it download the voices**, and leave *Start the reader* ticked on the last page.
+
+Then select some text in any application and press **Ctrl+Alt+R**.
+
+> Version 0.1.0 is not published yet, so the link of step 1 has nothing to offer. Until it is,
+> the installer is built from this repository ([Building the installer](#building-the-installer))
+> or taken, unsigned, from the `windows-installer` artifact of a
+> [CI run](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml).
+
+What it needs: 64-bit Windows 10, version 1809 or later; a processor with AVX2, which Intel's
+Core processors have had since 2013 and AMD's Ryzen from the start; and 75 MB for the program
+besides the models. No graphics card is needed. It was made and tried on Windows 10: nobody has
+tried it on Windows 11 yet.
+
+The installer and the programs of a release are signed. Windows SmartScreen may still show
+*Windows protected your PC* for a program that few people have downloaded so far: *More info*
+shows who signed it, and *Run anyway* starts it. Each release also gives the SHA-256 of its
+installer.
+
+To update, run a newer installer: the voices and the settings stay. To remove it, use Windows'
+list of installed programs: it asks whether to delete the voices and the settings as well, and
+keeps them unless you say so. [The installer in detail](#the-installer-in-detail) has the rest:
+what each page does, installing without questions, and installing for all users.
+
+## Use it
+
+- **Read what is selected:** select text anywhere and press **Ctrl+Alt+R**. While it reads,
+  **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops.
+- **The reader** lives in the notification area, next to the clock. Its window also reads the
+  clipboard and text files, and saves them as MP3 or WAV.
+- **More voices:** *Tools > Models* (Ctrl+M) lists the models of the catalog, with their size
+  and license, and downloads or deletes them. The same window moves them to another folder.
+- **Voice, speed and shortcuts:** *Settings*, from the icon in the notification area.
+- **From a terminal**, in the folder of the program: `.\utts speak "Hello."`,
+  `.\utts speak "To a file." --no-play -o hello.mp3`, `.\utts voices`.
+- **From your own programs:** the service answers OpenAI's `POST /v1/audio/speech` on
+  `http://127.0.0.1:7701`; see [From other programs](#from-other-programs).
+- **As Windows voices**, for programs that use SAPI 5: see
+  [System voices](#system-voices-sapi-5-windows). That step needs an administrator.
+
+More about the reader is in [The reader](#the-reader-windows).
 
 ## What it does today
 
@@ -63,15 +114,9 @@ voices. No telemetry, no accounts, and offline once the models are installed.
 [BENCHMARKS.md](BENCHMARKS.md). They say how fast a model is, not how good it sounds: the models have
 not been listened to one by one.
 
-## Install on Windows
+## The installer in detail
 
-**There is no published release yet.** The installer,
-`UniversalLocalTTS-<version>-windows-x64-setup.exe` (about 36 MB, without the models), is built
-by [continuous integration](#continuous-integration) on every change and kept with the run for
-14 days, as the `windows-installer` artifact; or [build it yourself](#building-the-installer).
-It is **not signed**: Windows SmartScreen warns about it before it lets it run, and the SHA-256
-that the build prints is the only way to tell that a copy is the one that was built. It needs
-64-bit Windows 10 version 1809 or later, and a processor with AVX2 when it comes from CI.
+`UniversalLocalTTS-<version>-windows-x64-setup.exe` holds the programs and no voice model.
 
 What it does:
 
@@ -129,45 +174,9 @@ register them itself.
 The installer is in English only. What was checked, and where, is in
 [COMPATIBILITY.md](COMPATIBILITY.md#the-windows-installer).
 
-### Building the installer
+## Build it on Windows
 
-After the steps of the next section, with the engine built for processors other than this
-one's, the reader and the system voices:
-
-```powershell
-.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2
-.\scripts\install-qt.ps1
-.\scripts\build.ps1 -Desktop -Sapi
-.\scripts\install-innosetup.ps1      # Inno Setup 6.7.4 into build\tools\innosetup, once
-.\scripts\package-windows.ps1        # build\package\UniversalLocalTTS-<version>-windows-x64-setup.exe
-```
-
-`package-windows.ps1` copies into a staging folder exactly what gets installed, reads the
-import tables of every program and DLL to check that each DLL they load is either in the
-package or a part of Windows, puts the Visual C++ runtime next to the programs, and refuses an
-engine built for this machine's processor only or for a graphics card. Inno Setup is
-downloaded from its project's releases and checked against a pinned SHA-256 and its signature
-before it is run.
-
-Two tests install what was built, into folders of their own and with a service on its own port,
-without touching a copy of the program that the machine already has:
-`tests\packaging\install-silently.ps1` installs, speaks, moves the models, updates and removes
-without questions, and `tests\packaging\drive-installer.ps1` goes through the wizard and the
-uninstaller page by page on a second Windows desktop that nobody sees, and keeps a picture of
-every page; with `-SkipDownload` it presses the button that skips the download, and with
-`-FailDownload` it lets a download fail. Both refuse to start where the installer's own product
-is installed, which they would update and then remove: `package-windows.ps1 -TestFlavor` builds
-an installer with another name and identity, for a machine where the program is in use.
-
-`install-silently.ps1 -Tasks -AllUsers` goes on to what cannot stay inside those folders: the
-desktop shortcut and the start at sign-in, and an installation for all users with its voices
-in the system's voice list. The first writes to the desktop and the registry of whoever runs
-it and the second needs an administrator, so they are for a machine that is thrown away
-afterwards; it is what CI runs.
-
-## Try it on Windows
-
-This is the way from the source code. Requirements: 64-bit Windows 10 or 11, Visual Studio
+From the source code. Requirements: 64-bit Windows 10 or 11, Visual Studio
 2022 Build Tools with the C++ workload, CMake 3.21 or later and Git. Python 3 is needed only
 for the reader, to download Qt.
 
@@ -234,6 +243,8 @@ environment leaves it on.
 
 ### The reader (Windows)
 
+The installer brings it. From the source code:
+
 ```powershell
 .\scripts\install-qt.ps1            # Qt 6.8.3 (275 MB) into build\tools\qt, once
 .\scripts\build.ps1 -Desktop -Test
@@ -275,6 +286,9 @@ A second `utts-reader` hands its command line to the one that is running:
 
 ### System voices, SAPI 5 (Windows)
 
+`utts-sapi.exe` is in the folder of the program; the first line is for a build from the source
+code.
+
 ```powershell
 .\scripts\build.ps1 -Sapi           # utts-sapi64.dll and utts-sapi32.dll, next to the service
 cd build\release\bin
@@ -300,7 +314,7 @@ $speaker.Speak('Hello from a local neural voice.')
   build folder, anyone who can replace those files gets to run code in every program that loads
   the voice, including programs running as administrator. `utts-sapi` warns about it before it
   asks for administrator rights. Register from a folder only administrators can write to: that
-  is where the installer puts the program [with `/ALLUSERS`](#install-on-windows).
+  is where the installer puts the program [with `/ALLUSERS`](#the-installer-in-detail).
 - The engine DLLs contain no model: they ask the service, which they start when it is not
   running. The first sentence after a while waits for the model to load.
 - These voices are for SAPI 5 programs. The newer Windows speech system (OneCore), which is
@@ -329,6 +343,64 @@ with client.audio.speech.with_streaming_response.create(
 
 There are complete examples in curl, Python, JavaScript, PowerShell and C++ in
 [docs/api/examples/](docs/api/examples/), and for the native SDK in [sdk/examples/](sdk/examples/).
+
+### Building the installer
+
+After the steps above, with the engine built for processors other than this one's, the
+reader and the system voices:
+
+```powershell
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2
+.\scripts\install-qt.ps1
+.\scripts\build.ps1 -Desktop -Sapi
+.\scripts\install-innosetup.ps1      # Inno Setup 6.7.4 into build\tools\innosetup, once
+.\scripts\package-windows.ps1        # build\package\UniversalLocalTTS-<version>-windows-x64-setup.exe
+```
+
+`package-windows.ps1` copies into a staging folder exactly what gets installed, reads the
+import tables of every program and DLL to check that each DLL they load is either in the
+package or a part of Windows, puts the Visual C++ runtime next to the programs, and refuses an
+engine built for this machine's processor only or for a graphics card. Inno Setup is
+downloaded from its project's releases and checked against a pinned SHA-256 and its signature
+before it is run.
+
+Two tests install what was built, into folders of their own and with a service on its own port,
+without touching a copy of the program that the machine already has:
+`tests\packaging\install-silently.ps1` installs, speaks, moves the models, updates and removes
+without questions, and `tests\packaging\drive-installer.ps1` goes through the wizard and the
+uninstaller page by page on a second Windows desktop that nobody sees, and keeps a picture of
+every page; with `-SkipDownload` it presses the button that skips the download, and with
+`-FailDownload` it lets a download fail. Both refuse to start where the installer's own product
+is installed, which they would update and then remove: `package-windows.ps1 -TestFlavor` builds
+an installer with another name and identity, for a machine where the program is in use.
+
+`install-silently.ps1 -Tasks -AllUsers` goes on to what cannot stay inside those folders: the
+desktop shortcut and the start at sign-in, and an installation for all users with its voices
+in the system's voice list. The first writes to the desktop and the registry of whoever runs
+it and the second needs an administrator, so they are for a machine that is thrown away
+afterwards; it is what CI runs.
+
+### Signing, and making a release
+
+```powershell
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2 -OutDir build\audiocpp-avx2
+.\scripts\build.ps1 -BuildDir build\pkg -Desktop -Sapi -AudioCppRoot build\audiocpp-avx2
+.\scripts\package-windows.ps1 -BinDir build\pkg\bin -OutputDir build\pkg\package -Sign
+```
+
+`-Sign` signs with the code signing certificate of the user's certificate store
+(`-SignThumbprint` chooses among several): every program and DLL of the package that does not
+come signed by its own publisher, which is what was built here, the engine among it; then the
+uninstaller and the installer, through Inno Setup. Qt's libraries and Microsoft's runtime keep
+the signatures they come with. Each signature carries a time from an RFC 3161 server
+(`-TimestampUrl`, Certum's by default), which keeps it valid after the certificate expires. The
+script checks every signature it made, and `install-silently.ps1`, given a signed installer,
+checks that the installed programs and the uninstaller are signed by the same certificate.
+
+The key of such a certificate is on a token or in its issuer's cloud service, and not in a file
+that could be handed to CI. So a release is not made by CI: it is built and signed on its
+publisher's machine, from a commit that CI has passed, and published with the SHA-256 that the
+script prints. What CI builds, tests and keeps with each run is the same installer, unsigned.
 
 ## Try it on Linux
 
@@ -371,8 +443,8 @@ It then builds the installer and, on that throwaway machine, installs it, uses i
 it. Without questions: with the models moved to another drive, with the desktop shortcut and
 the start at sign-in, and for all users, with the voices of that copy in the system's voice
 list. And through the wizard page by page: to the end, with the download skipped, and with a
-download that fails. The installer and the pictures of the wizard's pages are kept with the
-run for 14 days.
+download that fails. The installer, which CI cannot sign, and the pictures of the wizard's pages
+are kept with the run for 14 days.
 
 The tests of the reader open small windows, type a key combination no keyboard has
 (Ctrl+Alt+F22) and borrow the clipboard for an instant, putting it back. They play into a silent

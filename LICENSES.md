@@ -103,8 +103,7 @@ The installer does not ask anybody to accept anything: the GPL does not require 
 receive or run a program, and the models' licenses are shown where a model is chosen.
 
 **Not done:** the full texts of the licenses of the third-party code inside Qt are not
-reproduced one by one; Qt's document names them by their SPDX identifiers. The installer
-itself is not signed.
+reproduced one by one; Qt's document names them by their SPDX identifiers.
 
 ### The Visual C++ runtime next to GPL programs: an open question
 

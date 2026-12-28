@@ -563,6 +563,12 @@ its signature, and nothing of it is kept in the repository.
   packaging, not the user. It also refuses an engine built for the local processor only or for
   a graphics card, an engine from another audio.cpp commit than the license notices are for,
   and a package with a license missing.
+- **Signed where the certificate is.** `package-windows.ps1 -Sign` signs the files built
+  here, and has Inno Setup sign the uninstaller and the installer, with a code signing
+  certificate of the user's certificate store; files that come signed by their publisher are
+  left as they are. The key of such a certificate lives on a token or in its issuer's cloud
+  service, so CI cannot sign: CI builds and tests the installer unsigned on every change, and
+  a release is built and signed on its publisher's machine.
 - **Per-user by default.** The installer needs no administrator rights; `/ALLUSERS` is the
   exception and then installs the programs and nothing else, because it runs as an
   administrator who may not be the person who will use them.
