@@ -14,8 +14,10 @@ telemetry, nothing sent anywhere, and offline once a voice model is installed.
 > both; on Windows the SAPI 5 voices and the installer; and on Linux a Speech Dispatcher module
 > and a Debian package, **which have only been run in a container, on a desktop that draws
 > nowhere: nobody has used them on a real Linux desktop yet**, and no Linux package is
-> published. On macOS the service builds and passes the tests in CI, but nobody has used it on
-> a Mac; the reader and the system voices do not exist there. **It has been listened to once,
+> published. On macOS there are the reader, the voices in the system's own voice list and an
+> application in a disk image, **which have only been run on a CI runner: there is no Mac
+> here, nobody has used them on one, and the application is not signed with a Developer ID,
+> not notarized and not published**. **It has been listened to once,
 > by its author, on Windows, who found that it sounds very good; nobody else has, and no screen
 > reader has been tried. The installer has been installed and removed many times by test
 > scripts, and by hand by its author only.** The
@@ -92,17 +94,20 @@ More about the reader is in [The reader](#the-reader-windows).
 - **REST API** on `127.0.0.1:7701`, compatible with OpenAI's `POST /v1/audio/speech`, with
   checks against requests forged from the browser. See [docs/api/](docs/api/README.md).
 - **Native SDK** in C, with a header-only C++ wrapper. See [sdk/](sdk/).
-- **`utts-reader`** (Windows, and Linux in a container so far): select text in any
+- **`utts-reader`** (Windows; Linux in a container and macOS on a CI runner so far): select text in any
   application, press a shortcut and hear it. It lives in the notification area, follows the
   reading sentence by sentence in a small floating player that never takes the keyboard, and
   also reads the clipboard and text files and saves them as MP3 or WAV. See
-  [The reader](#the-reader-windows) and [Linux](#linux).
+  [The reader](#the-reader-windows), [Linux](#linux) and [macOS](#macos).
 - **SAPI 5 voices** (Windows): every installed voice of the service can be registered as a
   system voice for programs that use SAPI 5 or `System.Speech`, 64-bit and 32-bit. See
   [System voices](#system-voices-sapi-5-windows).
 - **Speech Dispatcher voices** (Linux, in a container so far): a module that gives the
   installed voices to `spd-say`, Orca and the programs that speak through Speech Dispatcher,
   and a Debian package that installs it with the rest. See [Linux](#linux).
+- **macOS voices** (on a CI runner so far): the installed voices appear among the voices of
+  the system, for `say`, VoiceOver, Spoken Content and the applications that speak with the
+  system's voices; only `say` has been tried. See [macOS](#macos).
 - **Four models to choose from**, all small enough for a CPU. Kokoro is the default; the others
   are downloaded with `utts pull <model>` or from the reader.
 
@@ -286,6 +291,7 @@ A second `utts-reader` hands its command line to the one that is running:
 | `--pause`, `--stop`, `--quit` | Pause or resume, stop, close the reader |
 | `--quit --own` | Close the reader only when it is the copy in this folder; what the installer asks before it replaces the program |
 | `--data-dir <dir>` | Keep the settings and the history somewhere else; a copy per folder |
+| `--system-voices on`, `--system-voices off` | macOS: offer the voices to the system, or stop offering them; the check box of the settings |
 
 ### System voices, SAPI 5 (Windows)
 
@@ -505,11 +511,87 @@ the reader took. `--stop` ends the desktop.
 
 ## macOS
 
-The same scripts used on Linux build the engine and the project on macOS. On the GitHub Actions
-`macos-15` (arm64) runner the three test suites pass, with real Kokoro synthesis, and
-`scripts/smoke.sh` starts the service and synthesizes through the command line and through REST.
-**Nobody has used it on a real Mac:** no audio has been played and nothing on the desktop side has
-been tested. The engine is built without Metal.
+**All of this has only been run on a CI runner** (GitHub's `macos-15`: macOS 15.8.3 on an Apple
+processor), by scripts. There is no Mac here: nobody has used it on one, and nothing was heard.
+The application is signed ad hoc, not with a Developer ID, and is not notarized, so it is not
+published; it can be built.
+
+### What there is
+
+- **The reader**, with the same windows as on Windows. The shortcut is one of the system's hot
+  keys. The selected text is asked of the application in front through the accessibility
+  interface, which changes nothing; an application that does not expose its text is sent
+  Command+C, and the clipboard is put back. Both need the **Accessibility** permission
+  (System Settings > Privacy & Security > Accessibility), and the reader says so when it has
+  not been given.
+- **The voices in the system's voice list.** The application carries a speech synthesis
+  extension, and the first time the reader is opened it gives the system a small program
+  (`utts-voices-relay`, a launch agent that the system starts when a voice is used and at no
+  other time) through which that extension reaches the service. From then on the voices of
+  the installed models are voices of the Mac, also with the reader closed; speaking with one
+  starts the service. They are named `UTTS <model> <voice>`, with the language after the name
+  when several voices share it: `UTTS Kokoro 82M (Q8) Dora (Spanish (Spain))`.
+
+  ```sh
+  say -v '?' | grep '^UTTS'
+  say -v "UTTS Kokoro 82M (Q8) Alloy" "Hello from the system's own speech."
+  ```
+
+  *Settings > Offer the voices to macOS and its applications* turns them off, and so does
+  `utts-reader --system-voices off`; do that before throwing the application away, or the
+  agent's file stays in `~/Library/LaunchAgents`. Only `say` has been tried: VoiceOver, Spoken
+  Content and other applications have not.
+- **`Universal TTS Reader.app`**, in a disk image: the reader, the service, `utts`, the engine
+  library and the parts of Qt the reader uses, for Apple processors and macOS 13.3 or later.
+  `utts` is inside it: `"/Applications/Universal TTS Reader.app/Contents/MacOS/utts"`.
+
+What was run, and what was not, is in [PROGRESS.md](PROGRESS.md#phase-6--macos) and
+[COMPATIBILITY.md](COMPATIBILITY.md).
+
+### Build it and make the application
+
+With Xcode's command line tools, CMake 3.21 or later and Python 3 for the script that
+downloads Qt (`python3` has to be one that aqtinstall 3.3 has packages for: 3.12 is, the
+newest may not be):
+
+```sh
+git clone https://github.com/0xShug0/audio.cpp ../audio.cpp
+sh scripts/build-audiocpp.sh --source ../audio.cpp --cpu-arch baseline   # the engine, once
+sh scripts/install-qt.sh                                                 # Qt 6.8.3, from the Qt Project
+CMAKE_PREFIX_PATH="$PWD/build/tools/qt/6.8.3/macos" sh scripts/build.sh --desktop
+sh scripts/package-macos.sh --build-dir build/release                    # the application and its .dmg
+
+open build/release/package/UniversalLocalTTS-*.dmg    # drag the application to Applications, open it
+"/Applications/Universal TTS Reader.app/Contents/MacOS/utts" pull         # Kokoro, 190 MB
+```
+
+An application built this way is signed ad hoc. On the Mac that built it, it opens; one
+downloaded from somewhere else is refused by Gatekeeper until it is allowed by hand in
+*System Settings > Privacy & Security*, which has not been tried here. An ad hoc signature
+is a new one in each build, so macOS asks for the Accessibility permission again after each.
+`package-macos.sh --identity "Developer ID Application: ..." --app-group <team id>.<name>`
+signs with a certificate instead; that has never been run. The engine runs on the processor:
+the Metal backend of audio.cpp is not built.
+
+Without the reader and the application, `sh scripts/build.sh` needs no Qt, and
+`sh scripts/build.sh --no-service --test` builds and tests everything that does not need the
+engine. The programs are then in `build/release/bin`.
+
+### Test it
+
+On a Mac you use, only the first of these: it keeps its settings and models in folders of its
+own, talks to a service of its own and plays nothing. It does open its copy of the reader for
+a moment, asks System Events about it (macOS may ask whether the terminal may do that), and
+macOS learns of the extension of that copy until the test tells it to forget it, at the end.
+
+```sh
+sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir <folder with the models>
+```
+
+[tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh) is for a machine made for tests,
+which is what `--throwaway-machine` says: it puts the application in `/Applications`, uses the
+real settings folder and launch agents of the user, and speaks through the system's voices
+with `say`. It refuses to run where the program is already installed. CI runs both.
 
 ## Continuous integration
 
@@ -519,10 +601,13 @@ service, which builds audio.cpp, downloads Kokoro, runs the real-audio tests and
 end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, which also work
 locally). On Windows it also builds the reader and the SAPI 5 engine, runs their tests, registers
 the voices in the system's list of the runner and speaks through them (`scripts/smoke-sapi.ps1`).
-On Linux it is set up to build the reader, run its tests in a virtual desktop, build the Debian
-package and install, use and remove it; **those Linux steps were written after the last run
-and have not run on GitHub yet**, only in a local container.
-It then builds the installer and, on that throwaway machine, installs it, uses it and removes
+On Linux it builds the reader, runs its tests in a virtual desktop, builds the Debian package
+and installs, uses and removes it. On macOS it builds the reader with the Qt of the Qt
+Project, runs its tests on the desktop of the runner, builds the application and its disk
+image, puts the application in `/Applications` and speaks through the system's voices
+(`tests/macos/smoke-voices.sh`), and uses the application from its disk image
+(`tests/macos/smoke-package.sh`); the disk image is kept with the run for 14 days.
+On Windows it then builds the installer and, on that throwaway machine, installs it, uses it and removes
 it. Without questions: with the models moved to another drive, with the desktop shortcut and
 the start at sign-in, and for all users, with the voices of that copy in the system's voice
 list. And through the wizard page by page: to the end, with the download skipped, and with a
