@@ -32,6 +32,9 @@ target_link_libraries(utts_api_tests PRIVATE
 if(MSVC)
     target_compile_options(utts_api_tests PRIVATE /bigobj)
 endif()
+if(APPLE)
+    target_sources(utts_api_tests PRIVATE api/test_mach.cpp)
+endif()
 add_test(NAME api COMMAND utts_api_tests)
 set_tests_properties(api PROPERTIES TIMEOUT 300)
 

@@ -10,6 +10,10 @@ if(WIN32)
 else()
     target_sources(utts_ipc PRIVATE src/transport_posix.cpp)
 endif()
+if(APPLE)
+    # Byte streams over XPC, for the voice extension, which runs in a sandbox.
+    target_sources(utts_ipc PRIVATE src/transport_mach.cpp)
+endif()
 target_include_directories(utts_ipc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(utts_ipc
     PUBLIC utts_common utts_json Threads::Threads

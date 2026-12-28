@@ -1,6 +1,9 @@
 #ifndef _WIN32
 
 #include "utts/ipc/transport.h"
+#if defined(__APPLE__)
+#include "utts/ipc/transport_mach.h"
+#endif
 
 #include <fcntl.h>
 #include <poll.h>
@@ -237,8 +240,16 @@ private:
 std::string default_endpoint() {
     if (const char * override_path = std::getenv("UTTS_ENDPOINT"); override_path && *override_path) return override_path;
 #if defined(__APPLE__)
+    // The temporary folder of the user: TMPDIR, which every program of a session is started
+    // with, and when one was started without it, the folder the system keeps for the user,
+    // which is the same one.
     const char * base = std::getenv("TMPDIR");
-    std::string directory = base && *base ? base : "/tmp";
+    std::string directory = base && *base ? base : "";
+    if (directory.empty()) {
+        char known[1024];
+        const size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, known, sizeof(known));
+        directory = length > 0 && length <= sizeof(known) ? known : "/tmp";
+    }
     while (directory.size() > 1 && directory.back() == '/') directory.pop_back();
     return directory + "/universal-tts-" + std::to_string(geteuid()) + "/service.sock";
 #else
@@ -252,6 +263,12 @@ std::string default_endpoint() {
 std::unique_ptr<Listener> listen(const std::string & endpoint) { return std::make_unique<SocketListener>(endpoint); }
 
 std::unique_ptr<Stream> connect(const std::string & endpoint, int timeout_ms) {
+#if defined(__APPLE__)
+    // A Mach service of the session, for the one client that can reach nothing else.
+    if (endpoint.rfind(kMachEndpointPrefix, 0) == 0) {
+        return connect_mach(endpoint.substr(std::char_traits<char>::length(kMachEndpointPrefix)), timeout_ms);
+    }
+#endif
     const sockaddr_un address = make_address(endpoint);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(timeout_ms, 0));
     for (;;) {
