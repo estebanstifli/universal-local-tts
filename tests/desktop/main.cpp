@@ -1,7 +1,7 @@
-// Tests of the desktop application: its storage, the pieces that talk to Windows, the reader
+// Tests of the desktop application: its storage, the pieces that talk to the system, the reader
 // against the real service, and the application object with its windows.
 //
-//   UTTS_TEST_SERVICE      path of utts-service.exe
+//   UTTS_TEST_SERVICE      path of the utts-service program
 //   UTTS_TEST_MODELS_DIR   models directory with the default model
 //
 // Without them the tests that read aloud are skipped; with them, not being able to run those is
@@ -17,14 +17,22 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QProcess>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 #include <cstdio>
 #include <memory>
 #include <vector>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <csignal>
+#include <sys/prctl.h>
+#include <unistd.h>
+#endif
 
 #include "support.h"
 #include "utts.h"
@@ -34,13 +42,51 @@ namespace desktoptest {
 namespace {
 
 Environment g_environment;
-HANDLE g_service = nullptr;
 std::vector<std::unique_ptr<QTemporaryDir>> g_directories;
 
-std::wstring g_program;
-std::wstring g_endpoint;
-std::wstring g_models;
-std::wstring g_config;
+QString g_program;
+QString g_endpoint;
+QString g_models;
+QString g_config;
+
+// The command line of the private service. Never the configuration of the user: a test that
+// changes settings would write into it.
+QStringList service_arguments(const QString & models, const QStringList & arguments) {
+    QStringList all = {QStringLiteral("--endpoint"), g_endpoint, QStringLiteral("--no-rest"), QStringLiteral("--models-dir"), models};
+    if (!arguments.contains(QStringLiteral("--config"))) all << QStringLiteral("--config") << g_config;
+    return all + arguments;
+}
+
+bool came_up() {
+    utts_connect_options options;
+    utts_connect_options_init(&options);
+    options.client_name = "desktop-tests";
+    options.autostart = 0;
+    options.timeout_ms = 20000;
+    utts_client * client = nullptr;
+    if (utts_connect(&options, &client) != UTTS_OK) {
+        g_environment.reason = std::string("the service did not come up: ") + utts_last_error(nullptr);
+        return false;
+    }
+    utts_disconnect(client);
+    return true;
+}
+
+void ask_to_shut_down() {
+    utts_connect_options options;
+    utts_connect_options_init(&options);
+    options.autostart = 0;
+    utts_client * client = nullptr;
+    if (utts_connect(&options, &client) == UTTS_OK) {
+        char * answer = nullptr;
+        utts_call_json(client, "shutdown", nullptr, &answer);
+        utts_string_free(answer);
+        utts_disconnect(client);
+    }
+}
+
+#ifdef Q_OS_WIN
+HANDLE g_service = nullptr;
 
 // The service goes away with this process even when a test crashes: both are in a job that ends
 // its processes when the last handle to it is closed.
@@ -57,17 +103,16 @@ HANDLE job() {
     return handle;
 }
 
-bool launch(const std::wstring & models, const QStringList & arguments = {}) {
+bool launch(const QString & models, const QStringList & arguments = {}) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    std::wstring command = L"\"" + g_program + L"\" --endpoint " + g_endpoint + L" --no-rest --models-dir \"" + models + L"\"";
-    // Never the configuration of the user: a test that changes settings would write into it.
-    if (!arguments.contains(QStringLiteral("--config"))) command += L" --config \"" + g_config + L"\"";
-    for (const QString & option : arguments) {
+    const std::wstring program = QDir::toNativeSeparators(g_program).toStdWString();
+    std::wstring command = L"\"" + program + L"\"";
+    for (const QString & option : service_arguments(QDir::toNativeSeparators(models), arguments)) {
         command += option.startsWith(QLatin1String("--")) ? L" " + option.toStdWString() : L" \"" + option.toStdWString() + L"\"";
     }
-    if (!CreateProcessW(g_program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
                         nullptr, &startup, &process)) {
         g_environment.reason = "cannot start the service (error " + std::to_string(GetLastError()) + ")";
         return false;
@@ -76,37 +121,50 @@ bool launch(const std::wstring & models, const QStringList & arguments = {}) {
     ResumeThread(process.hThread);
     CloseHandle(process.hThread);
     g_service = process.hProcess;
-
-    utts_connect_options options;
-    utts_connect_options_init(&options);
-    options.client_name = "desktop-tests";
-    options.autostart = 0;
-    options.timeout_ms = 20000;
-    utts_client * client = nullptr;
-    if (utts_connect(&options, &client) != UTTS_OK) {
-        g_environment.reason = std::string("the service did not come up: ") + utts_last_error(nullptr);
-        return false;
-    }
-    utts_disconnect(client);
-    return true;
+    return came_up();
 }
 
 void shut_down() {
     if (!g_service) return;
-    utts_connect_options options;
-    utts_connect_options_init(&options);
-    options.autostart = 0;
-    utts_client * client = nullptr;
-    if (utts_connect(&options, &client) == UTTS_OK) {
-        char * answer = nullptr;
-        utts_call_json(client, "shutdown", nullptr, &answer);
-        utts_string_free(answer);
-        utts_disconnect(client);
-    }
+    ask_to_shut_down();
     if (WaitForSingleObject(g_service, 10000) != WAIT_OBJECT_0) TerminateProcess(g_service, 1);
     CloseHandle(g_service);
     g_service = nullptr;
 }
+
+void set_environment(const char * name, const QString & value) { SetEnvironmentVariableW(QString::fromLatin1(name).toStdWString().c_str(), value.toStdWString().c_str()); }
+qint64 process_id() { return static_cast<qint64>(GetCurrentProcessId()); }
+#else
+std::unique_ptr<QProcess> g_service;
+
+bool launch(const QString & models, const QStringList & arguments = {}) {
+    g_service = std::make_unique<QProcess>();
+    // The service goes away with this process even when a test crashes: the kernel ends it
+    // when its parent dies.
+    g_service->setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
+    g_service->setProcessChannelMode(QProcess::ForwardedChannels);
+    g_service->start(g_program, service_arguments(models, arguments));
+    if (!g_service->waitForStarted(10000)) {
+        g_environment.reason = "cannot start the service (" + g_service->errorString().toStdString() + ")";
+        g_service.reset();
+        return false;
+    }
+    return came_up();
+}
+
+void shut_down() {
+    if (!g_service) return;
+    ask_to_shut_down();
+    if (!g_service->waitForFinished(10000)) {
+        g_service->kill();
+        g_service->waitForFinished(5000);
+    }
+    g_service.reset();
+}
+
+void set_environment(const char * name, const QString & value) { qputenv(name, value.toLocal8Bit()); }
+qint64 process_id() { return static_cast<qint64>(getpid()); }
+#endif
 
 void set_up() {
     const QByteArray service = qgetenv("UTTS_TEST_SERVICE");
@@ -114,17 +172,16 @@ void set_up() {
     if (service.isEmpty() || models.isEmpty()) {
         g_environment.reason = "UTTS_TEST_SERVICE and UTTS_TEST_MODELS_DIR are not set";
         // Nothing here may reach, or start, the service the user really runs.
-        SetEnvironmentVariableW(L"UTTS_ENDPOINT", (L"utts-desktop-test-none-" + std::to_wstring(GetCurrentProcessId())).c_str());
+        set_environment("UTTS_ENDPOINT", QStringLiteral("utts-desktop-test-none-%1").arg(process_id()));
         return;
     }
     g_environment.requested = true;
 
     // A private service: the reader finds it through UTTS_ENDPOINT.
-    const std::wstring endpoint = L"utts-desktop-test-" + std::to_wstring(GetCurrentProcessId());
-    SetEnvironmentVariableW(L"UTTS_ENDPOINT", endpoint.c_str());
-    g_program = QString::fromLocal8Bit(service).toStdWString();
-    g_endpoint = endpoint;
-    g_models = QString::fromLocal8Bit(models).toStdWString();
+    g_endpoint = QStringLiteral("utts-desktop-test-%1").arg(process_id());
+    set_environment("UTTS_ENDPOINT", g_endpoint);
+    g_program = QString::fromLocal8Bit(service);
+    g_models = QString::fromLocal8Bit(models);
     const QString config = QDir(temp_dir()).filePath(QStringLiteral("config.json"));
     QFile config_file(config);
     if (!config_file.open(QIODevice::WriteOnly) || config_file.write("{}") != 2) {
@@ -132,7 +189,7 @@ void set_up() {
         return;
     }
     config_file.close();
-    g_config = QDir::toNativeSeparators(config).toStdWString();
+    g_config = QDir::toNativeSeparators(config);
     g_environment.available = launch(g_models);
 }
 
@@ -151,7 +208,7 @@ bool wait_until(const std::function<bool()> & done, int timeout_ms) {
     while (!done()) {
         if (timer.elapsed() > timeout_ms) return false;
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        Sleep(2);
+        QThread::msleep(2);
     }
     return true;
 }
@@ -165,6 +222,7 @@ QString temp_dir() {
     return g_directories.back()->path();
 }
 
+#ifdef Q_OS_WIN
 Foreground::Foreground(quintptr window) : window_(window), previous_(reinterpret_cast<quintptr>(GetForegroundWindow())) {
     const HWND target = reinterpret_cast<HWND>(window);
     SetForegroundWindow(target);
@@ -178,10 +236,17 @@ Foreground::~Foreground() {
 
 bool Foreground::held() const { return GetForegroundWindow() == reinterpret_cast<HWND>(window_); }
 
+#else
+// The test desktop has no user at work in it: nothing to ask and nothing to give back.
+Foreground::Foreground(quintptr window) : window_(window) {}
+Foreground::~Foreground() = default;
+bool Foreground::held() const { return true; }
+#endif
+
 void stop_service() { shut_down(); }
 
 bool start_service(const QString & models_dir, const QStringList & options) {
-    return launch(models_dir.isEmpty() ? g_models : QDir::toNativeSeparators(models_dir).toStdWString(), options);
+    return launch(models_dir.isEmpty() ? g_models : models_dir, options);
 }
 
 }  // namespace desktoptest
@@ -195,9 +260,11 @@ int main(int argc, char ** argv) {
     QApplication::setQuitOnLastWindowClosed(false);
 
     // Not a test run: a look at how the selection of the program in front is captured.
+#ifdef Q_OS_WIN
     if (QCoreApplication::arguments().contains(QStringLiteral("--probe-selection"))) {
         return desktoptest::run_probe(QCoreApplication::arguments());
     }
+#endif
 
     desktoptest::set_up();
     const desktoptest::Environment & environment = desktoptest::environment();

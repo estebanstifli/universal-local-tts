@@ -18,15 +18,24 @@ QString settings_file() { return QDir(desktoptest::temp_dir()).filePath(QStringL
 }  // namespace
 
 TEST_CASE("settings: the data folder is in the local profile, next to the service's") {
+#ifdef Q_OS_WIN
     const QString local = QDir::cleanPath(QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")));
     REQUIRE(!local.isEmpty());
     const QString expected = local + QStringLiteral("/UniversalTTS/Reader");
+    const QString folder = QStringLiteral("/Reader");
+#else
+    // $XDG_DATA_HOME, or ~/.local/share without it.
+    const QString given = qEnvironmentVariable("XDG_DATA_HOME");
+    const QString local = QDir::cleanPath(given.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : given);
+    const QString expected = local + QStringLiteral("/universal-tts/reader");
+    const QString folder = QStringLiteral("/reader");
+#endif
     CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
 
     // UTTS_DATA_DIR moves it, with everything else the programs keep, when it is a full path.
     const QString elsewhere = QDir::cleanPath(QDir::tempPath() + QStringLiteral("/utts carried"));
     qputenv("UTTS_DATA_DIR", QDir::toNativeSeparators(elsewhere).toUtf8());
-    CHECK(QDir::cleanPath(defaultDataDir()) == elsewhere + QStringLiteral("/Reader"));
+    CHECK(QDir::cleanPath(defaultDataDir()) == elsewhere + folder);
     qputenv("UTTS_DATA_DIR", "somewhere");
     CHECK(QDir::cleanPath(defaultDataDir()).compare(expected, Qt::CaseInsensitive) == 0);
     qunsetenv("UTTS_DATA_DIR");

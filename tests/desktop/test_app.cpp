@@ -50,7 +50,9 @@
 #include <memory>
 #include <string>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#endif
 
 #include "app.h"
 #include "support.h"
@@ -67,10 +69,18 @@ namespace {
 
 constexpr int kPatience = 180000;
 
+#ifdef Q_OS_WIN
 const QKeySequence kRead(Qt::CTRL | Qt::ALT | Qt::Key_F20);
 const QKeySequence kPause(Qt::CTRL | Qt::ALT | Qt::Key_F19);
 const QKeySequence kStop(Qt::CTRL | Qt::ALT | Qt::Key_F18);
 const QKeySequence kOther(Qt::CTRL | Qt::ALT | Qt::Key_F17);
+#else
+// The keyboards of X have no F13 to F24: where those keys would be are the multimedia ones.
+const QKeySequence kRead(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_F9);
+const QKeySequence kPause(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_F10);
+const QKeySequence kStop(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_F11);
+const QKeySequence kOther(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_F12);
+#endif
 
 QString unique_instance() { return QStringLiteral("test-") + QUuid::createUuid().toString(QUuid::Id128); }
 
@@ -190,12 +200,13 @@ TEST_CASE("app: changing or turning off a shortcut takes effect when the setting
 }
 
 TEST_CASE("app: light and dark appearance follow the setting") {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     TestApp app;
     app->settings().setTheme(QStringLiteral("dark"));
     app->applySettings();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     wait_until([] { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark; }, 2000);
     CHECK(QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
     CHECK(QApplication::palette().color(QPalette::Window).lightness() < 110);
     CHECK(QApplication::palette().color(QPalette::WindowText).lightness() > 150);
     // An empty check box looks empty: its background is that of a text box, not the accent color.
@@ -224,13 +235,14 @@ TEST_CASE("app: light and dark appearance follow the setting") {
 
     app->settings().setTheme(QStringLiteral("light"));
     app->applySettings();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     wait_until([] { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light; }, 2000);
+#endif
     CHECK(QApplication::palette().color(QPalette::Window).lightness() > 150);
     CHECK(QApplication::palette().color(QPalette::WindowText).lightness() < 110);
 
     app->settings().setTheme(QStringLiteral("system"));
     app->applySettings();
-#endif
 }
 
 TEST_CASE("app: every control has a name for screen readers, and the windows work from the keyboard") {
@@ -322,6 +334,7 @@ TEST_CASE("app: nothing to read is said so, and nothing is sent to the service")
 
 TEST_CASE("app: the floating player shows up without taking the keyboard from the user's program") {
     TestApp app;
+#ifdef Q_OS_WIN
     const HWND before = GetForegroundWindow();
     const HWND focus_before = GetFocus();
     app->player().setState(Reader::State::Speaking);
@@ -340,11 +353,38 @@ TEST_CASE("app: the floating player shows up without taking the keyboard from th
     // A click on it would not activate it either: this is what Windows asks before it does.
     const LRESULT on_click = SendMessageW(window, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
     CHECK((on_click == MA_NOACTIVATE || on_click == MA_NOACTIVATEANDEAT));
+#else
+    // The user's program is played by a window of this test, with the keyboard in it.
+    QPlainTextEdit users;
+    users.setGeometry(40, 40, 300, 100);
+    users.show();
+    users.activateWindow();
+    users.setFocus();
+    REQUIRE(wait_until([&] { return QApplication::activeWindow() == &users; }, 5000));
+    app->player().setState(Reader::State::Speaking);
+    app->player().setSentence(QStringLiteral("A sentence on the floating player."));
+    app->player().present(QPoint());
+    desktoptest::wait(500);
+    REQUIRE(app->player().isVisible());
+    CHECK(QApplication::activeWindow() == &users);
+    CHECK(QApplication::focusWidget() == &users);
+    const Qt::WindowFlags flags = app->player().windowFlags();
+    CHECK(flags.testFlag(Qt::WindowDoesNotAcceptFocus));
+    CHECK(flags.testFlag(Qt::WindowStaysOnTopHint));
+    CHECK((flags & Qt::WindowType_Mask) == Qt::Tool);  // no entry in the task bar
+    // A click on it does not take the keyboard either.
+    REQUIRE(desktoptest::click_at(app->player().mapToGlobal(QPoint(6, 6))));
+    desktoptest::wait(200);
+    CHECK(QApplication::activeWindow() == &users);
+#endif
 
     // Where the user dragged it to is where it comes back, as long as that is on a screen.
     app->player().hide();
-    app->player().present(QPoint(60, 70));
-    CHECK(app->player().pos() == QPoint(60, 70));
+    // (A point inside the part of the screen that panels leave free; and an X window manager
+    // places the window a moment after it is asked to.)
+    const QPoint dragged = QGuiApplication::primaryScreen()->availableGeometry().topLeft() + QPoint(60, 70);
+    app->player().present(dragged);
+    CHECK(wait_until([&] { return app->player().pos() == dragged; }, 2000));
     app->player().hide();
     app->player().present(QPoint(-90000, 123456));  // a monitor that is no longer there
     CHECK(QGuiApplication::primaryScreen()->availableGeometry().contains(app->player().geometry()));
@@ -411,7 +451,9 @@ TEST_CASE("app: the sentence being read is marked in the window and shown on the
     app->window().setText(first + QLatin1Char(' ') + second);
     auto * const editor = app->window().findChild<QPlainTextEdit *>();
     REQUIRE(editor != nullptr);
+#ifdef Q_OS_WIN
     const HWND before = GetForegroundWindow();
+#endif
 
     app->read(app->window().text(), QStringLiteral("window"));
     const auto marked = [&] {
@@ -420,7 +462,9 @@ TEST_CASE("app: the sentence being read is marked in the window and shown on the
     };
     REQUIRE(wait_until([&] { return marked() == first; }, kPatience));
     CHECK(app->player().isVisible());
+#ifdef Q_OS_WIN
     CHECK(GetForegroundWindow() == before);  // the reading started and nothing came to the front
+#endif
     QString shown;
     for (const QLabel * const label : app->player().findChildren<QLabel *>()) {
         if (label->accessibleName() == QLatin1String("Sentence being read")) shown = label->text();
@@ -1405,7 +1449,11 @@ TEST_CASE("app: pictures of the windows") {
         models.resize(780, 460);
         CHECK(models.grab().save(QDir(folder).filePath(QStringLiteral("models") + suffix)));
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
+#else
+    QApplication::setPalette(QPalette());
+#endif
 }
 
 TEST_CASE("app: a request to quit that an installer makes is for the copy in its folder only") {
@@ -1422,8 +1470,10 @@ TEST_CASE("app: a request to quit that an installer makes is for the copy in its
 
 TEST_CASE("app: the clipboard is read on request") {
     NEEDS_SERVICE();
+#ifdef Q_OS_WIN
     ClipboardSnapshot users;
     REQUIRE(users.capture());
+#endif
     TestApp app;
     QGuiApplication::clipboard()->setText(QStringLiteral("This sentence was copied a moment ago."));
     app->handleArguments({QStringLiteral("--read-clipboard")});
@@ -1431,7 +1481,9 @@ TEST_CASE("app: the clipboard is read on request") {
     CHECK(app->reader().request().text == QStringLiteral("This sentence was copied a moment ago."));
     CHECK(app->reader().request().source == QLatin1String("clipboard"));
     app->reader().stop();
+#ifdef Q_OS_WIN
     users.restore();
+#endif
 }
 
 TEST_CASE("app: the shortcut reads what is selected in the program in front") {
@@ -1447,6 +1499,11 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
     cursor.setPosition(static_cast<int>(editor.toPlainText().indexOf(wanted)));
     cursor.setPosition(cursor.position() + static_cast<int>(wanted.size()), QTextCursor::KeepAnchor);
     editor.setTextCursor(cursor);
+#ifndef Q_OS_WIN
+    // Selecting with the mouse or the keyboard is what makes an X11 program offer its selection;
+    // a selection set by code is offered by hand.
+    QGuiApplication::clipboard()->setText(wanted, QClipboard::Selection);
+#endif
 
     desktoptest::Foreground front(static_cast<quintptr>(editor.winId()));
     if (!front.held()) {
@@ -1457,7 +1514,8 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
     desktoptest::wait(100);
     desktoptest::Spy<Selection> captured(app.app.get(), &App::selectionCaptured);
 
-    // Ctrl+Alt+F20, typed.
+    // The shortcut, typed: Ctrl+Alt+F20 on Windows, Ctrl+Alt+Shift+F9 on X.
+#ifdef Q_OS_WIN
     INPUT keys[6] = {};
     const WORD sequence[6] = {VK_CONTROL, VK_MENU, VK_F20, VK_F20, VK_MENU, VK_CONTROL};
     for (int i = 0; i < 6; ++i) {
@@ -1466,6 +1524,9 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
         keys[i].ki.dwFlags = i >= 3 ? KEYEVENTF_KEYUP : 0;
     }
     REQUIRE(SendInput(6, keys, sizeof(INPUT)) == 6);
+#else
+    REQUIRE(desktoptest::type_keys({0xffe3 /* Control_L */, 0xffe9 /* Alt_L */, 0xffe1 /* Shift_L */, 0xffc6 /* F9 */}));
+#endif
     REQUIRE(wait_until([&] { return captured.count() == 1; }, 15000));
     const Selection & selection = std::get<0>(captured.calls.at(0));
     CAPTURE(selection.note.toStdString());
@@ -1478,5 +1539,8 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
     REQUIRE(wait_until([&] { return app->reader().state() == Reader::State::Speaking; }, kPatience));
     app->reader().stop();
     MESSAGE("the shortcut read the selection of the window in front (through "
-            << std::string(selection.method == Selection::Method::Accessibility ? "accessibility" : "the copy keystroke") << ")");
+            << std::string(selection.method == Selection::Method::Accessibility ? "accessibility"
+                           : selection.method == Selection::Method::Primary     ? "the primary selection"
+                                                                                : "the copy keystroke")
+            << ")");
 }

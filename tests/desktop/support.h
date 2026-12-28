@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPoint>
 #include <QString>
 #include <QStringList>
 
@@ -44,6 +45,14 @@ private:
     quintptr window_ = 0;
     quintptr previous_ = 0;
 };
+
+#ifndef Q_OS_WIN
+// Types a key combination on the keyboard of the X server, as the XTEST extension lets a test do:
+// the keys (X keysyms) go down in order and come up in reverse. False when the server cannot.
+bool type_keys(const std::vector<quint32> & keysyms);
+// Clicks the left button of the mouse at a point of the screen.
+bool click_at(const QPoint & position);
+#endif
 
 // Records what a signal carried each time it was sent.
 template <typename... Arguments>

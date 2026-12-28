@@ -17,7 +17,7 @@ namespace {
 
 QString history_file() { return QDir(desktoptest::temp_dir()).filePath(QStringLiteral("history.sqlite")); }
 
-QDateTime day(int number) { return QDateTime(QDate(2026, 3, number), QTime(12, 0), QTimeZone::UTC); }
+QDateTime day(int number) { return QDateTime(QDate(2026, 3, number), QTime(12, 0), QTimeZone::utc()); }
 
 }  // namespace
 
