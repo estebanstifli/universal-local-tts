@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The icon of the reader: a speech bubble holding three sound bars. The same drawing as
+     apps/desktop/src/ui/icons.cpp makes for the windows. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 16 16">
+  <g fill="#1f6feb">
+    <rect x="1" y="1.5" width="14" height="10.5" rx="3" ry="3"/>
+    <path d="M4 11.5 L3.5 15 L8 11.5 Z"/>
+  </g>
+  <g fill="#ffffff">
+    <rect x="4.4" y="5" width="1.7" height="3.5" rx="0.85"/>
+    <rect x="7.2" y="3.5" width="1.7" height="6.5" rx="0.85"/>
+    <rect x="10" y="4.5" width="1.7" height="4.5" rx="0.85"/>
+  </g>
+</svg>

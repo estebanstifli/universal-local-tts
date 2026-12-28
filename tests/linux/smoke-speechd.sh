@@ -58,7 +58,8 @@ cleanup() {
     "$BIN/utts" --no-autostart stop >/dev/null 2>&1 || true
     pulseaudio --kill 2>/dev/null || true
     [ "$INSTALLED" = 1 ] || rm -f "$LINK"
-    rm -rf "$WORK"
+    # The programs that were just told to end may still be writing here for a moment.
+    rm -rf "$WORK" 2>/dev/null || { sleep 1; rm -rf "$WORK" 2>/dev/null || true; }
 }
 LINK="$HOME/.local/libexec/speech-dispatcher-modules/sd_utts"
 trap cleanup EXIT

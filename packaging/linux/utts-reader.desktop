@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Universal TTS Reader
+GenericName=Text to speech
+Comment=Reads selected text, the clipboard and text files aloud, on this computer
+Exec=utts-reader
+Icon=utts-reader
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=speech;tts;read;aloud;voice;
+StartupNotify=true
+StartupWMClass=utts-reader
+Actions=ReadSelection;ReadClipboard;Stop;
+
+[Desktop Action ReadSelection]
+Name=Read the selected text
+Exec=utts-reader --read-selection
+
+[Desktop Action ReadClipboard]
+Name=Read the clipboard
+Exec=utts-reader --read-clipboard
+
+[Desktop Action Stop]
+Name=Stop reading
+Exec=utts-reader --stop
