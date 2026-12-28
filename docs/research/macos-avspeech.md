@@ -4,6 +4,56 @@ Web research, with no Mac available. Each statement carries its origin: **[A]** 
 documentation consulted, **[D]** reported by developers (repositories, CI, issues),
 **[S]** not verified. None of this has been tested on hardware.
 
+## Measured on a GitHub Actions runner (28 December 2026)
+
+What follows was run, not read: macOS 15.8.3 on arm64, Xcode 16.4, on the `macos-15` runner,
+with throwaway probes that are not part of the repository's main branch. It is marked **[M]**
+below where it settles a point of the research. The runner is not a user's Mac: what it runs has
+the Accessibility permission and full disk access, and everything was signed ad hoc, with no
+Team ID.
+
+A minimal provider extension (an `AVSpeechSynthesisProviderAudioUnit` subclass in
+Objective-C++, built with `clang++` and no Xcode project, in an application bundle, both signed
+ad hoc, the extension with `app-sandbox` and `application-groups`):
+
+- **[M]** It is registered with `lsregister -f -R -trusted <app>`, `pluginkit -a <appex>` and
+  `pluginkit -e use -i <id>`, and `pluginkit -m` lists it.
+- **[M]** `say -v '?'` lists its voice at once, and `say -v <voice> -o out.aiff` writes the
+  second of sound the extension rendered (the unit's format was 24 000 Hz mono Float32; `say`
+  wrote the file at 22 050 Hz). The request brought
+  `<speak><prosody>Hello from the probe.</prosody></speak>`.
+- **[M]** The system creates the unit several times, in several processes, before anything is
+  spoken, and asks `speechVoices` in some of them. A cancellation arrives before the first
+  request.
+- **[M]** `auval -v` fails a unit that does not describe its channels; that is not needed to
+  speak, and a unit that sets `channelCapabilities` is expected to pass (not measured yet).
+
+What the sandbox of that extension let it reach, with a helper program outside any sandbox
+playing the service:
+
+| From the extension | Result |
+|---|---|
+| The group container (`containerURLForSecurityApplicationGroupIdentifier`) | **[M]** `~/Library/Group Containers/<group>`: it reads what the helper wrote there and writes there |
+| A Unix socket in the group container, on which the helper listens | **[M]** Connects, and the answer comes back |
+| A Unix socket in `/tmp` | **[M]** `connect` fails with EPERM |
+| TCP to 127.0.0.1 | **[M]** `connect` fails with EPERM |
+| A Mach service named `<group>.svc`, of a launch agent of the user | **[M]** The lookup works, launchd starts the helper on that first message, and a reply with 96 000 bytes of data comes back |
+| A Mach service with another name | **[M]** "Connection invalid" |
+
+So audio can travel from a service outside the sandbox to the extension, over a Unix socket in
+the group container or over XPC, and a launch agent can start that service on demand from inside
+the sandbox. Not settled by this: whether a service without full disk access may open the group
+container on macOS 15 without the user being asked (the helper inherited the runner's access),
+and anything that depends on a Team ID.
+
+Also measured there, for the reader: the system's hot keys (`RegisterEventHotKey`) need no
+permission; two programs are both given the same combination unless both ask for it
+"exclusively", in which case the second is refused; a typed function key is only taken for a hot
+key when its event carries the `fn` flag. The selected text of another application is read
+through `kAXSelectedTextAttribute` of the focused element of the application in front (asking
+the system-wide element for the focused element failed there), and Command+C puts it on the
+clipboard, both with the Accessibility permission.
+
 ## Structure that Apple requires
 
 - **[A]** `AVSpeechSynthesisProviderAudioUnit : AUAudioUnit` exists since macOS 13.0 and iOS 16.0.

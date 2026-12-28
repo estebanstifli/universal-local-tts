@@ -52,8 +52,8 @@ public:
 private:
     struct Format {
         unsigned id = 0;
-        QString name;  // macOS names its formats, and `id` is the item of the clipboard
         QByteArray data;
+        QString name;  // macOS names its formats, and `id` is the item of the clipboard
     };
     std::vector<Format> formats_;
 };
