@@ -39,8 +39,8 @@ the GPL-3.0-or-later. In practice:
 
 **What the GPL does not pull in.** The clients do not link the engine: they talk to the service
 over a local pipe or over HTTP. The SDK library (`utts_client`), the CLI, the reader
-(`utts-reader`), the SAPI DLLs and, when they exist, the Speech Dispatcher module and the macOS
-extension contain only the IPC client. An application
+(`utts-reader`), the SAPI DLLs, the Speech Dispatcher module, the macOS voice extension and
+its relay contain only the IPC client. An application
 that links the SDK links Apache-2.0 code and communicates with a separate program, the same as
 someone who talks to a GPL server over a socket. It is an intended consequence of the
 architecture of a single process holding the models.
@@ -53,7 +53,7 @@ permissively licensed phonemizer of equivalent quality appears.
 
 | Component | Use | License | How it is included |
 |---|---|---|---|
-| This project | Service, CLI, SDK, reader, SAPI engine | Apache-2.0 ([LICENSE](LICENSE)) | Own code |
+| This project | Service, CLI, SDK, reader, SAPI engine, Speech Dispatcher module, macOS voice extension and its relay | Apache-2.0 ([LICENSE](LICENSE)) | Own code |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) | Inference engine | Apache-2.0 | Dynamic library built separately, unmodified |
 | [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | Inside the engine library |
 | [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Phonemization | **GPL-3.0-or-later** | Statically linked into the engine library; data in `espeak-ng-data.bin` |
@@ -62,7 +62,7 @@ permissively licensed phonemizer of equivalent quality appears.
 | [miniaudio](https://miniaud.io) 0.11.26 | Audio playback | MIT-0 or public domain | One header in `third_party/` |
 | [LAME](https://lame.sourceforge.io) 3.100 | MP3 encoding | **LGPL-2.0-or-later** | Encoder library in `third_party/lame`, unmodified, linked statically into the service, the CLI and the reader. See below |
 | [doctest](https://github.com/doctest/doctest) 2.5.3 | Tests | MIT | Only in the test executables; not distributed |
-| [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql | The reader's interface and its history | LGPL-3.0 | Dynamic linking, unmodified libraries from the Qt Project's servers. See below |
+| [Qt](https://www.qt.io) 6.8.3: Core, Gui, Widgets, Sql; on macOS also Network and DBus, which those ask for | The reader's interface and its history | LGPL-3.0 | Dynamic linking, libraries from the Qt Project's servers, in the Windows installer and in the macOS application. See below |
 | SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
 | Microsoft Visual C++ runtime and OpenMP runtime | Compiler libraries | Microsoft's terms for redistributable code; **not free software** | In the Windows installer, as DLLs next to the programs. **An open question:** see [below](#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.4 | Builds the Windows installer; the installer and the uninstaller are its code | Inno Setup License (permissive) | Downloaded at build time by [scripts/install-innosetup.ps1](scripts/install-innosetup.ps1), checked against a pinned SHA-256 and its signature |
@@ -179,6 +179,35 @@ Only `utts-reader` uses Qt. The service, the CLI, the SDK and the SAPI DLLs do n
 - **aqtinstall** (MIT) is the tool that downloads Qt. It is used at build time, in a Python
   environment of its own, and is not distributed.
 
+### What the macOS application carries
+
+[scripts/package-macos.sh](scripts/package-macos.sh) puts the same notices into
+`Contents/Resources/licenses` of the application, the disk image has a link to that folder
+next to the application, and the script refuses to make a package in which a piece is missing:
+this project's license, those of cpp-httplib, nlohmann/json, miniaudio and LAME,
+`licenses/espeak-ng` with the GPL-3.0 and the source archive of eSpeak NG as it was built,
+`licenses/audio.cpp`, `licenses/qt`, and `licenses/README.txt`
+([packaging/macos/license-notice.txt](packaging/macos/license-notice.txt)), which says that the
+programs of the package, taken together, are under the GPL-3.0-or-later and that the models are
+not part of it.
+
+**Qt is in the application**, as on Windows and unlike on Linux: the frameworks QtCore, QtGui,
+QtWidgets, QtSql, QtNetwork and QtDBus and the plugins `libqcocoa` and `libqsqlite`, from the
+Qt Project's servers ([scripts/install-qt.sh](scripts/install-qt.sh)), linked dynamically.
+Two things are done to them, and the notice in `licenses/qt`
+([packaging/macos/qt-notice.txt](packaging/macos/qt-notice.txt)) says so: the Qt Project's
+files are for Intel and Apple processors at once, and the package holds the part for the
+processor it is for, taken out with `lipo` and otherwise unchanged, without the header files;
+and they are signed again, as every program in an application has to be. The notice says how
+to put a build of one's own in their place and sign the application again without a
+certificate. `licenses/qt` also holds the LGPL-3.0 and `qtbase-6.8.3.spdx`, as in the Windows
+installer, with the same thing not done: the texts of the licenses of the third-party code
+inside Qt are named there, not reproduced.
+
+Nothing of Apple's is in the application: the programs use the C++ library and the frameworks
+of the system. The voice extension and its relay contain only this project's code and the IPC
+client.
+
 ## Reference projects
 
 No code has been copied from any of them so far. They are used as a design reference; if code is
@@ -206,7 +235,8 @@ sentencepiece, utf8proc).
 | [Parrot](https://github.com/rishiskhare/parrot) | MIT (© 2026 Rishi Khare; © 2025 CJ Pais for Handy) | Ideas: short first chunk, capture of the selection with clipboard restoration, player that does not steal focus. See [docs/research/parrot.md](docs/research/parrot.md) |
 | [VoiceGarden-SAPI](https://github.com/AACTools/VoiceGarden-SAPI) | MIT (© 2024 gexgd0419) | Structure of the SAPI 5 provider and of the voice registration. See [docs/research/windows-sapi.md](docs/research/windows-sapi.md) |
 | [Speech Dispatcher](https://github.com/brailcom/speechd) | Server GPL-2.0-or-later; `libspeechd_module` and skeletons BSD-2 | The module protocol. The project's own module, `sd_utts`, is a separate process that talks to the server over a pipe; it is written against the protocol and contains and links none of Speech Dispatcher's code |
-| Apple documentation (AVSpeechSynthesisProviderAudioUnit) | — | Use of the public API |
+| Apple documentation (AVSpeechSynthesisProviderAudioUnit) and its sample speech synthesizer | The sample is under Apple's sample code license | Use of the public API, and the keys of the extension's `Info.plist`. The extension is written here, in Objective-C++; none of the sample's code is in it |
+| [guidepup/voiceover](https://github.com/guidepup/voiceover), piper-app-apple, espeak-ng-ios-app, kokoro-tts-macos | MIT; GPL-3.0 | **Studied only**: how a provider extension is registered and tested in CI. See [docs/research/macos-avspeech.md](docs/research/macos-avspeech.md) |
 | pipertts-sapi5-edition, kokoro-sapi5-edition, `sd_audiocpp`, eSpeak NG SAPI, RHVoice SAPI | GPL | **Studied only.** No code is copied from GPL projects into the Apache-2.0 parts |
 
 ## Models

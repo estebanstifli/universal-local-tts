@@ -111,8 +111,13 @@ Depends on: phase 1. There is no local Mac: same criterion as on Linux.
 | Task | Acceptance criterion |
 |---|---|
 | Core and service on macOS | Builds and passes the tests on GitHub Actions (arm64). |
-| `AVSpeechSynthesisProviderAudioUnit` extension | Builds in CI. IPC with the service from the sandbox designed and documented. |
+| Universal reader | Added to the plan when it was done: shortcut, selected text and floating player, with their tests passing on the desktop of the runner. |
+| `AVSpeechSynthesisProviderAudioUnit` extension | Builds in CI. IPC with the service from the sandbox designed and documented. Went further: the voices are listed by the system and speak through `say` on the runner. |
+| Application bundle and disk image | Added to the plan when it was done: built and tested on the runner. |
 | Signing and notarization | Requirements documented; not declared compatible without testing on a Mac. |
+
+Status on 28 December 2026: all of it done on the runner except signing and notarization, and
+none of it on a Mac; see [PROGRESS.md](PROGRESS.md#phase-6--macos).
 
 ## Phase 7 — Distribution
 
