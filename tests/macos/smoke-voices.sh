@@ -56,6 +56,7 @@ WORK="$(cd "$(mktemp -d)" && pwd -P)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
+TAB="$(printf '\t')"
 pass() { echo "ok: $*"; }
 note() { echo "note: $*"; }
 running() { pgrep -f "^$MACOS/$1" || true; }
@@ -130,13 +131,44 @@ system_voices() {
         LISTINGS=$((LISTINGS + 1))
         cp "$WORK/say-voices.txt" "$OUT/say-voices-$LISTINGS.txt"
     fi
-    sed -nE 's/^(UTTS .*[^ ]) +[a-z]{2,3}([_-][A-Za-z0-9_-]+)? +#.*$/\1/p' "$WORK/say-voices.txt"
+    sed -nE "s/^(UTTS .*[^ ]) +([a-z]{2,3}([_-][A-Za-z0-9_-]+)?) +#.*$/\\1$TAB\\2/p" "$WORK/say-voices.txt"
+}
+# Which voice of the service each listed voice is: writes "<name in the system><tab><model>
+# <tab><voice><tab><language>" for those that are one, and what does not fit, a line each.
+match_voices() {  # match_voices <listed> <matched> <problems>
+    python3 -I - "$WORK/expected.tsv" "$1" "$2" "$3" <<'PY'
+import collections, sys
+expected = [line.rstrip('\n').split('\t') for line in open(sys.argv[1], encoding='utf-8')]
+shared = collections.Counter(e[0] for e in expected)
+listed = [line.rstrip('\n').split('\t') for line in open(sys.argv[2], encoding='utf-8') if '\t' in line]
+def same_language(tag, locale, exactly):
+    a, b = tag.replace('-', '_').lower(), locale.replace('-', '_').lower()
+    return a == b if exactly else a.split('_')[0] == b.split('_')[0]
+found, problems, taken = [], [], set()
+for name, locale in listed:
+    for exactly in (True, False):
+        candidates = [e for e in expected if same_language(e[3], locale, exactly) and
+                      (name == e[0] if shared[e[0]] == 1 else name.startswith(e[0] + ' ('))]
+        if candidates:
+            break
+    if len(candidates) != 1:
+        problems.append('listed, and %d voices of the service could be it: %s (%s)' % (len(candidates), name, locale))
+        continue
+    taken.add(tuple(candidates[0]))
+    found.append([name] + candidates[0][1:])
+for e in expected:
+    if tuple(e) not in taken:
+        problems.append('not listed: %s (%s)' % (e[0], e[3]))
+open(sys.argv[3], 'w', encoding='utf-8').write(''.join('\t'.join(f) + '\n' for f in found))
+open(sys.argv[4], 'w', encoding='utf-8').write(''.join(line + '\n' for line in problems))
+PY
 }
 has_system_voices() { [ -n "$(system_voices)" ]; }
-# How long a sound file is, and how loud: "<seconds> <peak of 32767>"; fails for no speech.
+# How long a sound file is, and how loud: "<seconds> <peak of 32767>"; fails for no speech,
+# which is less than 1.5 s of it, or than the seconds given.
 heard() {
     afconvert -f WAVE -d LEI16 "$1" "$WORK/heard.wav" >/dev/null 2>&1 || return 1
-    python3 -I - "$WORK/heard.wav" <<'PY'
+    python3 -I - "$WORK/heard.wav" "${2:-1.5}" <<'PY'
 import struct, sys, wave
 with wave.open(sys.argv[1]) as w:
     frames = w.getnframes()
@@ -144,7 +176,7 @@ with wave.open(sys.argv[1]) as w:
     samples = struct.unpack('<%dh' % (frames * w.getnchannels()), w.readframes(frames))
 peak = max((abs(s) for s in samples), default=0)
 print('%.2f %d' % (seconds, peak))
-sys.exit(0 if 1.5 < seconds < 40.0 and peak > 1000 else 1)
+sys.exit(0 if float(sys.argv[2]) < seconds < 40.0 and peak > 1000 else 1)
 PY
 }
 cli() { "$MACOS/utts" --no-autostart "$@"; }
@@ -172,8 +204,9 @@ wait_until 150 service_runs || fail "the reader did not start the service"
 models_listed() { cli models --json > "$WORK/models.json" 2>/dev/null; }
 wait_until 150 models_listed || fail "the service does not answer"
 cli voices --json > "$WORK/voices.json" || fail "the service does not list its voices"
-# What each voice of an installed model should be called in the system, with what it is in the
-# service: "<name in the system><tab><model><tab><voice><tab><language>".
+# The voices of the installed models, as the service has them: "<what the name in the system
+# begins with><tab><model><tab><voice><tab><language>". A name that several voices of a model
+# share has the language after it in the system, which drops voices that are called the same.
 python3 -I - "$WORK/models.json" "$WORK/voices.json" > "$WORK/expected.tsv" <<'PY' || fail "what the service lists could not be read"
 import json, sys
 models = {m['id']: m for m in json.load(open(sys.argv[1], encoding='utf-8'))['models']}
@@ -227,12 +260,16 @@ else
 fi
 [ -n "$HOW" ] || fail "the system does not list the voices: $(grep -c . "$WORK/say-voices.txt" || true) voices in all, none of ours"
 pass "the voices are in the system's list $(( $(date +%s) - STARTED )) s after macOS knew the extension, $HOW"
-system_voices > "$WORK/listed.txt"
+# The system makes its list a voice at a time: it is read again until every voice is in it.
+all_listed() {
+    system_voices > "$WORK/listed.txt"
+    match_voices "$WORK/listed.txt" "$WORK/matched.tsv" "$WORK/problems.txt" && [ ! -s "$WORK/problems.txt" ]
+}
+wait_seconds 60 all_listed || fail "the system's list and the voices of the service are not the same ($(grep -c . "$WORK/listed.txt" || true) listed, $expected in the service):
+$(head -n 12 "$WORK/problems.txt")"
 listed="$(grep -c . "$WORK/listed.txt" || true)"
-missing="$(cut -f 1 "$WORK/expected.tsv" | grep -vxF -f "$WORK/listed.txt" | grep -c . || true)"
-[ "$missing" -eq 0 ] || note "$missing of the $expected voices of the service are not in the system's list; the first: $(cut -f 1 "$WORK/expected.tsv" | grep -vxF -f "$WORK/listed.txt" | head -n 3 | tr '\n' ';')"
-[ "$listed" -ge 1 ] || fail "no voice is listed"
-pass "say -v '?' lists $listed voices of the service, which has $expected: $(head -n 3 "$WORK/listed.txt" | tr '\n' ';') ..."
+[ "$listed" -eq "$expected" ] || fail "say -v '?' lists $listed voices of ours, and the service has $expected"
+pass "say -v '?' lists the $expected voices of the service, each under a name of its own: $(cut -f 1 "$WORK/listed.txt" | sed -n '1p;60p;200p' | tr '\n' ';')"
 
 # ---- With nothing of ours running: looking starts nothing, speaking starts the service ------------
 timed 15 "$MACOS/utts-reader" --quit || fail "the reader takes no commands"
@@ -254,14 +291,11 @@ service_gone || fail "listing the system's voices started the service"
 pass "with the service stopped the voices are still listed ($(grep -c . "$WORK/listed-again.txt")), and listing them starts nothing"
 
 # One voice of each installed model, in English where there is one: "<name><tab><model><tab><voice>".
-python3 -I - "$WORK/expected.tsv" "$WORK/listed.txt" > "$WORK/chosen.tsv" <<'PY'
+python3 -I - "$WORK/matched.tsv" > "$WORK/chosen.tsv" <<'PY'
 import sys
-listed = set(line.rstrip('\n') for line in open(sys.argv[2], encoding='utf-8'))
 chosen = {}
 for line in open(sys.argv[1], encoding='utf-8'):
     name, model, voice, language = line.rstrip('\n').split('\t')
-    if name not in listed:
-        continue
     english = language.lower().startswith('en')
     if model not in chosen or (english and not chosen[model][3]):
         chosen[model] = (name, model, voice, english)
@@ -294,15 +328,18 @@ while IFS="$(printf '\t')" read -r name model voice; do
 done < "$WORK/chosen.tsv"
 
 # ---- The rate the person chose -----------------------------------------------------------------------
-# How macOS hands the rate over is its business; what comes of it is told, not judged, until
-# it has been seen on more than one version of the system.
-for rate in 90 180 270 360; do
-    if timed 300 say -v "$last_name" -r "$rate" -o "$OUT/say-rate-$rate.aiff" "$TEXT" > "$WORK/say.txt" 2>&1 && paced="$(heard "$OUT/say-rate-$rate.aiff")"; then
-        note "say -r $rate with \"$last_name\": ${paced% *} s ($last_seconds s without -r)"
-    else
-        note "say -r $rate with \"$last_name\" made no speech: $(cat "$WORK/say.txt")"
-    fi
-done
+# macOS hands the rate over as a percentage of the voice's own, by a scale of its own (measured
+# on macOS 15: say -r 90, 180, 270 and 360 arrive as 40 %, 107 %, 237 % and 366 %). What must
+# hold on any version is the direction, and that the audio follows what was asked.
+paced() {  # paced <words a minute>: the seconds of the sentence at that rate
+    timed 300 say -v "$last_name" -r "$1" -o "$OUT/say-rate-$1.aiff" "$TEXT" > "$WORK/say.txt" 2>&1 || fail "say -r $1 with \"$last_name\" failed: $(cat "$WORK/say.txt")"
+    result="$(heard "$OUT/say-rate-$1.aiff" 0.3)" || fail "say -r $1 with \"$last_name\" wrote no speech"
+    echo "${result% *}"
+}
+slow="$(paced 90)"; fast="$(paced 270)"; faster="$(paced 360)"
+python3 -I -c 'import sys; usual, slow, fast, faster = map(float, sys.argv[1:]); sys.exit(0 if slow > 1.4 * usual and fast < 0.75 * usual and faster <= fast else 1)' "$last_seconds" "$slow" "$fast" "$faster" ||
+    fail "the rate is not followed: $slow s at 90 words a minute, $last_seconds s without a rate, $fast s at 270, $faster s at 360"
+pass "the rate is followed with \"$last_name\": $slow s at 90 words a minute, $last_seconds s without a rate, $fast s at 270, $faster s at 360"
 
 # ---- The end ---------------------------------------------------------------------------------------
 diagnose

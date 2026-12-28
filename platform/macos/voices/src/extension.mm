@@ -117,6 +117,36 @@ std::string utf8(id text) {
 
 NSString * identifier_prefix() { return [or_else(NSBundle.mainBundle.bundleIdentifier, @"utts.voices") stringByAppendingString:@"."]; }
 
+// A language as it is written next to the name of a voice: "Spanish (Spain)" for "es-ES".
+// In English whatever the language of the system, as the names of the voices are.
+NSString * language_name(NSString * tag) {
+    NSString * const name = [[NSLocale localeWithLocaleIdentifier:@"en"] localizedStringForLocaleIdentifier:tag];
+    return name.length > 0 ? name : tag;
+}
+
+// The names the voices go by in the system. They begin as on Windows, "UTTS <model> <voice>",
+// so that they sort together in the system's lists. macOS drops every voice whose name another
+// one has (measured: of two called the same, neither is listed), and a model with a voice for
+// each of its languages has many of those: such a name gets its language after it, as the
+// system's own voices have ("Eddy (English (US))"), and the voice's id when that is not enough.
+void name_voices(NSMutableArray<NSMutableDictionary *> * voices) {
+    NSCountedSet<NSString *> * names = [NSCountedSet set];
+    for (NSDictionary * voice in voices) [names addObject:voice[@"name"]];
+    NSCountedSet<NSString *> * longer = [NSCountedSet set];
+    for (NSMutableDictionary * voice in voices) {
+        if ([names countForObject:voice[@"name"]] < 2) continue;
+        voice[@"name"] = [NSString stringWithFormat:@"%@ (%@)", voice[@"name"], language_name(voice[@"language"])];
+        voice[@"renamed"] = @YES;
+        [longer addObject:voice[@"name"]];
+    }
+    for (NSMutableDictionary * voice in voices) {
+        if (voice[@"renamed"] && [longer countForObject:voice[@"name"]] > 1) {
+            voice[@"name"] = [NSString stringWithFormat:@"%@ [%@]", voice[@"name"], voice[@"voice"]];
+        }
+        [voice removeObjectForKey:@"renamed"];
+    }
+}
+
 // The voices of the installed models, as the service lists them; nil when it cannot be asked.
 NSArray<NSDictionary *> * fetch_voices(bool start_service, int timeout_ms) {
     utts_client * const client = connect_to_service(start_service, timeout_ms);
@@ -130,7 +160,7 @@ NSArray<NSDictionary *> * fetch_voices(bool start_service, int timeout_ms) {
         }
         utts_model_list_free(models);
     }
-    NSMutableArray<NSDictionary *> * voices = nil;
+    NSMutableArray<NSMutableDictionary *> * voices = nil;
     utts_voice_list * list = nullptr;
     if (utts_voices(client, nullptr, nullptr, &list) == UTTS_OK) {
         voices = [NSMutableArray array];
@@ -140,17 +170,17 @@ NSArray<NSDictionary *> * fetch_voices(bool start_service, int timeout_ms) {
             if (!voice->installed) continue;
             NSString * const model = @(voice->model);
             NSString * const voice_id = @(voice->id);
-            [voices addObject:@{
+            [voices addObject:[@{
                 @"identifier" : [NSString stringWithFormat:@"%@%@.%@", prefix, model, voice_id],
-                // The same names as on Windows: they sort together in the system's lists.
                 @"name" : [NSString stringWithFormat:@"UTTS %@ %@", or_else(model_names[model], model), @(voice->name)],
                 @"language" : @(voice->language),
                 @"gender" : @(voice->gender),
                 @"model" : model,
                 @"voice" : voice_id,
-            }];
+            } mutableCopy]];
         }
         utts_voice_list_free(list);
+        name_voices(voices);
     } else {
         note([NSString stringWithFormat:@"the service did not list its voices: %s", utts_last_error(client)]);
     }
