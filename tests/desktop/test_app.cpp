@@ -421,6 +421,7 @@ TEST_CASE("app: the floating player shows up without taking the keyboard from th
         REQUIRE(wait_until([&] { return desktoptest::frontmost_application() != self; }, 20000));
         desktoptest::wait(500);
         CHECK(desktoptest::is_on_screen(static_cast<quintptr>(app->player().winId())));
+        MESSAGE("the floating player is: " << desktoptest::describe_window(static_cast<quintptr>(app->player().winId())).toStdString());
         REQUIRE(desktoptest::click_at(app->player().mapToGlobal(app->player().rect().center())));
         desktoptest::wait(700);
         CHECK(desktoptest::frontmost_application() != self);

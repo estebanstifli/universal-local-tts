@@ -122,6 +122,17 @@ bool is_on_screen(quintptr view) {
     return native.window != nil && native.window.isVisible;
 }
 
+QString describe_window(quintptr view) {
+    NSView * const native = (__bridge NSView *)reinterpret_cast<void *>(view);
+    NSWindow * const window = native.window;
+    if (!window) return QStringLiteral("no window");
+    return QStringLiteral("%1, style mask 0x%2, %3, level %4")
+        .arg(QString::fromNSString(NSStringFromClass(window.class)))
+        .arg(static_cast<qulonglong>(window.styleMask), 0, 16)
+        .arg((window.styleMask & NSWindowStyleMaskNonactivatingPanel) ? QStringLiteral("a panel that does not activate") : QStringLiteral("activating"))
+        .arg(static_cast<qlonglong>(window.level));
+}
+
 // ---- The application in front -------------------------------------------------------------------
 // The machine the tests run on has nobody at work in it; the application that was in front is
 // given its place back all the same.

@@ -65,6 +65,8 @@ void send_reopen();
 bool stays_when_inactive(quintptr view);
 // Whether the window system is showing a window (its native view) now.
 bool is_on_screen(quintptr view);
+// What kind of window the system made for a view, for the record of a test.
+QString describe_window(quintptr view);
 // What the test program does with --hold-shortcut; see test_native_mac.cpp.
 int hold_shortcut();
 // Whether the test may read other applications and type on the keyboard (the Accessibility
@@ -76,16 +78,23 @@ bool may_control_the_computer();
 // (the close button, Alt+F4), and not from the program's own code.
 void ask_to_close(quintptr window);
 
-// Records what a signal carried each time it was sent.
+// Records what a signal carried each time it was sent, for as long as the spy lives.
 template <typename... Arguments>
 class Spy {
 public:
     template <typename Object, typename Signal>
-    Spy(Object * object, Signal signal) {
-        QObject::connect(object, signal, object, [this](const Arguments &... arguments) { calls.emplace_back(arguments...); });
-    }
+    Spy(Object * object, Signal signal)
+        : connection_(QObject::connect(object, signal, object,
+                                       [this](const Arguments &... arguments) { calls.emplace_back(arguments...); })) {}
+    // The object may send the signal again after the spy is gone: it must not be told then.
+    ~Spy() { QObject::disconnect(connection_); }
+    Spy(const Spy &) = delete;
+    Spy & operator=(const Spy &) = delete;
     int count() const { return static_cast<int>(calls.size()); }
     std::vector<std::tuple<Arguments...>> calls;
+
+private:
+    QMetaObject::Connection connection_;
 };
 
 // The --probe-selection tool; see probe.cpp.

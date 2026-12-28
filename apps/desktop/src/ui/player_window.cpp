@@ -186,12 +186,21 @@ void PlayerWindow::stayInactive() {
 #endif
 }
 
+// Shown without being activated (WA_ShowWithoutActivating): the user's application keeps the focus.
+void PlayerWindow::appear() {
+    stayInactive();
+    show();
+#ifdef Q_OS_MACOS
+    // The system's window only exists for certain once it is shown.
+    stayInactive();
+#endif
+}
+
 void PlayerWindow::present(const QPoint & position) {
     hide_.stop();
     if (isVisible()) return;
     place(position);
-    stayInactive();
-    show();  // WA_ShowWithoutActivating: the user's application keeps the focus
+    appear();
 }
 
 void PlayerWindow::showNotice(const QString & text, const QPoint & position, int milliseconds) {
@@ -200,8 +209,7 @@ void PlayerWindow::showNotice(const QString & text, const QPoint & position, int
     status_->setText(tr("Universal TTS Reader"));
     if (!isVisible()) {
         place(position);
-        stayInactive();
-        show();
+        appear();
     }
     hide_.start(milliseconds);
 }

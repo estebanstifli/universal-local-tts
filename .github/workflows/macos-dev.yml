@@ -67,7 +67,7 @@ jobs:
           sh scripts/build.sh --desktop --audiocpp-root build/engine --models-dir models
 
       - name: The reader's tests
-        run: ctest --test-dir build/release -R desktop --output-on-failure --timeout 1500
+        run: ctest --test-dir build/release -R desktop --output-on-failure --timeout 900
 
       - name: What the reader's tests said
         if: always()

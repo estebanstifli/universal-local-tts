@@ -55,6 +55,7 @@ private:
     QToolButton * button(const QString & name, const QString & tip);
     void place(const QPoint & position);
     void stayInactive();
+    void appear();
     void updateIcons();
 
     QLabel * status_ = nullptr;

@@ -153,6 +153,25 @@ bool launch(const QString & models, const QStringList & arguments = {}) {
         g_service.reset();
         return false;
     }
+#ifdef Q_OS_MACOS
+    // macOS has no way to tie the life of a process to its parent's. A small watcher, with
+    // nothing of this program's open, ends the service when this process is gone: a service
+    // left behind by a test that crashed would also keep whoever started the tests waiting.
+    QProcess watcher;
+    watcher.setStandardInputFile(QProcess::nullDevice());
+    watcher.setStandardOutputFile(QProcess::nullDevice());
+    watcher.setStandardErrorFile(QProcess::nullDevice());
+    watcher.setProgram(QStringLiteral("/bin/sh"));
+    // It leaves when the service ends in the ordinary way, and it ends nothing that is not the
+    // service: the number of a process that is gone may be given to another one.
+    watcher.setArguments(
+        {QStringLiteral("-c"),
+         QStringLiteral("while kill -0 %1 2>/dev/null && kill -0 %2 2>/dev/null; do sleep 1; done; "
+                        "kill -0 %1 2>/dev/null || case \"$(ps -p %2 -o comm= 2>/dev/null)\" in *utts-service) kill -9 %2;; esac")
+             .arg(getpid())
+             .arg(g_service->processId())});
+    watcher.startDetached();
+#endif
     return came_up();
 }
 
