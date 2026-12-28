@@ -34,5 +34,9 @@
     <string>Free software: Apache-2.0, and GPL-3.0-or-later as packaged. See the licenses in the application.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>UTTSMachService</key>
+    <string>@MACH_SERVICE@</string>
+    <key>UTTSMachServiceIfRunning</key>
+    <string>@MACH_SERVICE_IF_RUNNING@</string>
 </dict>
 </plist>

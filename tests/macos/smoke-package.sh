@@ -110,14 +110,35 @@ oldest="$(plist LSMinimumSystemVersion)"
 [ "$(plist CFBundleExecutable)" = utts-reader ] || fail "the application does not start utts-reader"
 [ -n "$version" ] && [ -n "$identifier" ] && [ -n "$oldest" ] || fail "the Info.plist lacks a version, an identifier or the oldest macOS"
 [ -f "$APP/Contents/Resources/$(plist CFBundleIconFile).icns" ] || fail "the icon the application names is not in it"
-for program in utts-reader utts-service utts; do
+for program in utts-reader utts-service utts utts-voices-relay; do
     [ -x "$MACOS/$program" ] || fail "$program is not in the application"
+done
+# The extension that gives the voices to macOS, signed into its sandbox, and the two names it
+# and the reader know the relay by.
+EXTENSION="$APP/Contents/PlugIns/UniversalTTSVoices.appex"
+[ -x "$EXTENSION/Contents/MacOS/UniversalTTSVoices" ] || fail "the voice extension is not in the application"
+extension_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$EXTENSION/Contents/Info.plist"; }
+[ "$(extension_plist CFBundleIdentifier)" = "$identifier.voices" ] || fail "the extension is not named after the application: $(extension_plist CFBundleIdentifier)"
+[ "$(extension_plist NSExtension:NSExtensionPointIdentifier)" = com.apple.AudioUnit ] || fail "the extension does not say it is an audio unit"
+codesign -d --entitlements - --xml "$EXTENSION" >"$WORK/entitlements.plist" 2>/dev/null || fail "the extension is not signed"
+entitlement() { /usr/libexec/PlistBuddy -c "Print :$1" "$WORK/entitlements.plist" 2>/dev/null; }
+[ "$(entitlement com.apple.security.app-sandbox)" = true ] || fail "the extension is not signed into a sandbox"
+group="$(entitlement com.apple.security.application-groups:0)" || fail "the extension is signed without an application group"
+for key in UTTSMachService UTTSMachServiceIfRunning; do
+    name="$(plist "$key")"
+    [ "$name" = "$(extension_plist "$key")" ] || fail "the reader and the extension do not agree on $key"
+    case "$name" in "$group".?*) ;; *) fail "$key is $name, which the sandbox of the group $group does not let the extension reach" ;; esac
 done
 for item in catalog/models.json docs/openapi.yaml espeak-ng-data.bin audiocpp-build.json licenses/README.txt \
             licenses/espeak-ng/COPYING licenses/qt/LGPL-3.0.txt licenses/qt/README.txt licenses/audio.cpp/LICENSE; do
     [ -f "$MACOS/$item" ] || fail "$item is not where the programs look for it"
 done
 pass "version $version, identifier $identifier, for macOS $oldest and later (this is macOS $(sw_vers -productVersion) on $(uname -m))"
+pass "the voice extension is in it, signed into a sandbox of the group $group"
+# This test must leave the session of the user as it found it: the reader under test is told to
+# keep its things elsewhere, and so it gives launchd nothing.
+AGENT="$HOME/Library/LaunchAgents/$identifier.voices-relay.plist"
+AGENT_BEFORE=0; [ ! -e "$AGENT" ] || AGENT_BEFORE=1
 
 # ---- Every library comes from the application or from macOS ---------------------------------------
 # dyld names each library as it loads it. With the hardened runtime of a release signature it
@@ -226,6 +247,7 @@ fi
 service_gone() { [ -z "$(running utts-service)" ]; }
 wait_until 50 service_gone || fail "the service still runs after utts stop"
 [ -f "$WORK/data/config.json" ] || fail "the settings are gone"
+[ "$AGENT_BEFORE" -eq 1 ] || [ ! -e "$AGENT" ] || fail "the reader under test gave launchd an agent of the user's session: $AGENT"
 codesign --verify --deep --strict "$APP" 2>"$WORK/codesign.log" || { cat "$WORK/codesign.log" >&2; fail "the programs changed the application while they ran: its signature no longer verifies"; }
 pass "the service stopped when asked, and the application is as it was: nothing wrote into it"
 echo "the package passed"

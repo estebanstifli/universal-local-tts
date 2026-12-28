@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The extension that gives the voices of the service to macOS: a speech synthesis provider,
+     which is an audio unit of the type "ausp". scripts/package-macos.sh fills in the version,
+     the identifier and the names of the Mach services it reaches the service through. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Universal Local TTS Voices</string>
+    <key>CFBundleExecutable</key>
+    <string>UniversalTTSVoices</string>
+    <key>CFBundleIdentifier</key>
+    <string>@BUNDLE_ID@.voices</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>UniversalTTSVoices</string>
+    <key>CFBundlePackageType</key>
+    <string>XPC!</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>@MACOS_MIN@</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionAttributes</key>
+        <dict>
+            <key>AudioComponents</key>
+            <array>
+                <dict>
+                    <key>description</key>
+                    <string>Universal Local TTS Voices</string>
+                    <key>manufacturer</key>
+                    <string>UTTS</string>
+                    <key>name</key>
+                    <string>Universal Local TTS: Voices</string>
+                    <key>sandboxSafe</key>
+                    <true/>
+                    <key>subtype</key>
+                    <string>uttv</string>
+                    <key>tags</key>
+                    <array>
+                        <string>Speech Synthesizer</string>
+                    </array>
+                    <key>type</key>
+                    <string>ausp</string>
+                    <key>version</key>
+                    <integer>65536</integer>
+                </dict>
+            </array>
+        </dict>
+        <key>NSExtensionPointIdentifier</key>
+        <string>com.apple.AudioUnit</string>
+        <key>NSExtensionPrincipalClass</key>
+        <string>UTTSVoicesFactory</string>
+    </dict>
+    <key>UTTSMachService</key>
+    <string>@MACH_SERVICE@</string>
+    <key>UTTSMachServiceIfRunning</key>
+    <string>@MACH_SERVICE_IF_RUNNING@</string>
+</dict>
+</plist>

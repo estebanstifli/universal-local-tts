@@ -3,7 +3,8 @@
 # from a finished build.
 #
 #   scripts/package-macos.sh --build-dir build/release [--out DIR] [--qt-dir DIR]
-#                            [--bundle-id ID] [--identity NAME] [--allow-native-engine]
+#                            [--bundle-id ID] [--app-group ID] [--identity NAME]
+#                            [--allow-native-engine]
 #
 # The build must have the service and the reader (scripts/build.sh --desktop), made with the Qt
 # of the Qt Project (scripts/install-qt.sh), and an engine library that runs on other people's
@@ -14,10 +15,12 @@
 # What is made:
 #
 #   Universal TTS Reader.app
-#     Contents/MacOS        utts-reader (what the application starts), utts-service, utts, and
-#                           links to what they read next to themselves
+#     Contents/MacOS        utts-reader (what the application starts), utts-service, utts,
+#                           utts-voices-relay, and links to what they read next to themselves
 #     Contents/Frameworks   the engine library and the Qt frameworks the reader uses
-#     Contents/PlugIns      the two Qt plugins the reader loads: Cocoa windows, SQLite
+#     Contents/PlugIns      the two Qt plugins the reader loads (Cocoa windows, SQLite), and
+#                           UniversalTTSVoices.appex, the extension that gives the voices of
+#                           the service to macOS
 #     Contents/Resources    the icon, the catalog, the API description, the eSpeak NG data and
 #                           the licenses of everything in the package
 #   UniversalLocalTTS-<version>-macos-<processor>.dmg
@@ -34,6 +37,12 @@
 #
 # --bundle-id is the identifier macOS knows the application by (permissions and settings of
 # the system are kept under it): it must stay the same from one version to the next.
+#
+# --app-group is the application group the voice extension is signed with. The extension runs
+# in a sandbox, and reaches the service through Mach services whose names begin with this
+# identifier and no others. For an application signed with a Developer ID it has to begin with
+# the Team ID of the certificate and a period ("ABCDE12345.utts"); the default is for the ad
+# hoc signature only.
 set -eu
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,6 +50,7 @@ BUILD=""
 OUT=""
 QT=""
 BUNDLE_ID="io.github.estebanstifli.universal-local-tts.reader"
+APP_GROUP="group.io.github.estebanstifli.utts"
 IDENTITY="-"
 ALLOW_NATIVE=0
 while [ $# -gt 0 ]; do
@@ -49,9 +59,10 @@ while [ $# -gt 0 ]; do
         --out) OUT="$2"; shift ;;
         --qt-dir) QT="$2"; shift ;;
         --bundle-id) BUNDLE_ID="$2"; shift ;;
+        --app-group) APP_GROUP="$2"; shift ;;
         --identity) IDENTITY="$2"; shift ;;
         --allow-native-engine) ALLOW_NATIVE=1 ;;
-        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -65,16 +76,19 @@ BIN="$BUILD/bin"
 for tool in otool install_name_tool lipo codesign hdiutil plutil ditto; do
     command -v "$tool" >/dev/null 2>&1 || die "this needs $tool (the command line tools of Xcode)"
 done
-for program in utts utts-service utts-reader; do
+for program in utts utts-service utts-reader utts-voices-relay UniversalTTSVoices; do
     [ -x "$BIN/$program" ] || die "$program is not in $BIN: build with scripts/build.sh --desktop"
 done
+case "$APP_GROUP" in *[!A-Za-z0-9._-]*|""|.*) die "--app-group $APP_GROUP is not the identifier of an application group" ;; esac
+MACH_SERVICE="$APP_GROUP.relay"
+MACH_SERVICE_IF_RUNNING="$APP_GROUP.relay.running"
 [ -f "$BIN/utts-reader.icns" ] || die "utts-reader.icns is not in $BIN: the build of the reader makes it"
 
 VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:[A-Z]*=//p' "$BUILD/CMakeCache.txt")"
 [ -n "$VERSION" ] || die "cannot read the version from $BUILD/CMakeCache.txt"
 ARCH="$(lipo -archs "$BIN/utts-reader")"
 case "$ARCH" in arm64|x86_64) ;; *) die "utts-reader is built for [$ARCH]: one processor at a time is packaged" ;; esac
-for program in utts utts-service; do
+for program in utts utts-service utts-voices-relay UniversalTTSVoices; do
     [ "$(lipo -archs "$BIN/$program")" = "$ARCH" ] || die "$program is not built for $ARCH, as utts-reader is"
 done
 
@@ -112,7 +126,9 @@ APP_NAME="Universal TTS Reader"
 ROOT="$STAGE/image"
 APP="$ROOT/$APP_NAME.app"
 CONTENTS="$APP/Contents"
-mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$CONTENTS/PlugIns/platforms" "$CONTENTS/PlugIns/sqldrivers" "$CONTENTS/Resources"
+EXTENSION="$CONTENTS/PlugIns/UniversalTTSVoices.appex"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$CONTENTS/PlugIns/platforms" "$CONTENTS/PlugIns/sqldrivers" "$CONTENTS/Resources" \
+         "$EXTENSION/Contents/MacOS"
 
 # The folders a program looks in for the libraries it names with @rpath.
 rpaths() {
@@ -124,12 +140,14 @@ rpaths() {
 dependencies() { otool -L "$1" | sed -n 's/^[[:space:]]\{1,\}\(.*\) (compatibility version.*$/\1/p'; }
 
 # ---- The programs ------------------------------------------------------------------------------
-for program in utts-reader utts-service utts; do
-    install -m 755 "$BIN/$program" "$CONTENTS/MacOS/$program"
+install -m 755 "$BIN/UniversalTTSVoices" "$EXTENSION/Contents/MacOS/UniversalTTSVoices"
+for program in utts-reader utts-service utts utts-voices-relay; do install -m 755 "$BIN/$program" "$CONTENTS/MacOS/$program"; done
+for program in "$CONTENTS/MacOS/utts-reader" "$CONTENTS/MacOS/utts-service" "$CONTENTS/MacOS/utts" "$CONTENTS/MacOS/utts-voices-relay" \
+               "$EXTENSION/Contents/MacOS/UniversalTTSVoices"; do
     # A folder of the machine that built the program is of no use on another one.
-    rpaths "$CONTENTS/MacOS/$program" > "$STAGE/rpaths.txt"
+    rpaths "$program" > "$STAGE/rpaths.txt"
     while IFS= read -r path; do
-        case "$path" in /*) install_name_tool -delete_rpath "$path" "$CONTENTS/MacOS/$program" ;; esac
+        case "$path" in /*) install_name_tool -delete_rpath "$path" "$program" ;; esac
     done < "$STAGE/rpaths.txt"
 done
 rpaths "$CONTENTS/MacOS/utts-reader" | grep -qx '@executable_path/../Frameworks' ||
@@ -189,7 +207,8 @@ printf '[Paths]\nPlugins = PlugIns\n' > "$CONTENTS/Resources/qt.conf"
 
 # Every file of the application that holds a program or a library.
 {
-    for program in utts-reader utts-service utts; do echo "$CONTENTS/MacOS/$program"; done
+    for program in utts-reader utts-service utts utts-voices-relay; do echo "$CONTENTS/MacOS/$program"; done
+    echo "$EXTENSION/Contents/MacOS/UniversalTTSVoices"
     echo "$CONTENTS/Frameworks/$ENGINE_LIB"
     while IFS= read -r framework; do echo "$CONTENTS/Frameworks/$framework.framework/Versions/A/$framework"; done < "$STAGE/frameworks.txt"
     echo "$CONTENTS/PlugIns/platforms/libqcocoa.dylib"
@@ -252,10 +271,19 @@ for item in espeak-ng-data.bin audiocpp-build.json catalog docs licenses; do
 done
 
 # ---- What the application says of itself -------------------------------------------------------
-sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" -e "s|@MACOS_MIN@|$MACOS_MIN|g" \
-    "$REPO/packaging/macos/Info.plist.in" > "$CONTENTS/Info.plist"
-plutil -lint "$CONTENTS/Info.plist" >/dev/null || die "the Info.plist that was written is not valid"
+fill_in() {
+    sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" -e "s|@MACOS_MIN@|$MACOS_MIN|g" -e "s|@APP_GROUP@|$APP_GROUP|g" \
+        -e "s|@MACH_SERVICE@|$MACH_SERVICE|g" -e "s|@MACH_SERVICE_IF_RUNNING@|$MACH_SERVICE_IF_RUNNING|g" "$1" > "$2"
+    plutil -lint "$2" >/dev/null || die "$(basename "$2"), as it was written, is not a valid property list"
+}
+fill_in "$REPO/packaging/macos/Info.plist.in" "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
+# The extension: a bundle of its own inside the application, with the sandbox it is signed into.
+fill_in "$REPO/packaging/macos/voices-Info.plist.in" "$EXTENSION/Contents/Info.plist"
+fill_in "$REPO/packaging/macos/voices.entitlements.in" "$STAGE/voices.entitlements"
+# As macOS writes such a list itself, without the comments: what reads it when the extension
+# is started is stricter than what reads it here.
+plutil -convert xml1 "$STAGE/voices.entitlements"
 
 # ---- The signature -----------------------------------------------------------------------------
 # From the inside out: the libraries and the helper programs first, the application last,
@@ -271,6 +299,8 @@ sign "$CONTENTS/PlugIns/platforms/libqcocoa.dylib" "$CONTENTS/PlugIns/sqldrivers
 while IFS= read -r framework; do sign "$CONTENTS/Frameworks/$framework.framework"; done < "$STAGE/frameworks.txt"
 sign --identifier "$BUNDLE_ID.service" "$CONTENTS/MacOS/utts-service"
 sign --identifier "$BUNDLE_ID.cli" "$CONTENTS/MacOS/utts"
+sign --identifier "$BUNDLE_ID.voices-relay" "$CONTENTS/MacOS/utts-voices-relay"
+sign --entitlements "$STAGE/voices.entitlements" "$EXTENSION"
 sign "$APP"
 codesign --verify --deep --strict "$APP" || die "the signature of the application does not verify"
 
@@ -295,7 +325,7 @@ ditto "$APP" "$OUT/$APP_NAME.app"
 
 echo "application: $OUT/$APP_NAME.app"
 echo "  version $VERSION for $ARCH, macOS $MACOS_MIN and later, Qt $QT_VERSION ($(tr '\n' ' ' < "$STAGE/frameworks.txt" | sed 's/ $//'))"
-echo "  identifier $BUNDLE_ID, signed $( [ "$IDENTITY" = "-" ] && echo 'ad hoc' || echo 'with a Developer ID' )"
+echo "  identifier $BUNDLE_ID, application group $APP_GROUP, signed $( [ "$IDENTITY" = "-" ] && echo 'ad hoc' || echo 'with a Developer ID' )"
 echo "  $(du -sh "$APP" | cut -f1) on the disk"
 echo "image: $DMG"
 shasum -a 256 "$DMG"
