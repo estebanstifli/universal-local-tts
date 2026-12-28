@@ -68,7 +68,15 @@ timed() {  # timed <seconds> <program...>: the program, ended if it takes longer
     code=0
     wait "$child" 2>/dev/null || code=$?
     kill "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
     return "$code"
+}
+wait_seconds() {  # wait_seconds <seconds> <command...>: until the command succeeds, for that long at most
+    limit=$(( $(date +%s) + $1 )); shift
+    until "$@" >/dev/null 2>&1; do
+        [ "$(date +%s)" -lt "$limit" ] || return 1
+        sleep 1
+    done
 }
 wait_until() {  # wait_until <tries of 0.2 s> <command...>
     limit="$1"; shift
@@ -85,15 +93,18 @@ diagnose() {
         echo "---- pluginkit"; pluginkit -m -A -D -vv -i "$EXTENSION_ID" 2>&1 || true
         echo "---- launchctl"; launchctl print "$DOMAIN/$LABEL" 2>&1 | head -n 40 || true
         echo "---- processes"; pgrep -fl "utts|UniversalTTSVoices" || true
-        echo "---- log"
-        log show --last 20m --info --style compact \
-            --predicate 'subsystem BEGINSWITH "utts.voices" OR process == "UniversalTTSVoices" OR process == "utts-voices-relay" OR (eventMessage CONTAINS[c] "UniversalTTSVoices")' 2>&1 | tail -n 300 || true
+        echo "---- what the extension and the relay said"
+        log show --last 30m --info --style compact --predicate 'subsystem BEGINSWITH "utts.voices"' 2>&1 || true
     } > "$OUT/system.txt" 2>&1
+    # And all that the system said of them, for when the above does not explain a failure.
+    log show --last 30m --info --style compact \
+        --predicate 'process == "UniversalTTSVoices" OR process == "utts-voices-relay" OR (eventMessage CONTAINS[c] "UniversalTTSVoices")' > "$OUT/system-all.txt" 2>&1 || true
+    cp "$WORK/say-voices.txt" "$OUT/say-voices.txt" 2>/dev/null || true
 }
 fail() {
     echo "FAILED: $*" >&2
     diagnose
-    cat "$OUT/system.txt" >&2
+    tail -n 200 "$OUT/system.txt" >&2
     exit 1
 }
 cleanup() {
@@ -114,7 +125,7 @@ trap cleanup EXIT
 # The voices of ours that the system lists, one name a line.
 system_voices() {
     timed 60 say -v '?' > "$WORK/say-voices.txt" 2>/dev/null || true
-    sed -nE 's/^(UTTS .*[^ ]) +[a-z]{2,3}[_-][A-Za-z0-9_-]+ +#.*$/\1/p' "$WORK/say-voices.txt"
+    sed -nE 's/^(UTTS .*[^ ]) +[a-z]{2,3}([_-][A-Za-z0-9_-]+)? +#.*$/\1/p' "$WORK/say-voices.txt"
 }
 has_system_voices() { [ -n "$(system_voices)" ]; }
 # How long a sound file is, and how loud: "<seconds> <peak of 32767>"; fails for no speech.
@@ -170,6 +181,8 @@ PY
 expected="$(grep -c . "$WORK/expected.tsv" || true)"
 [ "$expected" -ge 1 ] || fail "the service has no installed voices: $(head -c 600 "$WORK/models.json")"
 
+reader_gone() { [ -z "$(running utts-reader)" ]; }
+
 # ---- Whether macOS found the extension by itself ---------------------------------------------------
 known() { pluginkit -m -A -D -i "$EXTENSION_ID" | grep -q "$EXTENSION_ID"; }
 if wait_until 150 known; then
@@ -179,18 +192,36 @@ else
     note "macOS did not find the extension by itself within 30 s"
     FOUND=no
 fi
-if [ "$FOUND" = itself ] && wait_until 60 has_system_voices; then
-    pass "the voices are in the system's list without anything else being done"
+# What it takes for the voices to be in the system's list: nothing, which is what a person
+# does, or else one thing after another that a person would not do, each said, so that it is
+# known what was needed.
+STARTED="$(date +%s)"
+HOW=""
+if wait_seconds 90 has_system_voices; then
+    HOW="without anything else being done"
 else
-    # What a person would not do: said, so that it is known that it was needed.
-    note "the voices did not come into the system's list by themselves: telling macOS of the extension by hand"
-    "$LSREGISTER" -f -R -trusted "$APP" || true
-    pluginkit -a "$EXTENSION" || true
-    pluginkit -e use -i "$EXTENSION_ID" || true
+    note "the voices are not in the system's list 90 s after the application was opened"
+    for step in "open the application again" "pluginkit -e use" "pluginkit -a" "lsregister -f -R -trusted"; do
+        case "$step" in
+            open*)
+                timed 15 "$MACOS/utts-reader" --quit || true
+                wait_until 50 reader_gone || true
+                open "$APP" || true
+                ;;
+            "pluginkit -e use") pluginkit -e use -i "$EXTENSION_ID" || true ;;
+            "pluginkit -a") pluginkit -a "$EXTENSION" || true ;;
+            lsregister*) "$LSREGISTER" -f -R -trusted "$APP" || true ;;
+        esac
+        if wait_seconds 45 has_system_voices; then
+            HOW="after: $step"
+            break
+        fi
+        note "the voices are still not in the system's list 45 s after: $step"
+    done
     note "pluginkit now says: $(pluginkit -m -A -D -v -i "$EXTENSION_ID" | tr -s ' \t' ' ' | cut -c1-200)"
-    wait_until 60 has_system_voices || fail "the system does not list the voices: $(grep -c . "$WORK/say-voices.txt" || true) voices in all, none of ours"
-    pass "the voices are in the system's list, after macOS was told of the extension by hand (lsregister, pluginkit -a, pluginkit -e use)"
 fi
+[ -n "$HOW" ] || fail "the system does not list the voices: $(grep -c . "$WORK/say-voices.txt" || true) voices in all, none of ours"
+pass "the voices are in the system's list $(( $(date +%s) - STARTED )) s after macOS knew the extension, $HOW"
 system_voices > "$WORK/listed.txt"
 listed="$(grep -c . "$WORK/listed.txt" || true)"
 missing="$(cut -f 1 "$WORK/expected.tsv" | grep -vxF -f "$WORK/listed.txt" | grep -c . || true)"
@@ -200,7 +231,6 @@ pass "say -v '?' lists $listed voices of the service, which has $expected: $(hea
 
 # ---- With nothing of ours running: looking starts nothing, speaking starts the service ------------
 timed 15 "$MACOS/utts-reader" --quit || fail "the reader takes no commands"
-reader_gone() { [ -z "$(running utts-reader)" ]; }
 wait_until 50 reader_gone || fail "the reader did not quit"
 cli stop --own > "$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
 service_gone() { [ -z "$(running utts-service)" ]; }
@@ -254,15 +284,17 @@ done < "$WORK/chosen.tsv"
 # ---- The rate the person chose -----------------------------------------------------------------------
 # How macOS hands the rate over is its business; what comes of it is told, not judged, until
 # it has been seen on more than one version of the system.
-if timed 300 say -v "$last_name" -r 320 -o "$OUT/say-fast.aiff" "$TEXT" > "$WORK/say.txt" 2>&1 && fast="$(heard "$OUT/say-fast.aiff")"; then
-    note "say -r 320 with \"$last_name\": ${fast% *} s ($last_seconds s at the usual rate)"
-else
-    note "say -r 320 with \"$last_name\" made no speech: $(cat "$WORK/say.txt")"
-fi
+for rate in 90 180 270 360; do
+    if timed 300 say -v "$last_name" -r "$rate" -o "$OUT/say-rate-$rate.aiff" "$TEXT" > "$WORK/say.txt" 2>&1 && paced="$(heard "$OUT/say-rate-$rate.aiff")"; then
+        note "say -r $rate with \"$last_name\": ${paced% *} s ($last_seconds s without -r)"
+    else
+        note "say -r $rate with \"$last_name\" made no speech: $(cat "$WORK/say.txt")"
+    fi
+done
 
 # ---- The end ---------------------------------------------------------------------------------------
 diagnose
-grep -E "a request for|the service has|voices now" "$OUT/system.txt" | tail -n 12 | cut -c1-220 || true
+grep -E "a request for|voices now|no connection|did not" "$OUT/system.txt" | tail -n 20 | cut -c1-400 || true
 cli stop --own > "$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
 wait_until 50 service_gone || fail "the service still runs after utts stop"
 launchctl bootout "$DOMAIN/$LABEL" || fail "launchd does not let go of the agent"

@@ -261,6 +261,9 @@ void App::start(const QStringList & arguments) {
             QString problem;
             if (!setSystemVoices(true, &problem)) qWarning("%s", qUtf8Printable(problem));
         }
+        // macOS learns of the extension of an application when the application is opened,
+        // which on its first start is a moment after this: it is told of the voices then.
+        if (systemVoicesEnabled()) QTimer::singleShot(5000, this, [] { systemVoicesChanged(); });
         connect(&models_, &ModelStore::installedChanged, this, [] {
             if (systemVoicesEnabled()) systemVoicesChanged();
         });

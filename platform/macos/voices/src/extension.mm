@@ -56,6 +56,31 @@ std::string info_string(NSString * key) {
     return [value isKindOfClass:NSString.class] ? std::string([(NSString *)value UTF8String]) : std::string();
 }
 
+// The markup of a request without what it says: the tags the system writes itself (speak and
+// prosody, with the rate and the volume the person chose) as they are, any other tag by its
+// name, and "..." where there is text. The text is the user's, and stays out of the log.
+std::string shape_of(const std::string & ssml) {
+    std::string out;
+    bool in_text = false;
+    for (size_t i = 0; i < ssml.size() && out.size() < 400;) {
+        if (ssml[i] != '<') {
+            if (!in_text) out += "...";
+            in_text = true;
+            ++i;
+            continue;
+        }
+        in_text = false;
+        const size_t end = ssml.find('>', i);
+        if (end == std::string::npos) break;
+        const std::string tag = ssml.substr(i, end - i + 1);
+        const bool closing = tag.size() > 1 && tag[1] == '/';
+        const std::string name = tag.substr(0, tag.find_first_of(" \t\r\n/>", closing ? 2 : 1));
+        out += closing || name == "<speak" || name == "<prosody" ? tag : name + ">";
+        i = end + 1;
+    }
+    return out;
+}
+
 // A connection to the service through one of the relay's two names; nullptr when there is none.
 utts_client * connect_to_service(bool start_it, int timeout_ms) {
     const std::string name = info_string(start_it ? @"UTTSMachService" : @"UTTSMachServiceIfRunning");
@@ -259,7 +284,7 @@ int32_t UTTS_CALL on_audio(void * user, const int16_t * samples, size_t count) {
 void produce(const std::shared_ptr<Job> & job, const std::string & ssml, const std::string & model, const std::string & voice) {
     @autoreleasepool {
         const std::vector<utts::macvoices::Step> steps = utts::macvoices::plan_speech(ssml);
-        // What was asked, without what was said: the text is the user's, and stays out of the log.
+        // What was asked, without what was said.
         float speed = 1.0f;
         for (const utts::macvoices::Step & step : steps) {
             if (step.kind == utts::macvoices::Step::Kind::Speak) {
@@ -267,8 +292,8 @@ void produce(const std::shared_ptr<Job> & job, const std::string & ssml, const s
                 break;
             }
         }
-        note([NSString stringWithFormat:@"a request for %s/%s: %lu bytes of markup, %lu step(s), speed %.2f", model.c_str(), voice.c_str(),
-                                        (unsigned long)ssml.size(), (unsigned long)steps.size(), speed]);
+        note([NSString stringWithFormat:@"a request for %s/%s: %lu step(s), speed %.2f, from %s", model.c_str(), voice.c_str(),
+                                        (unsigned long)steps.size(), speed, shape_of(ssml).c_str()]);
         utts_client * client = steps.empty() ? nullptr : connect_to_service(true, kConnectTimeoutMs);
         if (!client) {
             finish(job);
