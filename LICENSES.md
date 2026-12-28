@@ -127,12 +127,13 @@ under the GPL-3.0-or-later. Two things are true at the same time, and they pull 
   in compiled DLL form with the program", because by its reading they stop being System
   Libraries once they are distributed with it. (Read on 27 December 2026.)
 
-The copyright holders whose reading matters are those of eSpeak NG. **This has not been
-decided**, and no release has been published. The alternative that leaves no doubt is to take
-the DLLs out of the package and have the installer require Microsoft's own redistributable
-package on the computer: the user installs it once, with administrator rights, when it is
-missing or older than the compiler that built the programs. It costs the installation without
-an administrator on such computers. It is not implemented.
+The copyright holders whose reading matters are those of eSpeak NG. **The author of the project
+decided on 28 December 2026 to keep the DLLs in the installer**, as many free programs do, and
+version 0.1.0 was published that way; the question itself stays open. The alternative that
+leaves no doubt is to take the DLLs out of the package and have the installer require
+Microsoft's own redistributable package on the computer: the user installs it once, with
+administrator rights, when it is missing or older than the compiler that built the programs.
+It costs the installation without an administrator on such computers. It is not implemented.
 
 ### LAME, for MP3
 

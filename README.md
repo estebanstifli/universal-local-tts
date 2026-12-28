@@ -8,8 +8,8 @@ from the command line, from an OpenAI-compatible local API, or as Windows system
 free software built on [audio.cpp](https://github.com/0xShug0/audio.cpp): no accounts, no
 telemetry, nothing sent anywhere, and offline once a voice model is installed.
 
-> **Status: the first version, 0.1.0, is being prepared, for Windows only.** It is not on the
-> [Releases page](https://github.com/estebanstifli/universal-local-tts/releases) yet. What exists and is tested today is the service, the
+> **Status: version 0.1.0 is the first one, and it is for Windows only**; it is on the
+> [Releases page](https://github.com/estebanstifli/universal-local-tts/releases). What exists and is tested today is the service, the
 > command line, the REST API and the SDK, on Windows and on Linux, and on Windows also the
 > selected-text reader, the SAPI 5 voices and the installer. On macOS the service builds and
 > passes the tests in CI, but nobody has used it on a Mac. **These do not exist yet:** the
@@ -31,11 +31,6 @@ telemetry, nothing sent anywhere, and offline once a voice model is installed.
 4. **Let it download the voices**, and leave *Start the reader* ticked on the last page.
 
 Then select some text in any application and press **Ctrl+Alt+R**.
-
-> Version 0.1.0 is not published yet, so the link of step 1 has nothing to offer. Until it is,
-> the installer is built from this repository ([Building the installer](#building-the-installer))
-> or taken, unsigned, from the `windows-installer` artifact of a
-> [CI run](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml).
 
 What it needs: 64-bit Windows 10, version 1809 or later; a processor with AVX2, which Intel's
 Core processors have had since 2013 and AMD's Ryzen from the start; and 75 MB for the program
@@ -563,5 +558,5 @@ that include eSpeak-ng, which is required for Kokoro's phonemization, are distri
 license, which is shown before the model is downloaded. The license texts are staged next to the
 programs, in `licenses/`; the Windows installer shows a summary of them before it installs
 anything, and carries the source of eSpeak-ng. It also carries Microsoft's Visual C++ runtime,
-which is not free software: whether that may go in the same package is an open question,
-explained in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).
+which is not free software: many free programs do the same, and whether a GPL program may is
+a question with two answers, explained in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).

@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is built, signed and waiting to be published. No packages for Linux or macOS |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. No packages for Linux or macOS |
 
 **Automated tests, latest run:**
 
@@ -378,7 +378,7 @@ MP3, as it was checked:
 | Windows installer | **Done**, with caveats: see below |
 | Linux and macOS packages | Not started |
 | Code signing | **Done** for Windows: `package-windows.ps1 -Sign` |
-| A published release, with its checksum | 0.1.0 for Windows is built and signed; **not published yet** |
+| A published release, with its checksum | **Done**: 0.1.0, for Windows, on 28 December 2026 |
 
 The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 [scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
@@ -416,8 +416,8 @@ Caveats of the installer:
   machine run one of another identity, built from the same files, and CI runs the real one
   unsigned. What Windows SmartScreen says about it is not known; a certificate like this one
   does not by itself keep SmartScreen from warning about a program few people have downloaded.
-- **There is no published release yet.** Version 0.1.0 is built and signed; CI cannot make a
-  release, because the key of the certificate is not a file that it could be given.
+- CI cannot make a release, because the key of the certificate is not a file that it could be
+  given: version 0.1.0 was built, signed and published from the author's machine.
 - Not tried: a download that stops half way, or a computer with no network; the reader started
   by Windows at sign-in (the entry is checked, in CI, and nobody signed in); removal with the
   system voices registered by a user who is not an administrator, where the uninstaller asks
@@ -435,20 +435,20 @@ Caveats of the installer:
 Written down on 27 December 2026, with the author of the project, so that none of it is lost.
 
 **Before a release is published.**
-- Decide whether Microsoft's runtime DLLs stay in the installer. The Free Software Foundation
-  says they may not be distributed with a GPL program; the text of the GPL-3.0 does not say
-  so, and other free programs ship them. The alternative is to require Microsoft's
-  redistributable package on the computer, which costs the installation without an
-  administrator where it is missing. Both sides are in
+- ~~Decide whether Microsoft's runtime DLLs stay in the installer.~~ Decided on 28 December
+  2026: they stay, as in many free programs. The Free Software Foundation says they may not
+  be distributed with a GPL program; the text of the GPL-3.0 does not say so. The alternative
+  is to require Microsoft's redistributable package on the computer, which costs the
+  installation without an administrator where it is missing. Both sides are in
   [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question).
 - ~~Sign the installer.~~ Done on 28 December 2026.
 - Install it by hand on a clean Windows 10 and on Windows 11, start the reader from its
   shortcut, and try what the scripts did not: no network, signing in again with the autostart
   task ticked, removal with the system voices registered from an account that is not an
   administrator.
-- Publish the release, with the installer and its SHA-256, and take out of the README the
-  note that says it is not published. A release is made on the author's machine, where the
-  certificate is: the steps are in the README, under *Signing, and making a release*.
+- ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0. A release is made
+  on the author's machine, where the certificate is: the steps are in the README, under
+  *Signing, and making a release*.
 
 **Listening.** The author has heard it once and found it good. Still to be listened to, one by
 one and with a note of what was heard: each of the four models and a sample of their voices; the
