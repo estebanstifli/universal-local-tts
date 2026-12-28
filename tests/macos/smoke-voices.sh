@@ -341,6 +341,42 @@ python3 -I -c 'import sys; usual, slow, fast, faster = map(float, sys.argv[1:]);
     fail "the rate is not followed: $slow s at 90 words a minute, $last_seconds s without a rate, $fast s at 270, $faster s at 360"
 pass "the rate is followed with \"$last_name\": $slow s at 90 words a minute, $last_seconds s without a rate, $fast s at 270, $faster s at 360"
 
+# ---- Turned off, and on again ------------------------------------------------------------------------
+# What the check box of the settings does, asked from a command line. Off: launchd no longer
+# has the relay, and the voices leave the system's list. It stays off when the reader starts
+# again. On: they are back.
+open_reader() {
+    open "$APP" || fail "macOS could not open the application"
+    wait_until 150 reader_runs || fail "the reader did not start"
+    reader_pid="$(running utts-reader | head -n 1)"
+    has_window() { [ -n "$(osascript -e "tell application \"System Events\" to get name of windows of (first process whose unix id is $reader_pid)" 2>/dev/null)" ]; }
+    wait_until 150 has_window || fail "the reader shows no window"
+}
+quit_reader() {
+    timed 15 "$MACOS/utts-reader" --quit || fail "the reader takes no commands"
+    wait_until 50 reader_gone || fail "the reader did not quit"
+}
+open_reader
+timed 15 "$MACOS/utts-reader" --system-voices off || fail "the reader did not take --system-voices off"
+agent_gone() { [ ! -e "$AGENT" ] && ! launchctl print "$DOMAIN/$LABEL"; }
+wait_until 100 agent_gone || fail "the voices were turned off, and launchd still has the agent"
+TURNED="$(date +%s)"
+no_system_voices() { [ -z "$(system_voices)" ]; }
+wait_seconds 90 no_system_voices || fail "the voices are still in the system's list 90 s after they were turned off"
+pass "turned off from the reader, the agent is gone and the voices left the system's list $(( $(date +%s) - TURNED )) s later"
+quit_reader
+open_reader
+sleep 8
+agent_gone || fail "the reader turned the voices on again by itself when it was started"
+pass "they stay off when the reader is started again"
+timed 15 "$MACOS/utts-reader" --system-voices on || fail "the reader did not take --system-voices on"
+wait_until 100 agent_loaded || fail "the voices were turned on, and launchd has no agent"
+TURNED="$(date +%s)"
+wait_seconds 90 all_listed || fail "the voices were turned on again, and the system's list is not that of the service 90 s later ($(grep -c . "$WORK/listed.txt" || true) listed):
+$(head -n 12 "$WORK/problems.txt")"
+pass "turned on again, the $expected voices were back in the system's list $(( $(date +%s) - TURNED )) s later"
+quit_reader
+
 # ---- The end ---------------------------------------------------------------------------------------
 diagnose
 sed -n '/^---- what the extension/,$p' "$OUT/system.txt" | sed -E 's/^[0-9-]+ ([0-9:.]+) [A-Za-z]+ +([A-Za-z-]+)\[([0-9]+):[0-9a-f]+\] \[[^]]*\]/\1 \2 \3:/' | tail -n 60 | cut -c1-400 || true

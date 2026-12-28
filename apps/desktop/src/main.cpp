@@ -3,7 +3,8 @@
 //   utts-reader [--minimized] [--data-dir <dir>] [command...]
 //
 // Commands, which a copy that is already running carries out for the one that was just started:
-// --show, --read-selection, --read-clipboard, --read-file <path>, --pause, --stop, --quit.
+// --show, --read-selection, --read-clipboard, --read-file <path>, --pause, --stop, --quit, and
+// on macOS --system-voices on|off.
 // With --own, --quit ends the running copy only when it was started from the folder of this one:
 // what an installer asks before it replaces or removes the program.
 

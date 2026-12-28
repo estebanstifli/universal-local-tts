@@ -224,13 +224,27 @@ jobs:
       # application or from macOS. The signature is ad hoc: it names no one.
       - name: Build the application and its disk image (macOS)
         if: runner.os == 'macOS'
+        id: package-macos
         run: sh scripts/package-macos.sh --build-dir build/release
 
-      - name: Mount the image, copy the application out and use it (macOS)
+      # The voices of the service in the system's own voice list: the application is put in
+      # /Applications and opened, and from then on the system's own speech is used: say lists
+      # every voice of the four models and speaks with one of each into a file, with the
+      # service stopped beforehand, and the rate is followed. Unlike the other tests this one
+      # uses the real places of the user, which on this throwaway machine are nobody's. It goes
+      # before the test of the disk image, while macOS has never seen the application: that is
+      # how a person meets it.
+      - name: The voices of the service as voices of macOS
         if: runner.os == 'macOS'
+        run: |
+          sh tests/macos/smoke-voices.sh --throwaway-machine --models-dir models --out build/release/package/voices \
+            --app "build/release/package/Universal TTS Reader.app"
+
+      - name: Mount the image, copy the application out and use it (macOS)
+        if: runner.os == 'macOS' && always() && steps.package-macos.outcome == 'success'
         run: sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir models --pictures build/release/package/pictures --play
 
-      - name: Keep the disk image and a picture of the application (macOS)
+      - name: Keep the disk image, a picture of the application and what the voices said (macOS)
         if: runner.os == 'macOS' && always()
         uses: actions/upload-artifact@v7
         with:
@@ -238,6 +252,7 @@ jobs:
           path: |
             build/release/package/UniversalLocalTTS-*.dmg
             build/release/package/pictures
+            build/release/package/voices
           if-no-files-found: warn
           retention-days: 14
 

@@ -304,6 +304,20 @@ void App::handleArguments(const QStringList & arguments) {
         } else if (argument == QLatin1String("--quit-from") && i + 1 < arguments.size()) {
             // An installer that replaces or removes one copy of the program does not end another.
             if (isThisCopy(arguments.at(++i))) QApplication::quit();
+#ifdef Q_OS_MACOS
+        } else if (argument == QLatin1String("--system-voices") && i + 1 < arguments.size()) {
+            // The check box of the settings, for a command line: what to run before the
+            // application is thrown away, so that nothing of it stays in the session.
+            const bool on = arguments.at(++i) == QLatin1String("on");
+            QString problem;
+            if (!systemVoicesAvailable()) {
+                qWarning("This copy of the application has no voices for the system.");
+            } else if (setSystemVoices(on, &problem)) {
+                settings_.setSystemVoices(on);
+            } else {
+                qWarning("%s", qUtf8Printable(problem));
+            }
+#endif
         }
     }
 }
