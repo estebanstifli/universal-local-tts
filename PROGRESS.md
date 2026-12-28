@@ -517,6 +517,13 @@ Found on the way:
   opens a group's folder without an entitlement of its developer's team has the user asked for
   permission, and a service started in the background has nobody to ask. The relay needs no
   folder and no entitlement, and the service is the same program on the three systems.
+- **Two things wrote into the user's own folder that should not have**, found when the voices
+  test, which refuses to run where that folder exists, ran after the other tests in the CI of
+  the three systems. `scripts/smoke.sh` and `scripts/smoke.ps1` started a service that kept
+  the token of the REST API there; they now give it a folder of the test. And on macOS the
+  service kept its lock file there, also a service that a test starts with an endpoint and a
+  configuration of its own; the lock is now in the user's temporary folder, where the socket
+  is.
 - For the reader: the system's hot keys need no permission; two programs are both given the
   same combination unless both ask for it exclusively; a typed function key is taken for a hot
   key only when its event carries the `fn` flag, which the tests set. A panel is kept from

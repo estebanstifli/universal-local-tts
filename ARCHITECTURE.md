@@ -191,7 +191,10 @@ machine at once. Three mechanisms keep them apart:
 - `UTTS_DATA_DIR` replaces the per-user folders (settings, token, default models folder, the
   reader's data) with one folder, for every program of the project.
 - An endpoint of its own (`--endpoint`, `UTTS_ENDPOINT`) is a service of its own: the
-  single-instance lock is per endpoint.
+  single-instance lock is per endpoint. The lock is a named mutex on Windows and a file
+  elsewhere, kept where the socket is by default and not with the user's data: in
+  `$XDG_RUNTIME_DIR/universal-tts`, and on macOS in the temporary folder the system keeps for
+  the user (the data folder only when neither can be used).
 - The service says, in its status, which folder its executable is in (`program_dir`).
   `utts --own` compares that with its own folder before doing anything, and ends with exit
   code 3, having done nothing, when another copy's service is the one that answers; `utts stop

@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -192,13 +193,37 @@ struct InstanceLock::Impl {
     std::filesystem::path path;
 };
 
-std::unique_ptr<InstanceLock> InstanceLock::try_acquire(const std::string & name) {
-    std::filesystem::path dir;
+namespace {
+
+// Where the lock files are: a folder of this user that does not outlive the session, as the
+// socket of the service is by default, and not the folder of what is kept for the user. A
+// service started with an endpoint, a configuration and models of its own, as the tests start
+// theirs, then leaves that folder alone.
+std::filesystem::path lock_dir() {
     if (const char * runtime = std::getenv("XDG_RUNTIME_DIR"); runtime && *runtime == '/') {
-        dir = std::filesystem::path(runtime) / "universal-tts";
-    } else {
-        dir = user_data_dir();
+        return std::filesystem::path(runtime) / "universal-tts";
     }
+#if defined(__APPLE__)
+    // macOS has no such variable. It has a temporary folder for each user, asked of the system
+    // and not read from TMPDIR, so that two copies agree on it however they were started.
+    char known[1024];
+    const size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, known, sizeof(known));
+    if (length > 0 && length <= sizeof(known)) {
+        const std::filesystem::path dir = std::filesystem::path(known) / ("universal-tts-" + std::to_string(geteuid()));
+        struct stat info {};
+        if ((::mkdir(dir.c_str(), 0700) == 0 || errno == EEXIST) && ::lstat(dir.c_str(), &info) == 0 && S_ISDIR(info.st_mode) &&
+            info.st_uid == geteuid() && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0) {
+            return dir;
+        }
+    }
+#endif
+    return user_data_dir();
+}
+
+}  // namespace
+
+std::unique_ptr<InstanceLock> InstanceLock::try_acquire(const std::string & name) {
+    const std::filesystem::path dir = lock_dir();
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     ::chmod(dir.c_str(), 0700);
