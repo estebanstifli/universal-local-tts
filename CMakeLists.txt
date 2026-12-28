@@ -6,6 +6,14 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
+# The oldest macOS the programs are built for. audio.cpp's own releases are built for 13.3 (the
+# first with the Accelerate interface that ggml uses), so nothing older can run the engine.
+# Set before the project is declared, which is when CMake reads it; -DCMAKE_OSX_DEPLOYMENT_TARGET
+# or the MACOSX_DEPLOYMENT_TARGET variable of the environment choose another.
+if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "The oldest macOS the programs run on")
+endif()
+
 project(universal_local_tts
     VERSION 0.1.1
     DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"

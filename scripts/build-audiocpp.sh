@@ -71,6 +71,9 @@ case "$(uname -s)" in
         set -- "$@" -DENGINE_ENABLE_OPENMP=OFF -DGGML_OPENMP=OFF
         # Metal is on by default on Apple hardware; a CPU build has to say no.
         [ "$BACKEND" = metal ] || set -- "$@" -DENGINE_ENABLE_METAL=OFF
+        # The oldest macOS the library runs on: the one audio.cpp's own releases are built for,
+        # and the one the rest of the project is built for (see the root CMakeLists.txt).
+        set -- "$@" "-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.3}"
         ;;
 esac
 case "$BACKEND" in
