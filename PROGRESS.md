@@ -385,6 +385,8 @@ was recorded from it. One command does all of it: `scripts/docker/run-linux-test
 | Universal reader: the rest | Done, **in a container** | The `desktop` suite, 84 test cases: what is shared with Windows (settings, history, reading, export, model downloads, the models folder, the windows and their accessible names) and, for Linux, one copy per data folder (a lock, and a socket of the user's own for the commands of a second copy), the start with the session (an XDG autostart entry), the floating player that does not take the keyboard, the notification area, and a window that is minimized instead of hidden when it is closed on a desktop without one. It builds with Qt 6.4: the dark appearance is a palette of the program's own before Qt 6.8, and the settings window does not offer the copy keystroke, which Linux does not need |
 | Audio through PipeWire, PulseAudio or ALSA | **PulseAudio only, and not heard** | `utts speak`, from the installed package, played 2.9 s of sound with a peak of 0.48 into a PulseAudio sink, recorded from its monitor. PipeWire and ALSA alone were not run |
 | Wayland | One check | In a Sway session without a screen, the installed reader (through XWayland) read the primary selection `wl-copy` had set, when started again with `--read-selection`: one request completed in the service, and the entry in the history says `selection`. Not automated, and not GNOME or KDE |
+| A real desktop session | **In a container**, seen through VNC | [scripts/docker/run-linux-desktop.sh](scripts/docker/run-linux-desktop.sh) starts Xfce 4.18 with the package installed, reachable from the same machine only, for somebody to try the programs by hand. In it, [tests/linux/check-desktop-apps.sh](tests/linux/check-desktop-apps.sh) pressed the reader's shortcut with text selected in Mousepad (GTK 3), xterm, Xfce Terminal, LibreOffice Writer 24.2 and Firefox 162: all five were read. The reader's icon is in the panel's notification area and the floating player appears over the application without taking the keyboard (seen in pictures of the screen) |
+| Orca | Speaks, **in a container, not heard** | Orca 46 with `utts` as the default module: 15 requests completed and 7.8 s of sound recorded while the keyboard moved through a text. Not used by a person |
 | Debian package | Done, **in a container**; not published | [scripts/package-linux.sh](scripts/package-linux.sh) makes `universal-local-tts_0.1.1_amd64.deb` (29 MB) from an engine built for AVX2. [tests/linux/smoke-package.sh](tests/linux/smoke-package.sh) installs it as root, uses it as an ordinary user and removes it: see [COMPATIBILITY.md](COMPATIBILITY.md#the-debian-package) |
 
 What the work found:
@@ -405,17 +407,23 @@ What the work found:
   every window to close when the program quits and when the session ends, and a window that
   refuses stops both; the package test caught `utts-reader --quit` doing nothing. Only the
   person's own request to close is turned into hiding now. That holds on Windows too.
+- **Orca was silent at first.** In a session without a language it asks Speech Dispatcher for
+  the language `C`; the module passed that on, the engine refused it, and all 42 requests of
+  the first try failed without a sound. The module now asks the service for a language only
+  when one of its voices speaks it, and lets the default voice read otherwise. `spd-say` never
+  showed this, because the tests always named a language.
 - In a container, root may not see which file another user's process runs, which is how the
   package ends its running programs before it is removed; `--cap-add SYS_PTRACE` gives the
   container what root has on a real system.
 
 Caveats of phase 5:
 
-- **Nobody has sat at a Linux desktop with this.** No real window manager or desktop (GNOME,
-  KDE, Xfce), no real application's selection (Firefox, LibreOffice, a terminal), no real
-  sound card, and nothing was heard.
-- **Orca has not been tried**, nor any program that speaks through Speech Dispatcher other
-  than `spd-say`.
+- **Nobody has sat at a Linux desktop with this.** The Xfce session in the container is a real
+  desktop with real applications, but what was done in it was done by scripts, and looked at
+  in pictures. No GNOME or KDE, no real sound card, and nothing was heard.
+- **Orca spoke, and nobody listened**: whether these voices are usable with a screen reader
+  (the delay before each phrase, being cut off while typing) is not known. No other program
+  that speaks through Speech Dispatcher was tried, besides `spd-say`.
 - **Wayland is the weak side**, by the design of Wayland: no shortcut of the reader's own, and
   on GNOME probably no selection from the background either. **The global shortcuts portal
   that the plan names (KDE Plasma, GNOME 48 and later, Hyprland) is not implemented**: it
@@ -564,11 +572,11 @@ program; what the graphics card produces against what the processor does.
 **Systems.** Windows 11 has not been tried by the tests, nor a clean machine following the
 README from start to finish, nor a real Mac, nor a Linux desktop with real hardware.
 
-**Linux, on a real desktop.** Install the package on an Ubuntu 24.04 with a screen and
-speakers and try what the container cannot show: the shortcut and the selection in Firefox,
-LibreOffice and a terminal, on X11 and on Wayland (GNOME and KDE); the notification area and
-the floating player under a real desktop; the start with the session; Orca with the `utts`
-module; PipeWire. Then push, see the Linux steps of CI run, and decide whether a release
+**Linux, by a person.** First in the container's desktop
+(`scripts/docker/run-linux-desktop.sh`), which shows everything but the sound. Then on an
+Ubuntu 24.04 with a screen and speakers, for what no container shows: hearing it, Wayland
+(GNOME and KDE), the start with the session, working with Orca and the `utts` module,
+PipeWire. Then push, see the Linux steps of CI run, and decide whether a release
 carries the package.
 
 **The installer, later.** Registering the system voices from it, for installations made for

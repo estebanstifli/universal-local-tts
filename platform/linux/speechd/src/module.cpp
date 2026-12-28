@@ -79,6 +79,21 @@ std::string choose_voice(const std::vector<Voice> & voices, const MessageSetting
     return {};
 }
 
+std::string spoken_language(const std::vector<Voice> & voices, const std::string & language) {
+    const std::string wanted = normalize_language(language);
+    const std::string folded = lower(wanted);
+    if (folded.empty() || folded == "c" || folded == "posix") return {};
+    const std::string base = folded.substr(0, folded.find('-'));
+    bool base_spoken = false;
+    for (const Voice & voice : voices) {
+        const std::string candidate = lower(normalize_language(voice.language));
+        if (candidate == folded) return wanted;
+        if (candidate.substr(0, candidate.find('-')) == base) base_spoken = true;
+    }
+    // Another region of the language: the language alone, and the service picks the region.
+    return base_spoken ? base : std::string();
+}
+
 Module::Module(Synthesizer & synthesizer, std::istream & in, std::ostream & out) : synthesizer_(synthesizer), in_(in), out_(out) {}
 
 Module::~Module() {
@@ -246,7 +261,7 @@ void Module::speak(std::vector<Step> steps, MessageSettings settings) {
     write("701 BEGIN\n");
     Synthesizer::Request request;
     request.voice = choose_voice(voices_, settings);
-    request.language = request.voice.empty() ? normalize_language(settings.language) : std::string();
+    request.language = request.voice.empty() ? spoken_language(voices_, settings.language) : std::string();
     request.speed = speed_of_rate(settings.rate);
     const float gain = gain_of_volume(settings.volume);
     const auto interrupted = [this] { return ending_.load() != static_cast<int>(Ending::None); };

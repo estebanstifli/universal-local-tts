@@ -73,6 +73,11 @@ float gain_of_volume(int volume);
 std::string choose_voice(const std::vector<Voice> & voices, const MessageSettings & settings);
 // "es-ES" for "es_ES" or "ES-es"; "es" for "es".
 std::string normalize_language(const std::string & language);
+// The language to ask the service for when no voice was chosen: the one the client set, as far
+// as some voice speaks it, and none otherwise, so that the service uses its default voice. A
+// client in a session without a language says "C" (Orca does), and a screen reader that stays
+// silent because nothing here speaks the user's language is worse than one in the wrong accent.
+std::string spoken_language(const std::vector<Voice> & voices, const std::string & language);
 
 class Module {
 public:

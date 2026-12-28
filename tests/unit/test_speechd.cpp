@@ -239,6 +239,18 @@ TEST_CASE("speechd: rate, volume, language and voice are taken to the service's 
     settings.voice_type.clear();
     settings.language = "es";
     CHECK(choose_voice(voices, settings).empty());
+
+    // Without a voice, the service is asked for the language only as far as a voice speaks it.
+    CHECK(spoken_language(voices, "es_ES.UTF-8") == "es-ES");
+    CHECK(spoken_language(voices, "es") == "es");
+    CHECK(spoken_language(voices, "es-MX") == "es");  // another region of a language that is spoken
+    CHECK(spoken_language(voices, "EN_us") == "en-US");
+    // A session without a language says "C" (Orca does), and a language nobody here speaks is
+    // still read aloud, by the default voice.
+    CHECK(spoken_language(voices, "C").empty());
+    CHECK(spoken_language(voices, "POSIX").empty());
+    CHECK(spoken_language(voices, "de-DE").empty());
+    CHECK(spoken_language(voices, "").empty());
 }
 
 TEST_CASE("speechd: the server's start sequence is answered, and the voices are listed") {

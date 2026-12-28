@@ -220,7 +220,7 @@ Speech Dispatcher have not been tried, and nobody has heard it.**
 | Speech Dispatcher 0.12.0-rc2 (Ubuntu 24.04), `spd-say` | ✅ **in a container** | [tests/linux/smoke-speechd.sh](tests/linux/smoke-speechd.sh), with the module installed by the package: the server lists the module and its 49 voices; `-l es` and `-y ef_dora` speak (1.9 and 2.0 s of sound recorded from a PulseAudio sink, peak 0.43); rate 80 shortens a sentence from 3.2 to 1.7 s; `spd-say -S` cuts a long text short, with silence afterwards; and it speaks again after a stop. The audio goes through the server (16-bit mono), as speechd 0.11 and later do |
 | The module's protocol | ✅ Windows, Linux | 12 test cases in the `unit` suite drive the module through pipes with a test service: the start sequence, the list of voices, SSML and its marks, rate, volume, language and voice, the audio and its escaping, the events in order, stop and pause, characters and keys, a text that fails, and the server going away while it speaks |
 | A module in the user's own folder (`~/.local/libexec/speech-dispatcher-modules`) | ❌ on Ubuntu 24.04 | Speech Dispatcher 0.12.0-rc2 did not list it there; current upstream source does look there. The package installs a link in `/usr/lib/speech-dispatcher-modules` |
-| Orca | ⬜ | Speaks through Speech Dispatcher and uses index marks, which the module sends. Not tried |
+| Orca 46 (Ubuntu 24.04), in an Xfce session | ✅ **in a container, not heard** | With `DefaultModule utts`, Orca was started and the keyboard moved through a text in an editor: 15 requests completed in the service and 7.8 s of sound, peak 0.45, were recorded from the sink. The first try found a fault: in a session without a language Orca asks for the language `C`, which was passed on and failed every request, in silence; the module now asks only for languages a voice speaks. Nobody has worked with Orca and these voices: what it is like to use (delay, interruption while typing) is not known |
 | Firefox and Chromium (Web Speech), other speechd clients | ⬜ | |
 | Older Speech Dispatcher (before 0.11) | ❌ | It expects the module to play the audio itself; the module does not |
 | PulseAudio 16.1 | ✅ **in a container**, into a sink that plays nowhere | `utts speak` through miniaudio, and Speech Dispatcher's own output |
@@ -245,7 +245,8 @@ The sources for each claim are in [docs/research/](docs/research/).
 | Windows Server 2022 **in CI**, Qt 6.8.3 | ✅ the `desktop` suite, with the real service. In the run that was looked at, the tests that need a window in front did get it: Notepad's selection through UI Automation, the copy keystroke, and the shortcut that reads the selection. When Windows refuses the foreground they say "not checked" instead |
 | Windows 11 | ⬜ |
 | Ubuntu 24.04 **in a container**, Qt 6.4.2, X11 (Xvfb, openbox, stalonetray) | ✅ the `desktop` suite (84 test cases) with the real service; and the installed program started by its name: its window appears, a second copy makes it read a file through the service, `--quit` ends it, and a copy started after one was killed takes over |
-| Linux, X11, a real desktop (GNOME on Xorg, KDE, Xfce...) | ⬜ |
+| Ubuntu 24.04 **in a container**, a real Xfce 4.18 session seen through VNC | ✅ the installed program: its icon is in the panel's notification area, the shortcut reads the selection of real applications (below), the floating player shows up without taking the keyboard from the application. Looked at in pictures of the screen; made to be tried by hand with [scripts/docker/run-linux-desktop.sh](scripts/docker/run-linux-desktop.sh) |
+| Linux on real hardware; GNOME on Xorg, KDE | ⬜ |
 | Linux, Wayland | ⬜ except one check without a screen: in a Sway session (wlroots, headless) the reader, running through XWayland, read the primary selection that `wl-copy` had set when a second copy was started with `--read-selection`. The shortcuts are refused there with the instructions to bind that command in the desktop's settings. GNOME and KDE not tried |
 | macOS | ❌ not implemented: the shortcuts and the capture of the selection have no macOS code |
 | With a screen reader (NVDA, Narrator) | ⬜ the controls have accessible names and Tab reaches them (automated); nobody has used the windows with a screen reader |
@@ -262,9 +263,22 @@ text is selected in them; nothing is copied. Tested in the container's virtual d
 | `xclip`, as a separate program | ✅ |
 | A selection of 3 MB (sent in pieces, INCR) | ✅ whole |
 | Nothing selected; an owner that does not answer | ✅ said so; given up after the time allowed |
-| Real applications: Firefox, Chromium, LibreOffice, GNOME and KDE applications, terminals, Electron | ⬜ none tried |
+| Chromium, GNOME and KDE applications, Electron, PDF readers | ⬜ none tried |
 | Wayland applications through `wl-paste --primary` | ⬜ only `wl-copy` under Sway, see above. On GNOME the compositor does not give the selection to a program in the background |
 | Password fields | ⬜ not tried: what the reader gets is whatever the application offers as its selection |
+
+And in a real Xfce session in a container, with [tests/linux/check-desktop-apps.sh](tests/linux/check-desktop-apps.sh),
+which opens each application, selects text in it with the keyboard or the mouse, presses the
+reader's shortcut (Ctrl+Alt+R) through the X server and reads back from the reader's history
+what it took:
+
+| Application | Result |
+|---|---|
+| Mousepad 0.6 (GTK 3), everything selected with Ctrl+A, with accented letters | ✅ |
+| xterm, a line selected with three clicks | ✅ |
+| Xfce Terminal (VTE), a line selected with three clicks | ✅ |
+| LibreOffice Writer 24.2, everything selected with Ctrl+A | ✅ |
+| Firefox 162, the text of a local page selected with Ctrl+A | ✅ |
 
 ### Reading the selection of other applications
 

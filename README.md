@@ -433,7 +433,8 @@ source.
   `spd-say -o utts -l es "Hola"`, and list the voices with `spd-say -o utts -L`. To make it the
   default, set `DefaultModule utts` in `~/.config/speech-dispatcher/speechd.conf`, or choose
   *utts* as the speech synthesizer in Orca's preferences. Tested with a real Speech Dispatcher
-  0.12 and `spd-say`; **Orca has not been tried**.
+  0.12, with `spd-say` and with Orca 46, which spoke through it in the container; **nobody
+  has worked with Orca and these voices yet**.
 
 ### Build it and make the package
 
@@ -484,6 +485,23 @@ package ([tests/linux/smoke-package.sh](tests/linux/smoke-package.sh)). It works
 with Docker Desktop and Git Bash, which is how it was run. On a Linux machine,
 `sh scripts/build.sh --desktop --test` runs the same suites, the reader's inside Xvfb when it
 and openbox are installed.
+
+### Try it by hand, in a container
+
+```sh
+sh scripts/docker/run-linux-desktop.sh --deb build/linux/universal-local-tts_<version>_amd64.deb --models-dir <folder with the models>
+```
+
+starts a real desktop (Xfce) with the package installed and prints an address to open in a
+browser of the same machine, with a password made for that run; the port is published on
+`127.0.0.1` only. In it there are Firefox, LibreOffice Writer, a text editor, two terminals
+and Orca to try the reader and the voices with. Nothing is heard: the sound of the container
+goes to a sink that plays nowhere. A shortcut pressed in the browser reaches the desktop
+unless a program of your own machine holds the same keys, as a reader installed on Windows
+does with Ctrl+Alt+R: give the one in the container another combination in its settings.
+[tests/linux/check-desktop-apps.sh](tests/linux/check-desktop-apps.sh), run inside that
+desktop, presses the shortcut with text selected in each of those applications and says what
+the reader took. `--stop` ends the desktop.
 
 ## macOS
 
