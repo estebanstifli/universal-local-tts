@@ -89,6 +89,13 @@ Frame (`src/modules/module_process.c:76-128`):
   the other modules.
 - Tests: `spd-say -O`, `spd-say -o utts -L`, `spd-say -w -o utts -l es "hola"`.
 
+**Measured on 28 December 2026, with the module written:** the Speech Dispatcher that Ubuntu
+24.04 ships (0.12.0-rc2) does not list a module placed in
+`~/.local/libexec/speech-dispatcher-modules/`; it lists it when it is in
+`/usr/lib/speech-dispatcher-modules/`, which is where the Debian package puts a link to it.
+With no `AddModule` line and no configuration file of its own, the module was detected and
+spoke. See [tests/linux/smoke-speechd.sh](../../tests/linux/smoke-speechd.sh).
+
 ### License
 
 - `libspeechd_module` and the skeletons: BSD-2, they expressly allow proprietary modules.
@@ -150,3 +157,5 @@ Details:
 - `STOP`: cancel in the service and emit exactly one `703`. `PAUSE` likewise with `704`.
 - Tests from Windows: stdin/stdout transcripts against a test service. The real test with
   `spd-say` needs a Linux machine.
+
+The real test with `spd-say` was made in a container: see [PROGRESS.md](../../PROGRESS.md#phase-5--linux).

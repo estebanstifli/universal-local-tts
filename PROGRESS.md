@@ -1,6 +1,6 @@
 # Progress
 
-Actual state of the project as of 27 December 2026. Each task carries the evidence that backs it;
+Actual state of the project as of 28 December 2026. Each task carries the evidence that backs it;
 "done" means that it was run and the result was checked, not that the code compiles. The tasks
 and their criteria are in [PLAN.md](PLAN.md).
 
@@ -13,9 +13,9 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
-| 5 Linux | Started: core and service validated in WSL2 and in CI; nothing on the desktop side |
+| 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. No packages for Linux or macOS |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. A Debian package is built and tested in a container; it is not published. No package for macOS |
 
 **Automated tests, latest run:**
 
@@ -24,16 +24,27 @@ and their criteria are in [PLAN.md](PLAN.md).
 | `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, moving the models to another folder and to another drive, and the scheduler with a test engine | 119 test cases, 3343 assertions, with a folder on another drive given to the tests | 119 test cases, 3339 assertions, with another file system given to them |
 | `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 97 test cases, 1339 or 1341 assertions (two are made only when a race goes one way) | same |
 | `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another. A model in a folder named with letters of several scripts | 20 test cases, 1059 assertions on the processor. The run with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA, where one more test checks that ggml's CUDA graphs stay off) was made before the last test case was added: 1077 assertions then | same, on the processor |
-| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, downloading a model from a server on the same machine, and changing the models folder | 84 test cases, 3015 assertions with the four models installed and the pictures of the windows drawn | — (Windows only) |
+| `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, downloading a model from a server on the same machine, and changing the models folder | 85 test cases, 2384 assertions on 28 December 2026, with Kokoro alone in the models folder and no pictures drawn (84 and 3015 the last time the four models were there) | In the container, not in WSL2: 84 test cases, 2357 assertions, with Kokoro only, in a virtual desktop |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 | `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop, also with the download skipped and with a download that fails | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6. What writes outside the test's folders (the two tasks, the installation for all users and its system voices) is run in CI only | — (Windows only) |
+
+**On Linux the latest run is in a Docker container** (Ubuntu 24.04, g++ 13.3, Qt 6.4.2, on
+28 December 2026), with one command, `scripts/docker/run-linux-tests.sh`: `unit` 131 test cases
+and 3483 assertions (the 12 of the Speech Dispatcher module among them), `api` 97 and 1341,
+`integration` 20 and 425 (with Kokoro alone in the models folder given to it: the tests of the
+other three models leave by themselves), `desktop` 84 and 2357. Then the Debian package is
+built, installed, used and removed by [tests/linux/smoke-package.sh](tests/linux/smoke-package.sh).
+The figures of the WSL2 column are older and were not taken again.
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
 `macos-15` (arm64), with the engine built there and the four models downloaded by
 `scripts/fetch_model.py --all`; `desktop` and `sapi` run there on `windows-2022`. After that an
 end-to-end test is run with the real service: `scripts/smoke.ps1` and `scripts/smoke.sh`, and on
 Windows `scripts/smoke-sapi.ps1`, which registers the voices in the system's list and speaks
-through them ([workflow](.github/workflows/ci.yml)).
+through them ([workflow](.github/workflows/ci.yml)). The workflow now also builds the reader
+on `ubuntu-24.04`, runs its tests in a virtual desktop, builds the Debian package and installs,
+uses and removes it. **Those steps have never run on GitHub**: they were written on 28 December
+2026 and the changes have not been pushed. What they do passed in the local container.
 
 ## Phase 0 — Research
 
@@ -154,7 +165,7 @@ voices is `utts-sapi` ([apps/sapi-tool/](apps/sapi-tool/)).
 | Task | Status | Evidence |
 |---|---|---|
 | COM DLL with `ISpTTSEngine` and `ISpObjectWithToken` | Done | `utts-sapi64.dll` and `utts-sapi32.dll`, built on Windows 10 and in CI. They contain no engine and no model: they talk to the service through the SDK |
-| Registering and unregistering voices | Done **in CI**; on the development machine only the per-user variant | On the CI machine, as administrator: `utts-sapi register` put 49 voices in the system's list, a 64-bit and a 32-bit application found all of them through SAPI and through `System.Speech`, and `unregister` left nothing behind. On the development machine no elevation was requested: the voices were registered for the user only (`--dev`), which applications that list the system's voices do not see |
+| Registering and unregistering voices | Done **in CI**, and by the author by hand | On the CI machine, as administrator: `utts-sapi register` put 49 voices in the system's list, a 64-bit and a 32-bit application found all of them through SAPI and through `System.Speech`, and `unregister` left nothing behind. On the development machine no elevation was requested: the voices were registered for the user only (`--dev`), which applications that list the system's voices do not see. On 28 December 2026 the author registered the voices on their own machine, tried them and reported that it works; in which programs and with which voices was not written down |
 | Streaming, speed, volume, cancellation | Done | `sapi` suite: rate −5, 0, +5 gives 5.16, 2.99 and 1.67 s for the same text; volume 100 against 25 gives peaks of 11323 against 2749; stopping a long text returns in under 1 ms (31.6 ms in the slowest CI run) |
 | Events | Done | Sentence and word boundaries and bookmarks. The positions in the text are exact; the times inside a segment are estimates, because the engine gives no per-word timing |
 | Tests | Done except **Balabolka** | `System.Speech` from 64-bit and 32-bit PowerShell (CI), `SAPI.SpVoice` (CI and locally), and the C++ test program that is the `sapi` suite. Balabolka was not installed or tested |
@@ -162,14 +173,18 @@ voices is `utts-sapi` ([apps/sapi-tool/](apps/sapi-tool/)).
 
 Caveats of phase 3:
 
-- **No screen reader and no third-party application has been tried**: not NVDA, not Narrator,
-  not Balabolka, not Office. What is tested is SAPI itself, from PowerShell and from C++.
-- The voices are not in the system's list of the development machine. Registering them needs
-  administrator rights, and from a build folder it would make a system-wide COM class point into
-  a folder the user can write to; `utts-sapi` warns about that. The safe way is an installer
-  that puts the files under `Program Files`: the installer of phase 7 does with `/ALLUSERS`,
-  and the voices were registered from such an installation and spoken with, in CI only.
-- Nobody has heard a SAPI voice either: the tests write WAV files and measure them.
+- **No screen reader and no third-party application is known to have been tried**: not NVDA,
+  not Narrator, not Balabolka, not Office. What is tested is SAPI itself, from PowerShell and
+  from C++. The author tried the registered voices by hand on 28 December 2026 and reports that
+  they work; what they were tried with was not written down.
+- The automated tests never put the voices in the system's list of the development machine.
+  Registering them needs administrator rights, and from a build folder it would make a
+  system-wide COM class point into a folder the user can write to; `utts-sapi` warns about
+  that. The safe way is an installer that puts the files under `Program Files`: the installer
+  of phase 7 does with `/ALLUSERS`, and the voices were registered from such an installation
+  and spoken with in CI. The author's registration by hand was made from a copy of the program
+  this document does not know.
+- The tests do not hear a SAPI voice: they write WAV files and measure them.
 
 ## Acceptance criteria for the Windows MVP
 
@@ -353,14 +368,69 @@ MP3, as it was checked:
   with and without the `openai` library, Node.js, PowerShell and C++.
 - **Nobody has listened to an MP3 file either.**
 
-## Phase 5 — Linux (work done ahead of schedule)
+## Phase 5 — Linux
 
-| Task | Status |
-|---|---|
-| Core and service | Done in WSL2: the three suites and an end-to-end test |
-| Speech Dispatcher module | Not started |
-| Universal reader | Not started |
-| Audio through PipeWire, PulseAudio or ALSA | Not tested |
+Everything here was run on 28 December 2026 in a Docker container with Ubuntu 24.04 (g++ 13.3,
+Qt 6.4.2, Speech Dispatcher 0.12.0-rc2, PulseAudio 16.1), on the Windows development machine.
+The reader ran on an X server that draws nowhere (Xvfb) with a window manager (openbox) and a
+notification area (stalonetray); the sound went into a PulseAudio sink that plays nowhere and
+was recorded from it. One command does all of it: `scripts/docker/run-linux-tests.sh`.
+
+| Task | Status | Evidence |
+|---|---|---|
+| Core and service | Done | The three suites and an end-to-end test, in WSL2 and in CI before; in the container now |
+| Speech Dispatcher module | Done, **in a container** | [platform/linux/speechd/](platform/linux/speechd/): `sd_utts`, a program Speech Dispatcher starts, which speaks through the service and gives the audio back to the server. 12 test cases of its protocol in `unit`. With a real Speech Dispatcher ([tests/linux/smoke-speechd.sh](tests/linux/smoke-speechd.sh)): the module and its 49 voices are listed; `spd-say -l es` gave 1.9 s of sound, peak 0.43, 7.7 s after the request with the model loading; a voice chosen by name spoke; rate 80 took a sentence from 3.2 to 1.7 s; `spd-say -S` stopped a long text after 1.4 s, with silence afterwards; it spoke again after the stop |
+| Universal reader: shortcuts | Done on X11, **in a container** | Keys grabbed on the root window, over a connection of the reader's own. The tests type the keys into the X server (XTEST): a shortcut arrives once per press, not with one more modifier held, and not after it was given up; a key another program holds is reported as in use; a key the keyboard does not have is said so. In a Wayland session the shortcut is refused with what to do instead: bind `utts-reader --read-selection` in the desktop's keyboard settings |
+| Universal reader: the selected text | Done on X11, **in a container** | The X primary selection, asked over a connection of its own: nothing is copied, and the test checks that the clipboard is untouched. Unicode, a selection of 3 MB sent in pieces, nothing selected, an owner that does not answer, and the selection of another program (`xclip`). Typing the shortcut with text selected in a window read it aloud through the service |
+| Universal reader: the rest | Done, **in a container** | The `desktop` suite, 84 test cases: what is shared with Windows (settings, history, reading, export, model downloads, the models folder, the windows and their accessible names) and, for Linux, one copy per data folder (a lock, and a socket of the user's own for the commands of a second copy), the start with the session (an XDG autostart entry), the floating player that does not take the keyboard, the notification area, and a window that is minimized instead of hidden when it is closed on a desktop without one. It builds with Qt 6.4: the dark appearance is a palette of the program's own before Qt 6.8, and the settings window does not offer the copy keystroke, which Linux does not need |
+| Audio through PipeWire, PulseAudio or ALSA | **PulseAudio only, and not heard** | `utts speak`, from the installed package, played 2.9 s of sound with a peak of 0.48 into a PulseAudio sink, recorded from its monitor. PipeWire and ALSA alone were not run |
+| Wayland | One check | In a Sway session without a screen, the installed reader (through XWayland) read the primary selection `wl-copy` had set, when started again with `--read-selection`: one request completed in the service, and the entry in the history says `selection`. Not automated, and not GNOME or KDE |
+| Debian package | Done, **in a container**; not published | [scripts/package-linux.sh](scripts/package-linux.sh) makes `universal-local-tts_0.1.1_amd64.deb` (29 MB) from an engine built for AVX2. [tests/linux/smoke-package.sh](tests/linux/smoke-package.sh) installs it as root, uses it as an ordinary user and removes it: see [COMPATIBILITY.md](COMPATIBILITY.md#the-debian-package) |
+
+What the work found:
+
+- **The Speech Dispatcher of Ubuntu 24.04 (0.12.0-rc2) does not list a module placed in the
+  user's folder**, `~/.local/libexec/speech-dispatcher-modules`, where the current upstream
+  source looks. The module has to be in `/usr/lib/speech-dispatcher-modules`, which is why the
+  Linux installation is a package and not a folder the user unpacks.
+- **A reader started by its name did not start the service.** The SDK looked for
+  `utts-service` next to the name the program was started by: `utts-reader`, found on the
+  `PATH` through a link in `/usr/bin`. The test of the package caught it; the SDK now follows
+  the link to the real file.
+- The keyboards of X have no F13 to F24, which the Windows tests type because no keyboard has
+  them: the Linux tests use combinations with Ctrl, Alt, Shift and the Super key in a desktop
+  of their own.
+- **Quitting must not be refused by the window.** The window does not close when its button is
+  pressed: it goes to the notification area, or is minimized where there is none. Qt asks
+  every window to close when the program quits and when the session ends, and a window that
+  refuses stops both; the package test caught `utts-reader --quit` doing nothing. Only the
+  person's own request to close is turned into hiding now. That holds on Windows too.
+- In a container, root may not see which file another user's process runs, which is how the
+  package ends its running programs before it is removed; `--cap-add SYS_PTRACE` gives the
+  container what root has on a real system.
+
+Caveats of phase 5:
+
+- **Nobody has sat at a Linux desktop with this.** No real window manager or desktop (GNOME,
+  KDE, Xfce), no real application's selection (Firefox, LibreOffice, a terminal), no real
+  sound card, and nothing was heard.
+- **Orca has not been tried**, nor any program that speaks through Speech Dispatcher other
+  than `spd-say`.
+- **Wayland is the weak side**, by the design of Wayland: no shortcut of the reader's own, and
+  on GNOME probably no selection from the background either. **The global shortcuts portal
+  that the plan names (KDE Plasma, GNOME 48 and later, Hyprland) is not implemented**: it
+  cannot be tried without one of those desktops, and code for it that was never run against a
+  real portal would only be code that compiles. What the plan calls the documented alternative
+  is what there is: a shortcut of the desktop that runs `utts-reader --read-selection`.
+- The plan asks for `spd-say -o utts` on a real machine before the module is called
+  compatible. A container is not that: the module is called tested with Speech Dispatcher
+  0.12 in a container, and no more.
+- The package is for Ubuntu 24.04 on x86-64 with AVX2. No other distribution, no ARM, no
+  repository, and it has not been published.
+- The changes of this phase are committed on the development machine and **have not been
+  pushed**: the Linux steps added to CI have never run.
+- With only Kokoro in the folder the container was given, the three other models were not
+  synthesized on Linux in this run; CI does that on `ubuntu-24.04` with the four.
 
 ## Phase 6 — macOS (work done ahead of schedule)
 
@@ -479,9 +549,11 @@ program; what the graphics card produces against what the processor does.
 - The CUDA libraries are not shipped: whether they may go into an installer is not established.
 
 **Windows voices (SAPI 5).**
-- `utts-sapi register` for the whole machine has not been run on the author's computer, by the
-  author's decision; only the registration for one user and CI's throwaway machine.
-- No third-party program has been tried: NVDA, Narrator, Balabolka, Word and the rest of Office.
+- ~~`utts-sapi register` for the whole machine has not been run on the author's computer.~~
+  The author did it on 28 December 2026 and reports that it works. What it was tried with is
+  to be written down.
+- No third-party program is known to have been tried: NVDA, Narrator, Balabolka, Word and the
+  rest of Office.
 
 **The reader.**
 - Its windows have not been used with a screen reader (NVDA, Narrator).
@@ -489,17 +561,25 @@ program; what the graphics card produces against what the processor does.
   VS Code or a PDF reader.
 - The settings window has not been seen on a small screen.
 
-**Systems.** Windows 11 has not been tried, nor a clean machine following the README from start
-to finish, nor a real Mac, nor a Linux desktop with real hardware.
+**Systems.** Windows 11 has not been tried by the tests, nor a clean machine following the
+README from start to finish, nor a real Mac, nor a Linux desktop with real hardware.
+
+**Linux, on a real desktop.** Install the package on an Ubuntu 24.04 with a screen and
+speakers and try what the container cannot show: the shortcut and the selection in Firefox,
+LibreOffice and a terminal, on X11 and on Wayland (GNOME and KDE); the notification area and
+the floating player under a real desktop; the start with the session; Orca with the `utts`
+module; PipeWire. Then push, see the Linux steps of CI run, and decide whether a release
+carries the package.
 
 **The installer, later.** Registering the system voices from it, for installations made for
 all users. Its texts in other languages, Spanish first. An icon and pictures of its own.
 Deleting the engine's eSpeak NG data on removal, once it is known that no other program of the
 user shares it.
 
-**Later phases.** Linux: the Speech Dispatcher module and the reader's platform code (phase 5).
-macOS: the speech synthesis extension, signing and notarization (phase 6). Packages for Linux
-and macOS (phase 7).
+**Later phases.** macOS: the speech synthesis extension, the reader's platform code, signing
+and notarization (phase 6), and a package (phase 7). Linux, later: other distributions and
+ARM, a repository or a Flatpak, and the global shortcuts portal for Wayland, on a machine
+with KDE Plasma or GNOME 48.
 
 **Models.** Pocket TTS, once the license of each of its voices is established; smaller graph
 arenas for KittenTTS and Phonon, as was done for Kokoro; keeping weights in RAM and uploading
@@ -533,8 +613,12 @@ that changed no code:
   ships with the program. On Linux and macOS they need the system's libcurl.
 - MP3 is the only compressed format: constant bit rate, no tags. `opus`, `aac` and `flac` are
   answered as WAV.
-- The reader exists for Windows only: the shortcuts and the capture of the selection have no
-  Linux or macOS code yet.
+- The reader exists for Windows and for Linux, not for macOS. On Linux under Wayland it cannot
+  take a system-wide shortcut: the desktop's keyboard settings run `utts-reader
+  --read-selection` instead, and on GNOME the selection may not be readable from the
+  background at all.
+- On Linux the system voices need the package: the Speech Dispatcher of Ubuntu 24.04 only
+  reads modules from a system folder.
 - The reader's history is a plain SQLite file in the user's data folder. It is on by default.
 - When an application needs the copy keystroke, the text it copies passes through the clipboard
   for an instant before the old content is put back, and Windows' clipboard history, if it is

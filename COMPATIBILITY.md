@@ -15,6 +15,7 @@ Legend: ✅ tested · 🟡 partial, with the stated caveat · ⬜ not tested · 
 | Windows x86 (32-bit) | ⬜ | ⬜ | — | — | — |
 | Windows ARM64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Ubuntu 24.04 x64 **in WSL2** (g++ 13.3) | ✅ | ✅ | ✅ | ✅ CLI, REST, SDK | ⬜ |
+| Ubuntu 24.04 x64 **in a Docker container** (g++ 13.3, Qt 6.4.2) | ✅ with the reader | ✅ | ✅ Kokoro only: the other three models were not in the folder given to the tests | ✅ CLI and SDK from the installed package | ⬜ nothing was heard: `utts speak` played 2.9 s of sound, peak 0.48, into a PulseAudio sink that plays nowhere, which was recorded |
 | Linux on real hardware, with a desktop | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Windows Server 2022 x64 **in CI** (MSVC 19.44) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
 | Ubuntu 24.04 x64 **in CI** (GCC 13.3) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
@@ -26,7 +27,10 @@ Notes:
 
 - There is a single test machine: Ryzen 9 3900XT, 32 GB, Windows 10 Home. Linux was tested in
   WSL2 on that same machine, which validates the compiler, the standard library, Unix sockets
-  and the engine, but **not** a Linux desktop, PipeWire or PulseAudio.
+  and the engine, but **not** a Linux desktop, PipeWire or PulseAudio. The container (Docker
+  Desktop on the same machine, 28 December 2026) adds the Qt of Ubuntu, an X server that draws
+  nowhere, a real PulseAudio and a real Speech Dispatcher, and the installation of the package
+  as root; it is still not a desktop anybody sat at. PipeWire was not run.
 - "In CI" means the GitHub Actions runners, which on every change build the engine, download
   the four models, pass the three suites and run the end-to-end test (`scripts/smoke.ps1` and
   `scripts/smoke.sh`). How many tests there are in each suite is in
@@ -96,6 +100,21 @@ What installing and removing found, which was fixed:
   systems, which is how the same mistake in how `utts` finds its own folder on macOS was found.
 - **The packaging script and the wizard test did not run in PowerShell 7**, which is what CI
   uses, though they ran in Windows PowerShell 5.1. Both now run in both.
+
+### The Debian package
+
+Built by [scripts/package-linux.sh](scripts/package-linux.sh) on Ubuntu 24.04 with an engine
+library for AVX2 processors. **Not published, and installed in a container only.**
+
+| What | Status |
+|---|---|
+| Install with `dpkg -i` on Ubuntu 24.04 (dependencies already there), use, remove | ✅ **in a container** ([tests/linux/smoke-package.sh](tests/linux/smoke-package.sh)): the files are in place, the desktop entry is valid, every program finds its libraries, `utts` starts the service from `/usr/lib/universal-local-tts` and plays through PulseAudio, Speech Dispatcher speaks through the installed module, the reader starts by its name and reads a file; on removal the reader and the service that were running end, nothing of the package is left, and the user's settings stay |
+| `apt install ./file.deb` on a machine without the dependencies | ⬜ |
+| Upgrade from one version to another | ⬜ there has been one version |
+| Ubuntu 24.04 on real hardware; other Ubuntu versions, Debian, other distributions | ⬜ the package names Ubuntu 24.04's libraries (`libqt6core6t64`, glibc 2.38) |
+| `lintian` | One error it expects of bundled code (`embedded-library libyaml`, inside the engine library) and two warnings (no manual pages) |
+| ARM64 | ⬜ |
+| A repository, Flatpak, AppImage, RPM | ❌ not made |
 
 ## Inference backends
 
@@ -169,7 +188,7 @@ third-party application has been tried with it.**
 | SAPI 5 from a 64-bit application (`SAPI.SpVoice`) | ✅ Windows 10 and CI | The `sapi` test suite (21 test cases) drives the engine through `ISpVoice`: speech, rate, volume, silences, bookmarks, sentence and word events, format conversion, stopping. PowerShell speaks to a WAV file |
 | SAPI 5 from a 32-bit application | ✅ Windows 10 and CI | The same suite built for x86, and 32-bit PowerShell |
 | `System.Speech` (.NET), 64 and 32 bits | ✅ **CI only** | With the voices in the system's list: `GetInstalledVoices()` finds the 49 of them, `SelectVoice` and `Speak` produce 5 s of non-silent audio. Not run on the development machine, where the voices are not in the system's list |
-| Voices in the system's list (`HKLM`) | ✅ **CI only** | `utts-sapi register` as administrator, then `unregister`, leaving nothing behind. On the development machine only the per-user registration (`--dev`) was used |
+| Voices in the system's list (`HKLM`) | ✅ CI, and by the author | `utts-sapi register` as administrator, then `unregister`, leaving nothing behind. On 28 December 2026 the author registered the voices on their own Windows 10 machine, tried them and reported that it works; in which programs and with which voices was not written down |
 | Balabolka | ⬜ | Uses SAPI 5. Not installed, not tried |
 | NVDA | ⬜ | Uses SAPI 5 and relies on bookmarks (`SPEI_TTS_BOOKMARK`), which the engine sends. Not tried |
 | Narrator | ⬜ | Microsoft's documentation says it supports SAPI 5 synthesizers; user reports contradict each other. Not tried |
@@ -192,12 +211,20 @@ What the tests found out about SAPI, which no documentation says:
 
 ### Linux
 
-| Target | Status | What is known |
+The Speech Dispatcher module (`sd_utts`, listed as `utts`) exists and is tested with a real
+Speech Dispatcher and `spd-say`, in a container. **Orca and other programs that speak through
+Speech Dispatcher have not been tried, and nobody has heard it.**
+
+| Target | Status | What was done, or what is known |
 |---|---|---|
-| Speech Dispatcher (`spd-say`, Orca) | ❌ phase 5 | The project's own module as a separate process that talks to the service; requires speechd 0.11 or later for audio through the server |
-| Selection reader on X11 | ❌ phase 5 | Primary selection and global shortcut |
-| Selection reader on Wayland | ❌ phase 5 | There is no universal solution: the shortcuts portal exists in GNOME 48+, Plasma and Hyprland, not in wlroots; reading the selection in the background is not possible in GNOME. Planned alternative: a compositor shortcut that runs `utts` |
-| PipeWire, PulseAudio, ALSA | ⬜ | miniaudio covers them (PipeWire through `pipewire-pulse`); not tested |
+| Speech Dispatcher 0.12.0-rc2 (Ubuntu 24.04), `spd-say` | ✅ **in a container** | [tests/linux/smoke-speechd.sh](tests/linux/smoke-speechd.sh), with the module installed by the package: the server lists the module and its 49 voices; `-l es` and `-y ef_dora` speak (1.9 and 2.0 s of sound recorded from a PulseAudio sink, peak 0.43); rate 80 shortens a sentence from 3.2 to 1.7 s; `spd-say -S` cuts a long text short, with silence afterwards; and it speaks again after a stop. The audio goes through the server (16-bit mono), as speechd 0.11 and later do |
+| The module's protocol | ✅ Windows, Linux | 12 test cases in the `unit` suite drive the module through pipes with a test service: the start sequence, the list of voices, SSML and its marks, rate, volume, language and voice, the audio and its escaping, the events in order, stop and pause, characters and keys, a text that fails, and the server going away while it speaks |
+| A module in the user's own folder (`~/.local/libexec/speech-dispatcher-modules`) | ❌ on Ubuntu 24.04 | Speech Dispatcher 0.12.0-rc2 did not list it there; current upstream source does look there. The package installs a link in `/usr/lib/speech-dispatcher-modules` |
+| Orca | ⬜ | Speaks through Speech Dispatcher and uses index marks, which the module sends. Not tried |
+| Firefox and Chromium (Web Speech), other speechd clients | ⬜ | |
+| Older Speech Dispatcher (before 0.11) | ❌ | It expects the module to play the audio itself; the module does not |
+| PulseAudio 16.1 | ✅ **in a container**, into a sink that plays nowhere | `utts speak` through miniaudio, and Speech Dispatcher's own output |
+| PipeWire, ALSA alone | ⬜ | miniaudio covers them (PipeWire through `pipewire-pulse`); not tested |
 
 ### macOS
 
@@ -217,9 +244,27 @@ The sources for each claim are in [docs/research/](docs/research/).
 | Windows 10 22H2 x64, Qt 6.8.3 | ✅ the `desktop` suite (75 test cases), and the real program run by hand: started in the notification area, commands from a second copy, quit |
 | Windows Server 2022 **in CI**, Qt 6.8.3 | ✅ the `desktop` suite, with the real service. In the run that was looked at, the tests that need a window in front did get it: Notepad's selection through UI Automation, the copy keystroke, and the shortcut that reads the selection. When Windows refuses the foreground they say "not checked" instead |
 | Windows 11 | ⬜ |
-| Linux, macOS | ❌ not implemented: the shortcuts and the capture of the selection only have Windows code |
+| Ubuntu 24.04 **in a container**, Qt 6.4.2, X11 (Xvfb, openbox, stalonetray) | ✅ the `desktop` suite (84 test cases) with the real service; and the installed program started by its name: its window appears, a second copy makes it read a file through the service, `--quit` ends it, and a copy started after one was killed takes over |
+| Linux, X11, a real desktop (GNOME on Xorg, KDE, Xfce...) | ⬜ |
+| Linux, Wayland | ⬜ except one check without a screen: in a Sway session (wlroots, headless) the reader, running through XWayland, read the primary selection that `wl-copy` had set when a second copy was started with `--read-selection`. The shortcuts are refused there with the instructions to bind that command in the desktop's settings. GNOME and KDE not tried |
+| macOS | ❌ not implemented: the shortcuts and the capture of the selection have no macOS code |
 | With a screen reader (NVDA, Narrator) | ⬜ the controls have accessible names and Tab reaches them (automated); nobody has used the windows with a screen reader |
 | Playback through speakers | ⬜ every run so far used the silent device |
+
+### Reading the selection on Linux
+
+The reader asks the X server for the primary selection, which X11 applications offer the moment
+text is selected in them; nothing is copied. Tested in the container's virtual desktop only:
+
+| Owner of the selection | Result |
+|---|---|
+| A Qt window of the test program, selection typed with the reader's shortcut pressed through XTEST | ✅ read and spoken |
+| `xclip`, as a separate program | ✅ |
+| A selection of 3 MB (sent in pieces, INCR) | ✅ whole |
+| Nothing selected; an owner that does not answer | ✅ said so; given up after the time allowed |
+| Real applications: Firefox, Chromium, LibreOffice, GNOME and KDE applications, terminals, Electron | ⬜ none tried |
+| Wayland applications through `wl-paste --primary` | ⬜ only `wl-copy` under Sway, see above. On GNOME the compositor does not give the selection to a program in the background |
+| Password fields | ⬜ not tried: what the reader gets is whatever the application offers as its selection |
 
 ### Reading the selection of other applications
 

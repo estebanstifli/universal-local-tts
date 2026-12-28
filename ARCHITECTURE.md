@@ -436,8 +436,33 @@ flowchart TB
     A2 & B3 & C2 --> S["utts-service"]
 ```
 
-Only the Windows adapter exists. The details and limitations of each integration are in
-[COMPATIBILITY.md](COMPATIBILITY.md) and in [docs/research/](docs/research/).
+The Windows and the Linux adapters exist; the macOS one does not. The details and limitations
+of each integration are in [COMPATIBILITY.md](COMPATIBILITY.md) and in
+[docs/research/](docs/research/).
+
+### `platform/linux/speechd/` — Speech Dispatcher module
+
+`sd_utts` is an *output module*: a program that Speech Dispatcher starts and talks to through
+its standard input and output, in a line protocol of its own
+([docs/research/speech-dispatcher.md](docs/research/speech-dispatcher.md)). It holds no engine
+and no model. It keeps two connections to the service, one that speaks and one that lists the
+voices, and starts the service when it is not running, from the folder of its own real file:
+the package installs a link to it where Speech Dispatcher looks, and the link is followed.
+
+- **Audio goes back through the server.** The module asks for the audio at interactive
+  priority and hands it to Speech Dispatcher as it arrives (16-bit mono, 4096 samples per
+  event), so the server plays it on the user's sound system and the module has no audio device.
+  A server that wants the module to play by itself (before 0.11) is refused at the start.
+- **One thread reads, one speaks.** The reader of the protocol never waits for a synthesis, so
+  STOP and PAUSE are obeyed while audio is still arriving: they cancel the request in the
+  service and the message ends with exactly one closing event.
+- **Text.** SSML is reduced to plain text and its marks; a mark is reported when the audio
+  before it has been handed over. A voice is named by its id in the service; without a name,
+  the language chooses one. Speech Dispatcher's rate (−100 to 100) becomes a speed between a
+  third and three times, and its volume a gain.
+- The protocol is in a library ([module.cpp](platform/linux/speechd/src/module.cpp)) that reads
+  and writes streams and speaks through an interface, which is how the `unit` suite tests it on
+  every system with a service of its own making.
 
 ### `platform/windows/sapi/` — SAPI 5 engine
 
@@ -518,8 +543,31 @@ flowchart LR
   and next sentence are also in the notification area menu and in the window's menus (the first
   two behind system-wide shortcuts as well), and speed and voice are in the window and in the
   settings.
-- **Data.** `settings.ini` and `history.sqlite` in `%LOCALAPPDATA%\UniversalTTS\Reader`. The
-  history is plain SQLite with `secure_delete`, so removed texts are overwritten in the file.
+- **Data.** `settings.ini` and `history.sqlite` in `%LOCALAPPDATA%\UniversalTTS\Reader`, and on
+  Linux in `$XDG_DATA_HOME/universal-tts/reader`, next to the service's. The history is plain
+  SQLite with `secure_delete`, so removed texts are overwritten in the file.
+- **On Linux** the same application has other code for what it asks of the system
+  ([apps/desktop/src/platform/](apps/desktop/src/platform/), the `*_linux.cpp` files):
+  - *Shortcuts*: a key grabbed on the root window of the X server, once for each state of Caps
+    Lock and Num Lock, over a connection of the reader's own, so that it does not depend on how
+    Qt draws its windows and so that two programs really compete for a key. A key held down
+    repeats as a release and a press at the same instant, which is how one press is told from
+    its repetitions. Wayland gives a program no such thing, and through XWayland a grab only
+    works while an X11 window has the keyboard: in a Wayland session the shortcut is refused,
+    with the instructions to bind `utts-reader --read-selection` in the desktop's settings.
+  - *The selected text*: the X primary selection, which applications offer the moment text is
+    selected. It is asked for from the capture thread over one more connection, in pieces when
+    it is large (INCR), with a time limit. Nothing is copied, no key is sent and the clipboard
+    is never touched, so the accessibility and copy-keystroke steps of Windows have no Linux
+    counterpart. In a Wayland session `wl-paste --primary` is tried first when it is installed.
+  - *Second copies*: a socket in the user's runtime folder (`$XDG_RUNTIME_DIR`), which only the
+    user can open; a command is the arguments separated by zero bytes, at most 64 KB, and what
+    it can ask for is what the command line can. The single-copy lock is a lock file there.
+  - *Start with the session*: an XDG autostart entry in `~/.config/autostart`.
+  - *No notification area*: some desktops have none (GNOME, as it comes). There the window is
+    minimized when it is closed instead of hidden, so that the program, which goes on waiting
+    for its shortcuts, can still be found.
+  - It uses the Qt of the system, 6.4 or later (Ubuntu 24.04 has 6.4.2).
 - **Settings window.** Four short pages. The last one, *Speech engine*, holds nothing of the
   reader's: it shows the service's settings, as the service reports them together with the
   processor, the memory and the graphics cards it sees, and sends changes back with `set_config`.
@@ -549,7 +597,23 @@ multimedia and networking in a single dependency. The memory cost is mitigated b
 graphical application separate from the service: someone who only uses SAPI or REST does not need
 it open.
 
-### `packaging/` — the Windows installer
+### `packaging/linux/` — the Debian package
+
+[scripts/package-linux.sh](scripts/package-linux.sh) stages a finished build and calls
+`dpkg-deb`. The programs, the engine library and what they read keep the layout of the build,
+in `/usr/lib/universal-local-tts`, so that each finds the others the way it does there: the
+service looks for the engine library next to itself (`RUNPATH $ORIGIN`), and the clients for the
+service next to their real file. `/usr/bin/utts`, `/usr/bin/utts-reader` and
+`/usr/lib/speech-dispatcher-modules/sd_utts` are links into that folder. The dependencies are
+worked out by `dpkg-shlibdeps` from the libraries the programs are linked with, plus the two Qt
+plugins no library names. Nothing runs as root and no system service is installed: the service
+is still one per user, started on demand. Before the files are removed or replaced, the
+package's `prerm` ends the programs that run from it, found by the file each process runs:
+first the clients, which would start the service again, then the service. The script refuses an
+engine built for this machine only (`--cpu-arch native`) and license notices of another
+audio.cpp commit than the engine's, as the Windows one does. Qt is not in the package.
+
+### `packaging/windows/` — the Windows installer
 
 [scripts/package-windows.ps1](scripts/package-windows.ps1) and
 [packaging/windows/installer.iss](packaging/windows/installer.iss), an Inno Setup 6 script.
@@ -602,10 +666,10 @@ apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals),
 core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform), utts_mp3 and utts_engine_audiocpp
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
-platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine)
-tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, benchmarks/
+platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine), linux/speechd/ (Speech Dispatcher module)
+tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, linux/, benchmarks/
 catalog/     catalog of models and voices
-packaging/   windows/ (the installer), licenses/ (notices of what a package carries besides what the build leaves)
+packaging/   windows/ (the installer), linux/ (what the Debian package adds), licenses/ (notices of what a package carries besides what the build leaves)
 scripts/     engine build, packaging and utilities
 docs/        research, API, proposals
 third_party/ single-header dependencies and the LAME encoder, with their licenses
@@ -624,8 +688,10 @@ Changes with respect to the structure initially proposed:
   adapters do not drag in the engine.
 - `api/common` contains the management API shared by IPC and REST.
 - The system adapters live under `platform/<system>/` instead of a separate `adapters/`
-  directory. The Linux and macOS ones will join `platform/windows/sapi/` there (phases 5 and 6).
-- The reader's own Windows code is in `apps/desktop/src/platform/`: nothing else uses it.
+  directory: `platform/windows/sapi/` and `platform/linux/speechd/`. The macOS one will join
+  them (phase 6).
+- The reader's own Windows and Linux code is in `apps/desktop/src/platform/`: nothing else
+  uses it.
 - The tests of the transports and of the SDK are in `tests/api/`. There is no
   `tests/compatibility/`: what was checked against other programs is in
   [COMPATIBILITY.md](COMPATIBILITY.md), and the scripts that did it are in `scripts/`.
@@ -645,7 +711,8 @@ Changes with respect to the structure initially proposed:
 | miniaudio | Playback in the CLI and in the reader | MIT-0 or public domain |
 | LAME 3.100 (encoder library only) | MP3 output in the service, the CLI and the reader | LGPL-2.0-or-later, linked statically; see [LICENSES.md](LICENSES.md) |
 | The system's HTTP client: WinHTTP, or libcurl loaded at run time | Model downloads | Part of the system; not distributed |
-| Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only) | Graphical interface, history | LGPL-3.0, linked dynamically |
+| Qt 6: Core, Gui, Widgets, Sql with its built-in SQLite (`utts-reader` only); on Linux also Network, and the system's own Qt | Graphical interface, history, the socket between copies | LGPL-3.0, linked dynamically |
+| libxcb, libxcb-keysyms (`utts-reader` on Linux) | Shortcuts and the selected text, from the X server | MIT (X11); the system's, not distributed |
 | Microsoft Visual C++ and OpenMP runtime (Windows) | The compiler's libraries | Microsoft's redistribution terms. The installer puts them next to the programs; see the open question in [LICENSES.md](LICENSES.md#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 
 There is no Electron, Tauri, Rust, Python, Node.js or WebView at runtime. The license analysis is

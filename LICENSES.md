@@ -184,11 +184,28 @@ Only `utts-reader` uses Qt. The service, the CLI, the SDK and the SAPI DLLs do n
 No code has been copied from any of them so far. They are used as a design reference; if code is
 adapted in later phases, the corresponding copyright notice will be kept.
 
+### What the Debian package carries
+
+[scripts/package-linux.sh](scripts/package-linux.sh) puts the same notices into
+`/usr/lib/universal-local-tts/licenses`, with a link to them from
+`/usr/share/doc/universal-local-tts`, and refuses to build a package in which a piece is
+missing: this project's license, those of cpp-httplib, nlohmann/json, miniaudio and LAME,
+`licenses/espeak-ng` with the GPL-3.0 and the source archive of eSpeak NG as it was built,
+`licenses/audio.cpp`, and `licenses/README.txt`
+([packaging/linux/license-notice.txt](packaging/linux/license-notice.txt)), which says that the
+package as a whole is under the GPL-3.0-or-later and that the models are not part of it.
+
+**Qt, the X libraries and the C and C++ runtimes are not in the package.** The programs use
+the ones the system's own packages install, which the package names as dependencies; so there
+is no Qt notice, and nothing like the question of Microsoft's runtime arises on Linux. The
+engine library bundles the same libraries as on Windows (ggml, cJSON, libyaml, lz4,
+sentencepiece, utf8proc).
+
 | Project | License | What is taken |
 |---|---|---|
 | [Parrot](https://github.com/rishiskhare/parrot) | MIT (© 2026 Rishi Khare; © 2025 CJ Pais for Handy) | Ideas: short first chunk, capture of the selection with clipboard restoration, player that does not steal focus. See [docs/research/parrot.md](docs/research/parrot.md) |
 | [VoiceGarden-SAPI](https://github.com/AACTools/VoiceGarden-SAPI) | MIT (© 2024 gexgd0419) | Structure of the SAPI 5 provider and of the voice registration. See [docs/research/windows-sapi.md](docs/research/windows-sapi.md) |
-| [Speech Dispatcher](https://github.com/brailcom/speechd) | Server GPL-2.0-or-later; `libspeechd_module` and skeletons BSD-2 | The module protocol. The project's own module will be a separate process that talks to the server over a pipe |
+| [Speech Dispatcher](https://github.com/brailcom/speechd) | Server GPL-2.0-or-later; `libspeechd_module` and skeletons BSD-2 | The module protocol. The project's own module, `sd_utts`, is a separate process that talks to the server over a pipe; it is written against the protocol and contains and links none of Speech Dispatcher's code |
 | Apple documentation (AVSpeechSynthesisProviderAudioUnit) | — | Use of the public API |
 | pipertts-sapi5-edition, kokoro-sapi5-edition, `sd_audiocpp`, eSpeak NG SAPI, RHVoice SAPI | GPL | **Studied only.** No code is copied from GPL projects into the Apache-2.0 parts |
 
