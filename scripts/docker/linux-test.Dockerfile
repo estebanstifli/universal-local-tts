@@ -17,3 +17,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd -m -s /bin/bash tester
 USER tester
 WORKDIR /home/tester
+# The build volume is mounted here; made now so that it belongs to this user.
+RUN mkdir -p /home/tester/work
