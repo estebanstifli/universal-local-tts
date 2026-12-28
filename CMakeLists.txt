@@ -251,6 +251,9 @@ add_subdirectory(platform/audio-out)
 add_subdirectory(platform/linux/speechd)
 add_subdirectory(platform/macos/voices)
 add_subdirectory(apps/cli)
+if(APPLE)
+    add_subdirectory(apps/voices-relay)
+endif()
 if(WIN32)
     # The registration tool for the SAPI 5 voices. The engine DLLs themselves come from their
     # own trees (UTTS_SAPI_ONLY).
