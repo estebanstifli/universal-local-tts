@@ -193,7 +193,7 @@ reader_runs() { [ -n "$(running utts-reader)" ]; }
 wait_until 150 reader_runs || fail "the reader did not start"
 
 # The reader makes the agent on its first start, without being asked.
-agent_loaded() { [ -f "$AGENT" ] && launchctl print "$DOMAIN/$LABEL"; }
+agent_loaded() { [ -f "$AGENT" ] && launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 wait_until 150 agent_loaded || fail "the reader did not give launchd the program that connects the voices to the service ($AGENT)"
 plutil -lint "$AGENT" >/dev/null || fail "the agent the reader wrote is not a valid property list"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$AGENT")" = "$MACOS/utts-voices-relay" ] || fail "the agent does not start the relay of the application: $(cat "$AGENT")"
@@ -327,6 +327,22 @@ while IFS="$(printf '\t')" read -r name model voice; do
     last_name="$name"; last_seconds="${result% *}"
 done < "$WORK/chosen.tsv"
 
+# ---- Played, not written to a file --------------------------------------------------------------------
+# The same sentence through the sound system of the machine, which is how a voice is used.
+# Nobody listens here: what is checked is that it plays to its end, and that this takes the
+# time the sentence lasts and not the instant a failure takes.
+devices="$(system_profiler SPAudioDataType 2>/dev/null | grep -c 'Output Channels' || true)"
+if [ "${devices:-0}" -ge 1 ]; then
+    began="$(date +%s)"
+    timed 180 say -v "$last_name" "$TEXT" > "$WORK/say.txt" 2>&1 || fail "say -v \"$last_name\" did not play to its end: $(cat "$WORK/say.txt")"
+    took=$(( $(date +%s) - began ))
+    python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 0.8 * float(sys.argv[2]) - 1 else 1)' "$took" "$last_seconds" ||
+        fail "say -v \"$last_name\" came back after $took s, and the sentence lasts $last_seconds s: it was not played"
+    pass "say -v \"$last_name\" played the sentence through the sound system of this machine ($devices output devices) in $took s; it lasts $last_seconds s"
+else
+    note "this machine has no sound output: playing through it was not tried"
+fi
+
 # ---- The rate the person chose -----------------------------------------------------------------------
 # macOS hands the rate over as a percentage of the voice's own, by a scale of its own (measured
 # on macOS 15: say -r 90, 180, 270 and 360 arrive as 40 %, 107 %, 237 % and 366 %). What must
@@ -358,7 +374,7 @@ quit_reader() {
 }
 open_reader
 timed 15 "$MACOS/utts-reader" --system-voices off || fail "the reader did not take --system-voices off"
-agent_gone() { [ ! -e "$AGENT" ] && ! launchctl print "$DOMAIN/$LABEL"; }
+agent_gone() { [ ! -e "$AGENT" ] && ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 wait_until 100 agent_gone || fail "the voices were turned off, and launchd still has the agent"
 TURNED="$(date +%s)"
 no_system_voices() { [ -z "$(system_voices)" ]; }

@@ -15,8 +15,14 @@ it refers to, is in licenses/espeak-ng/COPYING).
 
 The libraries are separate files that the reader loads when it starts. You may replace them
 with your own build of a compatible Qt 6.8 by putting its frameworks and plugins in their
-place in the application, and signing the application again, which the codesign tool of macOS
-does for anyone: codesign --force --deep --sign - "Universal TTS Reader.app"
+place in the application, and signing what you replaced and then the application again, which
+the codesign tool of macOS does for anyone:
+
+  codesign --force --sign - <each framework and plugin that was replaced>
+  codesign --force --sign - "Universal TTS Reader.app"
+
+(Not with --deep: that would sign the voice extension in the application again without the
+sandbox it has to be signed into, and macOS would no longer load it.)
 
 The source code of Qt 6.8.3 is at
   https://download.qt.io/official_releases/qt/6.8/6.8.3/
