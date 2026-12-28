@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 
 namespace utts::reader {
 
@@ -145,7 +146,17 @@ void keepFromActivating(quintptr view) {
     NSView * const native = (__bridge NSView *)reinterpret_cast<void *>(view);
     NSWindow * const window = native.window;
     // Only a panel can be clicked without its application becoming the active one.
-    if ([window isKindOfClass:NSPanel.class]) window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+    if (![window isKindOfClass:NSPanel.class]) return;
+    window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+    // That is the documented way, and it only works for a panel that is created with the style:
+    // for one that is given it later, as this one is (Qt creates it), the system does not pass
+    // the change on to the window server, and a click still activates the application (measured
+    // on macOS 15). The panel's own method that passes it on is not a documented one, so it is
+    // called only where it exists; without it the panel behaves as described above.
+    const SEL prevents = NSSelectorFromString(@"_setPreventsActivation:");
+    if ([window respondsToSelector:prevents]) {
+        reinterpret_cast<void (*)(id, SEL, BOOL)>(objc_msgSend)(window, prevents, YES);
+    }
 }
 
 }  // namespace utts::reader

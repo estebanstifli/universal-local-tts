@@ -203,10 +203,10 @@ TEST_CASE("selection: an application that does not expose its text is sent the c
 
     const Selection selection = capture();
     CAPTURE(selection.note.toStdString());
-    MESSAGE("the Finder gave [" << selection.text.toStdString() << "] through "
-                                << (selection.method == Selection::Method::Accessibility ? "accessibility"
-                                    : selection.method == Selection::Method::Copy        ? "the copy keystroke"
-                                                                                         : "nothing"));
+    const std::string way = selection.method == Selection::Method::Accessibility ? "accessibility"
+                            : selection.method == Selection::Method::Copy        ? "the copy keystroke"
+                                                                                 : "nothing";
+    MESSAGE("the Finder gave [" << selection.text.toStdString() << "] through " << way);
     CHECK(selection.text == name);
     CHECK(selection.method == Selection::Method::Copy);
     desktoptest::wait(200);

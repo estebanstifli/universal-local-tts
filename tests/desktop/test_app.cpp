@@ -1560,7 +1560,11 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
 
     desktoptest::Foreground front(static_cast<quintptr>(editor.winId()));
     if (!front.held()) {
-        MESSAGE("Windows did not let the test window come to the front: the shortcut is not pressed, not checked");
+#ifdef Q_OS_MACOS
+        // The machines of the continuous integration let it: there, not checking is a failure.
+        if (qEnvironmentVariableIsSet("CI")) FAIL("the test window did not come to the front");
+#endif
+        MESSAGE("the system did not let the test window come to the front: the shortcut is not pressed, not checked");
         return;
     }
     editor.setFocus();

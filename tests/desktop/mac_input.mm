@@ -139,9 +139,17 @@ QString describe_window(quintptr view) {
 
 Foreground::Foreground(quintptr window) : window_(window), previous_(static_cast<quintptr>(frontmost_application())) {
     NSView * const view = (__bridge NSView *)reinterpret_cast<void *>(window);
+    // Since macOS 14 an application that asks to come to the front is only heard when the one
+    // in front gives way. The accessibility interface, which acts for the person at the
+    // keyboard, can put an application in front, and the tests have its permission.
+    if (!NSApp.isActive && AXIsProcessTrusted()) {
+        const AXUIElementRef self = AXUIElementCreateApplication(NSRunningApplication.currentApplication.processIdentifier);
+        AXUIElementSetAttributeValue(self, kAXFrontmostAttribute, kCFBooleanTrue);
+        CFRelease(self);
+    }
     [NSApp activateIgnoringOtherApps:YES];
     [view.window makeKeyAndOrderFront:nil];
-    wait_until([this] { return held(); }, 3000);
+    wait_until([this] { return held(); }, 5000);
 }
 
 Foreground::~Foreground() {
