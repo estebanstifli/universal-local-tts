@@ -2,7 +2,8 @@ audio.cpp and what it is built from
 ===================================
 
 The speech engine of Universal Local TTS is audio.cpp (https://github.com/0xShug0/audio.cpp),
-built unmodified as the library audiocpp.dll. Its license is in LICENSE, next to this file.
+built unmodified as the audiocpp library (audiocpp.dll on Windows, libaudiocpp.so on Linux,
+libaudiocpp.dylib on macOS). Its license is in LICENSE, next to this file.
 
 audio.cpp carries the source of other projects in its "external" folder. The licenses of the
 ones that are compiled into the engine library are in the folders next to this file, copied
@@ -22,5 +23,5 @@ eSpeak NG, which audio.cpp links for phonemization, has a folder of its own, lic
 with its license (GPL-3.0-or-later), the source archive it was built from and the patch applied.
 
 When the project moves to another audio.cpp commit, these files are copied again from it and
-COMMIT is updated; scripts/package-windows.ps1 refuses to package an engine library built from
+COMMIT is updated; the packaging scripts refuse to package an engine library built from
 a commit other than the one named there.

@@ -58,41 +58,67 @@ jobs:
         if: steps.model.outputs.cache-hit != 'true'
         run: python3 scripts/fetch_model.py --all --models-dir models
 
-      - name: Install Qt
-        run: brew install qtbase
+      # The Qt of the Qt Project, which is what the application is packaged with: its libraries
+      # are for macOS 12 and later, and they bring no other library with them.
+      - name: Restore Qt
+        id: qt
+        uses: actions/cache@v6
+        with:
+          path: build/tools/qt
+          key: qt-${{ runner.os }}-${{ hashFiles('scripts/install-qt.sh') }}
+
+      - name: A Python that aqtinstall has packages for
+        if: steps.qt.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: sh scripts/install-qt.sh
 
       - name: Build
+        id: build
         run: |
-          export CMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+          export CMAKE_PREFIX_PATH="$PWD/build/tools/qt/6.8.3/macos"
           sh scripts/build.sh --desktop --audiocpp-root build/engine --models-dir models
 
+      # The application and its disk image: built, then mounted, copied out and used on this
+      # throwaway machine.
+      - name: Build the application and its disk image
+        run: sh scripts/package-macos.sh --build-dir build/release
+
+      - name: What is in the application
+        if: always()
+        run: |
+          cd "build/release/package/Universal TTS Reader.app/Contents" 2>/dev/null || exit 0
+          ls -l MacOS Frameworks PlugIns/* Resources
+          du -sh Frameworks/* PlugIns MacOS/utts*
+          otool -L MacOS/utts-reader MacOS/utts-service
+          codesign -dvv . 2>&1 | head -20
+
+      - name: Mount the image, copy the application out and use it
+        run: sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir models --pictures build/pictures --play
+
+      - name: Keep the disk image and the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-package
+          path: |
+            build/release/package/UniversalLocalTTS-*.dmg
+            build/pictures
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: The reader's tests
+        if: always() && steps.build.outcome == 'success'
         run: ctest --test-dir build/release -R desktop --output-on-failure --timeout 900
 
       - name: What the reader's tests said
         if: always()
         run: grep -hE "MESSAGE|test cases|assertions|ERROR|FAILED" build/release/Testing/Temporary/LastTest.log | cut -c1-300 || true
 
-      - name: A look at the reader
-        if: always()
-        run: |
-          mkdir -p build/pictures
-          data="$RUNNER_TEMP/reader-data"
-          UTTS_ENDPOINT="utts-look-$$" build/release/bin/utts-reader --data-dir "$data" &
-          sleep 6
-          screencapture -x build/pictures/reader.png || true
-          build/release/bin/utts-reader --data-dir "$data" --quit || true
-          sleep 2
-          pgrep -lf utts- || echo "nothing of ours is left running"
-
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-pictures
-          path: build/pictures
-          if-no-files-found: warn
-          retention-days: 7
-
       - name: The other tests
+        if: always() && steps.build.outcome == 'success'
         run: ctest --test-dir build/release -E desktop --output-on-failure

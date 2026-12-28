@@ -700,8 +700,12 @@ void App::showAbout() {
            "audio.cpp. Nothing you read leaves the computer.</p>"
            "<p>This application uses Qt under the GNU LGPL version 3, and writes MP3 files with the LAME encoder "
            "under the GNU Library General Public License. The licenses of everything it ships with are in the "
-           "<i>licenses</i> folder next to the program.</p>")
-            .arg(QStringLiteral(UTTS_VERSION_STRING)));
+           "<i>licenses</i> folder %2.</p>")
+            .arg(QStringLiteral(UTTS_VERSION_STRING),
+                 // In a macOS application the folder is out of sight: say where.
+                 QCoreApplication::applicationDirPath().endsWith(QLatin1String(".app/Contents/MacOS"))
+                     ? tr("inside the application (Contents/Resources/licenses)")
+                     : tr("next to the program")));
 }
 
 void App::exportAudio(const QString & text) {

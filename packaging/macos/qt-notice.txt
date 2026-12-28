@@ -1,0 +1,30 @@
+Qt
+==
+
+The reader, utts-reader, uses the Qt libraries (https://www.qt.io): the frameworks in the
+Frameworks folder of the application whose names begin with Qt, and the plugins
+PlugIns/platforms/libqcocoa.dylib and PlugIns/sqldrivers/libqsqlite.dylib. No other program of
+this package uses Qt.
+
+They are the libraries of Qt 6.8.3 as published by the Qt Project. Those are made for Intel
+and Apple processors at once; the package holds the part for the processor it is for, taken
+out of them and otherwise unchanged, without the header files, and signed again as every
+program on a Mac has to be. They are used under the GNU Lesser General Public License,
+version 3 (LGPL-3.0.txt, next to this file; the GNU General Public License, version 3, which
+it refers to, is in licenses/espeak-ng/COPYING).
+
+The libraries are separate files that the reader loads when it starts. You may replace them
+with your own build of a compatible Qt 6.8 by putting its frameworks and plugins in their
+place in the application, and signing the application again, which the codesign tool of macOS
+does for anyone: codesign --force --deep --sign - "Universal TTS Reader.app"
+
+The source code of Qt 6.8.3 is at
+  https://download.qt.io/official_releases/qt/6.8/6.8.3/
+and the source code of the reader is at
+  https://github.com/estebanstifli/universal-local-tts
+
+The Qt libraries contain code of other projects: PCRE2, zlib, libpng, FreeType and
+HarfBuzz among them, and SQLite, which is in the public domain, in the qsqlite plugin. The Qt
+Project lists all of it, library by library, with the copyright and the license of each piece,
+in the document qtbase-6.8.3.spdx, which is next to this file as it came with Qt. The document
+also covers the parts of Qt that are not in this package.

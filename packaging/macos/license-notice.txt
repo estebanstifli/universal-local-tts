@@ -1,0 +1,47 @@
+Universal Local TTS: licenses
+
+Universal Local TTS is free software. It has no advertising, sends no usage data
+anywhere, and needs no account. It speaks on this computer: text is not sent to
+any server.
+
+THE PROGRAMS
+
+The source code of Universal Local TTS itself is under the Apache License, version 2.0.
+
+The speech engine in this package, the audiocpp library in the Frameworks folder
+of the application, contains eSpeak NG, which is under the GNU General Public
+License, version 3 or later. Because of that, the programs of this package,
+taken together, are distributed under the terms of the GNU General Public
+License, version 3 or later: you may use them for any purpose, study them,
+share them and change them, and whoever receives them from you has the same
+rights. They come with no warranty.
+
+The source code of everything in this package, with the scripts that build it, is at
+
+    https://github.com/estebanstifli/universal-local-tts
+
+and the source of eSpeak NG as it was built, with the changes made to it, is
+in the "espeak-ng" folder next to this file.
+
+OTHER COMPONENTS
+
+    audio.cpp, sentencepiece                     Apache-2.0
+    ggml, cJSON, libyaml, utf8proc,
+    cpp-httplib, nlohmann/json                   MIT
+    lz4                                          BSD 2-Clause
+    miniaudio                                    MIT No Attribution
+    LAME (MP3 encoding)                          LGPL-2.0-or-later
+    Qt 6 (the reader's windows)                  LGPL-3.0
+
+The full text of every license is in the folders next to this file, with a note
+for each component that says what it is and where its source is. This folder is
+inside the application, in Contents/Resources/licenses (in the Finder: Show
+Package Contents), and the disk image the application comes in has a link to it.
+
+THE VOICE MODELS
+
+The voice models are not part of this package. A model is downloaded from its
+publisher's repository on huggingface.co only when you ask for it, and each
+has a license of its own, which is shown with the model. Most are under the
+Apache License 2.0; Supertonic 3 is under the BigScience
+OpenRAIL-M license, which restricts some uses.
