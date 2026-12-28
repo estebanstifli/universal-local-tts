@@ -1,13 +1,31 @@
 # utts-reader: the desktop application. It reads selected text, the clipboard and text files
 # aloud through the local service. Qt 6 Widgets; nothing of the engine is linked here.
 
-if(NOT WIN32)
+if(APPLE)
     message(FATAL_ERROR
-        "The desktop application is only implemented for Windows so far: the system-wide "
-        "shortcuts and the capture of the selected text have no Linux or macOS code yet.")
+        "The desktop application is implemented for Windows and for Linux: the system-wide "
+        "shortcuts and the capture of the selected text have no macOS code yet.")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql)
+if(WIN32)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql)
+    set(UTTS_READER_PLATFORM_SOURCES
+        src/platform/native_events_win.cpp
+        src/platform/selection_win.cpp
+        src/platform/system_win.cpp)
+    set(UTTS_READER_PLATFORM_LIBRARIES ole32 oleaut32 user32)
+else()
+    # The commands of a second copy travel over a local socket, and the shortcuts and the
+    # selected text are asked of the X server.
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql Network)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(UTTS_XCB REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
+    set(UTTS_READER_PLATFORM_SOURCES
+        src/platform/native_events_linux.cpp
+        src/platform/selection_linux.cpp
+        src/platform/system_linux.cpp)
+    set(UTTS_READER_PLATFORM_LIBRARIES Qt6::Network PkgConfig::UTTS_XCB)
+endif()
 set(CMAKE_AUTOMOC ON)
 
 # Everything but main(), as a library, so that the tests exercise the same code.
@@ -22,9 +40,7 @@ add_library(utts_reader_lib STATIC
     src/text_file.cpp
     src/voices.cpp
     src/platform/native_events.h
-    src/platform/native_events_win.cpp
-    src/platform/selection_win.cpp
-    src/platform/system_win.cpp
+    ${UTTS_READER_PLATFORM_SOURCES}
     src/ui/history_dialog.cpp
     src/ui/icons.cpp
     src/ui/main_window.cpp
@@ -35,11 +51,16 @@ add_library(utts_reader_lib STATIC
 target_include_directories(utts_reader_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(utts_reader_lib
     PUBLIC Qt6::Widgets Qt6::Sql utts_client_static utts_sdk_cpp utts_audio_out utts_core
-    PRIVATE utts_mp3 utts_build_flags ole32 oleaut32 user32)
+    PRIVATE utts_mp3 utts_build_flags ${UTTS_READER_PLATFORM_LIBRARIES})
 
 qt_add_executable(utts_reader WIN32 src/main.cpp)
 set_target_properties(utts_reader PROPERTIES OUTPUT_NAME utts-reader)
 target_link_libraries(utts_reader PRIVATE utts_reader_lib utts_build_flags)
+
+if(NOT WIN32)
+    # On Linux the program uses the Qt of the system.
+    return()
+endif()
 
 # Qt's libraries and plugins next to the program, so that it runs from the build tree and so
 # that the same folder can be packaged.

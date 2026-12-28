@@ -11,9 +11,14 @@ QString defaultDataDir() {
     // UTTS_DATA_DIR, when it is a full path, holds everything the programs keep for the user;
     // the service reads it the same way.
     const QString chosen = qEnvironmentVariable("UTTS_DATA_DIR");
-    if (!chosen.isEmpty() && QDir::isAbsolutePath(chosen)) return QDir(chosen).filePath(QStringLiteral("Reader"));
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
-        .filePath(QStringLiteral("UniversalTTS/Reader"));
+#ifdef Q_OS_WIN
+    const QString folder = QStringLiteral("Reader"), parent = QStringLiteral("UniversalTTS");
+#else
+    // Next to the service's, which is $XDG_DATA_HOME/universal-tts.
+    const QString folder = QStringLiteral("reader"), parent = QStringLiteral("universal-tts");
+#endif
+    if (!chosen.isEmpty() && QDir::isAbsolutePath(chosen)) return QDir(chosen).filePath(folder);
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(parent + QLatin1Char('/') + folder);
 }
 
 namespace {

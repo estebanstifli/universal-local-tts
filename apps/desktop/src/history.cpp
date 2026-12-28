@@ -28,7 +28,7 @@ QString text_of(const QString & value) { return value.isNull() ? QStringLiteral(
 HistoryEntry entry_of(const QSqlQuery & query) {
     HistoryEntry entry;
     entry.id = query.value(0).toLongLong();
-    entry.created = QDateTime::fromSecsSinceEpoch(query.value(1).toLongLong(), QTimeZone::UTC);
+    entry.created = QDateTime::fromSecsSinceEpoch(query.value(1).toLongLong(), QTimeZone::utc());
     entry.source = query.value(2).toString();
     entry.voice = query.value(3).toString();
     entry.text = query.value(4).toString();

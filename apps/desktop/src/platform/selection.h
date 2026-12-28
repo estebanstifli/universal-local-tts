@@ -13,7 +13,8 @@
 namespace utts::reader {
 
 struct Selection {
-    enum class Method { None, Accessibility, Copy };
+    // Primary: the X11 primary selection, which is how Linux gives the selected text.
+    enum class Method { None, Accessibility, Copy, Primary };
     QString text;
     Method method = Method::None;
     QString note;  // when nothing was captured: why

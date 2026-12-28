@@ -161,7 +161,9 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     for (const Shortcut shortcut : kShortcuts) {
         auto * const edit = new QKeySequenceEdit(shortcut_box);
         edit->setAccessibleName(shortcut_name(shortcut));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         edit->setMaximumSequenceLength(1);
+#endif
         edit->setClearButtonEnabled(true);
         auto * const problem = new QLabel(shortcut_box);
         problem->setWordWrap(true);
@@ -190,6 +192,10 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
                                   "Never used in terminal windows."));
     show_player_ = new QCheckBox(tr("Show the &floating player while reading"), reading_box);
     reading_layout->addWidget(copy_fallback_);
+#ifndef Q_OS_WIN
+    // Where the system hands over the selected text by itself there is nothing to copy.
+    copy_fallback_->hide();
+#endif
     reading_layout->addWidget(show_player_);
 
     // ---- History
@@ -221,7 +227,11 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     // ---- Application
     auto * const app_box = new QGroupBox(tr("Application"), this);
     auto * const app_form = new QFormLayout(app_box);
+#ifdef Q_OS_WIN
     autostart_ = new QCheckBox(tr("Start when I sign in to &Windows"), app_box);
+#else
+    autostart_ = new QCheckBox(tr("Start &when I sign in"), app_box);
+#endif
     app_form->addRow(autostart_);
     theme_ = list_box(app_box);
     theme_->setAccessibleName(tr("Appearance"));

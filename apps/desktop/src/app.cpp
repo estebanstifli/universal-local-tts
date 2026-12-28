@@ -9,7 +9,9 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QPalette>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QStyleHints>
 #include <QTimer>
 
@@ -493,6 +495,36 @@ void App::applyTheme() {
     QGuiApplication::styleHints()->setColorScheme(theme == QLatin1String("dark")    ? Qt::ColorScheme::Dark
                                                   : theme == QLatin1String("light") ? Qt::ColorScheme::Light
                                                                                     : Qt::ColorScheme::Unknown);
+#else
+    // Before Qt 6.8 an application cannot ask for a color scheme (the Qt of Ubuntu 24.04 and of
+    // Debian 12 is 6.4): the colors of the dark appearance are set here, on the Fusion style.
+    const QString theme = settings_.theme();
+    if (theme == QLatin1String("dark")) {
+        QPalette dark;
+        const QColor window(53, 53, 53), base(35, 35, 35), text(240, 240, 240), dim(127, 127, 127), accent(42, 130, 218);
+        dark.setColor(QPalette::Window, window);
+        dark.setColor(QPalette::WindowText, text);
+        dark.setColor(QPalette::Base, base);
+        dark.setColor(QPalette::AlternateBase, window);
+        dark.setColor(QPalette::ToolTipBase, window);
+        dark.setColor(QPalette::ToolTipText, text);
+        dark.setColor(QPalette::Text, text);
+        dark.setColor(QPalette::PlaceholderText, dim);
+        dark.setColor(QPalette::Button, window);
+        dark.setColor(QPalette::ButtonText, text);
+        dark.setColor(QPalette::BrightText, Qt::red);
+        dark.setColor(QPalette::Link, accent.lighter(130));
+        dark.setColor(QPalette::Highlight, accent);
+        dark.setColor(QPalette::HighlightedText, Qt::white);
+        for (const QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+            dark.setColor(QPalette::Disabled, role, dim);
+        }
+        QApplication::setPalette(dark);
+    } else if (theme == QLatin1String("light")) {
+        QApplication::setPalette(QApplication::style()->standardPalette());
+    } else {
+        QApplication::setPalette(QPalette());  // back to what the desktop says
+    }
 #endif
     fixBoxPalettes();
 }

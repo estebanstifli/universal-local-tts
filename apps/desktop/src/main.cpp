@@ -24,9 +24,14 @@ int main(int argc, char ** argv) {
     QCoreApplication::setApplicationName(QStringLiteral("Reader"));
     QCoreApplication::setApplicationVersion(QStringLiteral(UTTS_VERSION_STRING));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Universal TTS Reader"));
-    // Fusion follows the system's light or dark colors on every Windows version.
+    // Fusion follows the system's light or dark colors on every Windows version, and looks the
+    // same on every Linux desktop.
     QApplication::setStyle(QStringLiteral("Fusion"));
     QApplication::setWindowIcon(utts::reader::appIcon());
+#ifdef Q_OS_LINUX
+    // The name of the desktop entry: how a desktop tells which program a window belongs to.
+    QGuiApplication::setDesktopFileName(QStringLiteral("utts-reader"));
+#endif
     QApplication::setQuitOnLastWindowClosed(false);
 
     QStringList arguments = QCoreApplication::arguments().mid(1);
