@@ -132,8 +132,19 @@ std::filesystem::path module_directory() {
     Dl_info info{};
     if (!dladdr(reinterpret_cast<void *>(&utts_abi_version), &info) || !info.dli_fname) return {};
     std::error_code ec;
-    const auto absolute = std::filesystem::absolute(info.dli_fname, ec);
-    return ec ? std::filesystem::path() : absolute.parent_path();
+    const std::filesystem::path named(info.dli_fname);
+    // The real file, behind any link: a program started through a link in /usr/bin has the
+    // service next to the file the link leads to. For code linked into the program itself the
+    // name is the one the program was started by, which may be a bare name found on the PATH.
+    if (named.has_parent_path()) {
+        const auto real = std::filesystem::canonical(named, ec);
+        if (!ec) return real.parent_path();
+    }
+#ifdef __linux__
+    const auto program = std::filesystem::canonical("/proc/self/exe", ec);
+    if (!ec) return program.parent_path();
+#endif
+    return {};
 #endif
 }
 
