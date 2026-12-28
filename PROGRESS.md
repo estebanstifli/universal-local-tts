@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; it is signed ad hoc, not with a Developer ID, it is not notarized, and it is not published |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; it is signed ad hoc, not with a Developer ID, it is not notarized, and it is not published |
 
 **Automated tests, latest run:**
 
@@ -572,7 +572,7 @@ Caveats of phase 6:
 | Windows installer | **Done**, with caveats: see below |
 | Linux and macOS packages | A Debian package (phase 5) and a macOS disk image (phase 6) are built and tested, in a container and in CI. Neither is published; the macOS one cannot be until it is signed with a Developer ID and notarized |
 | Code signing | **Done** for Windows: `package-windows.ps1 -Sign` |
-| A published release, with its checksum | **Done**: 0.1.0, for Windows, on 28 December 2026 |
+| A published release, with its checksum | **Done**, for Windows, on 28 December 2026: 0.1.0, and 0.1.1 with the fix of the installer and the window to choose a voice. Its tag is the commit the installer was built from, which is before phases 5 and 6: the release has nothing of Linux or macOS |
 
 The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 [scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
@@ -623,7 +623,7 @@ Caveats of the installer:
 - The tests on the development machine run a signed installer of another identity, built from
   the same files, and CI runs the real one unsigned.
 - CI cannot make a release, because the key of the certificate is not a file that it could be
-  given: version 0.1.0 was built, signed and published from the author's machine.
+  given: versions 0.1.0 and 0.1.1 were built, signed and published from the author's machine.
 - Not tried: a download that stops half way, or a computer with no network; the reader started
   by Windows at sign-in (the entry is checked, in CI, and nobody signed in); removal with the
   system voices registered by a user who is not an administrator, where the uninstaller asks
@@ -652,7 +652,7 @@ Written down on 27 December 2026, with the author of the project, so that none o
   shortcut, and try what the scripts did not: no network, signing in again with the autostart
   task ticked, removal with the system voices registered from an account that is not an
   administrator.
-- ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0. A release is made
+- ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0 and 0.1.1. A release is made
   on the author's machine, where the certificate is: the steps are in the README, under
   *Signing, and making a release*.
 
