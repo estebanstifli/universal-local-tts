@@ -1,12 +1,6 @@
 # utts-reader: the desktop application. It reads selected text, the clipboard and text files
 # aloud through the local service. Qt 6 Widgets; nothing of the engine is linked here.
 
-if(APPLE)
-    message(FATAL_ERROR
-        "The desktop application is implemented for Windows and for Linux: the system-wide "
-        "shortcuts and the capture of the selected text have no macOS code yet.")
-endif()
-
 if(WIN32)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql)
     set(UTTS_READER_PLATFORM_SOURCES
@@ -14,6 +8,19 @@ if(WIN32)
         src/platform/selection_win.cpp
         src/platform/system_win.cpp)
     set(UTTS_READER_PLATFORM_LIBRARIES ole32 oleaut32 user32)
+elseif(APPLE)
+    # The shortcuts are the system's hot keys, the selected text is asked through the
+    # accessibility interface, and the commands of a second copy travel over a local socket.
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql Network)
+    set(UTTS_READER_PLATFORM_SOURCES
+        src/platform/instance_unix.cpp
+        src/platform/native_events_mac.cpp
+        src/platform/selection_mac.mm
+        src/platform/system_mac.mm)
+    set_source_files_properties(src/platform/selection_mac.mm src/platform/system_mac.mm
+                                PROPERTIES COMPILE_OPTIONS "-fobjc-arc" SKIP_AUTOMOC ON)
+    set(UTTS_READER_PLATFORM_LIBRARIES Qt6::Network "-framework AppKit" "-framework ApplicationServices"
+                                       "-framework Carbon")
 else()
     # The commands of a second copy travel over a local socket, and the shortcuts and the
     # selected text are asked of the X server.
@@ -21,6 +28,7 @@ else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(UTTS_XCB REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
     set(UTTS_READER_PLATFORM_SOURCES
+        src/platform/instance_unix.cpp
         src/platform/native_events_linux.cpp
         src/platform/selection_linux.cpp
         src/platform/system_linux.cpp)
@@ -58,7 +66,7 @@ set_target_properties(utts_reader PROPERTIES OUTPUT_NAME utts-reader)
 target_link_libraries(utts_reader PRIVATE utts_reader_lib utts_build_flags)
 
 if(NOT WIN32)
-    # On Linux the program uses the Qt of the system.
+    # On Linux the program uses the Qt of the system, and on macOS the one it was built with.
     return()
 endif()
 

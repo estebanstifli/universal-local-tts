@@ -47,11 +47,29 @@ private:
 };
 
 #ifndef Q_OS_WIN
-// Types a key combination on the keyboard of the X server, as the XTEST extension lets a test do:
-// the keys (X keysyms) go down in order and come up in reverse. False when the server cannot.
-bool type_keys(const std::vector<quint32> & keysyms);
+// Types a key combination on the keyboard of the session: the keys go down in order and come up
+// in reverse. On Linux they are X keysyms, typed on the X server as the XTEST extension lets a
+// test do; on macOS they are the system's virtual key codes, typed as events of the keyboard.
+// False when the system cannot.
+bool type_keys(const std::vector<quint32> & keys);
 // Clicks the left button of the mouse at a point of the screen.
 bool click_at(const QPoint & position);
+#endif
+
+#ifdef Q_OS_MACOS
+// The process number of the application in front.
+qint64 frontmost_application();
+// Tells this application that the user asked for it again, the way the Dock does.
+void send_reopen();
+// Whether a window (its native view) stays on the screen while its application is not in front.
+bool stays_when_inactive(quintptr view);
+// Whether the window system is showing a window (its native view) now.
+bool is_on_screen(quintptr view);
+// What the test program does with --hold-shortcut; see test_native_mac.cpp.
+int hold_shortcut();
+// Whether the test may read other applications and type on the keyboard (the Accessibility
+// permission), which the machines of the continuous integration give to what they run.
+bool may_control_the_computer();
 #endif
 
 // Asks a window to close the way the person at the screen does, through the window system

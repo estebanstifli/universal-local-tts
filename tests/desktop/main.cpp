@@ -30,7 +30,9 @@
 #include <windows.h>
 #else
 #include <csignal>
+#ifdef Q_OS_LINUX
 #include <sys/prctl.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -139,9 +141,11 @@ std::unique_ptr<QProcess> g_service;
 
 bool launch(const QString & models, const QStringList & arguments = {}) {
     g_service = std::make_unique<QProcess>();
+#ifdef Q_OS_LINUX
     // The service goes away with this process even when a test crashes: the kernel ends it
     // when its parent dies.
     g_service->setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
+#endif
     g_service->setProcessChannelMode(QProcess::ForwardedChannels);
     g_service->start(g_program, service_arguments(models, arguments));
     if (!g_service->waitForStarted(10000)) {
@@ -238,7 +242,7 @@ bool Foreground::held() const { return GetForegroundWindow() == reinterpret_cast
 
 void ask_to_close(quintptr window) { PostMessageW(reinterpret_cast<HWND>(window), WM_CLOSE, 0, 0); }
 
-#else
+#elif defined(Q_OS_LINUX)
 // The test desktop has no user at work in it: nothing to ask and nothing to give back.
 Foreground::Foreground(quintptr window) : window_(window) {}
 Foreground::~Foreground() = default;
@@ -266,6 +270,10 @@ int main(int argc, char ** argv) {
     if (QCoreApplication::arguments().contains(QStringLiteral("--probe-selection"))) {
         return desktoptest::run_probe(QCoreApplication::arguments());
     }
+#endif
+
+#ifdef Q_OS_MACOS
+    if (QCoreApplication::arguments().contains(QStringLiteral("--hold-shortcut"))) return desktoptest::hold_shortcut();
 #endif
 
     desktoptest::set_up();

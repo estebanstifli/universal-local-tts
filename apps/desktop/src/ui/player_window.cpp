@@ -16,12 +16,18 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
+#ifdef Q_OS_MACOS
+#include "platform/system.h"
+#endif
 
 namespace utts::reader {
 
 PlayerWindow::PlayerWindow(QWidget * parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
     setAttribute(Qt::WA_ShowWithoutActivating);
+    // On a Mac the windows of this kind go away when their application is not the one in front,
+    // which is exactly when this one is needed.
+    setAttribute(Qt::WA_MacAlwaysShowToolWindow);
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::NoFocus);
     setWindowTitle(tr("Universal TTS Reader - player"));
@@ -172,6 +178,11 @@ void PlayerWindow::stayInactive() {
     const HWND window = reinterpret_cast<HWND>(winId());
     const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     if (!(style & WS_EX_NOACTIVATE)) SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_NOACTIVATE);
+#endif
+#ifdef Q_OS_MACOS
+    // A click on one of its buttons would make this application the active one, and take the
+    // keyboard from the one the user is reading in.
+    keepFromActivating(static_cast<quintptr>(winId()));
 #endif
 }
 

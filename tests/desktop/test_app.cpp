@@ -31,6 +31,7 @@
 #include <QMenuBar>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
@@ -196,7 +197,11 @@ TEST_CASE("app: changing or turning off a shortcut takes effect when the setting
     // A combination that cannot be system-wide is reported with what to do about it.
     app->settings().setShortcut(Shortcut::ReadSelection, QKeySequence(Qt::Key_R));
     app->applySettings();
+#ifdef Q_OS_MACOS
+    CHECK(app->shortcutProblem(Shortcut::ReadSelection).contains(QLatin1String("Command")));
+#else
     CHECK(app->shortcutProblem(Shortcut::ReadSelection).contains(QLatin1String("Ctrl")));
+#endif
 }
 
 TEST_CASE("app: light and dark appearance follow the setting") {
@@ -385,6 +390,9 @@ TEST_CASE("app: the floating player shows up without taking the keyboard from th
     users.setGeometry(40, 40, 300, 100);
     users.show();
     users.activateWindow();
+    // (On a Mac the test program itself has to come to the front for one of its windows to be
+    // the active one.)
+    desktoptest::Foreground users_in_front(static_cast<quintptr>(users.winId()));
     users.setFocus();
     REQUIRE(wait_until([&] { return QApplication::activeWindow() == &users; }, 5000));
     app->player().setState(Reader::State::Speaking);
@@ -402,6 +410,24 @@ TEST_CASE("app: the floating player shows up without taking the keyboard from th
     REQUIRE(desktoptest::click_at(app->player().mapToGlobal(QPoint(6, 6))));
     desktoptest::wait(200);
     CHECK(QApplication::activeWindow() == &users);
+#endif
+#ifdef Q_OS_MACOS
+    // On a Mac the user's program is another application. With one in front (the Finder), the
+    // player stays on the screen, and a click on it leaves that application in front.
+    CHECK(desktoptest::stays_when_inactive(static_cast<quintptr>(app->player().winId())));
+    if (desktoptest::may_control_the_computer()) {
+        const qint64 self = QCoreApplication::applicationPid();
+        REQUIRE(QProcess::execute(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), QStringLiteral("Finder")}) == 0);
+        REQUIRE(wait_until([&] { return desktoptest::frontmost_application() != self; }, 20000));
+        desktoptest::wait(500);
+        CHECK(desktoptest::is_on_screen(static_cast<quintptr>(app->player().winId())));
+        REQUIRE(desktoptest::click_at(app->player().mapToGlobal(app->player().rect().center())));
+        desktoptest::wait(700);
+        CHECK(desktoptest::frontmost_application() != self);
+        CHECK(desktoptest::is_on_screen(static_cast<quintptr>(app->player().winId())));
+    } else {
+        MESSAGE("this program may not click (no Accessibility permission): the click on the player is not checked");
+    }
 #endif
 
     // Where the user dragged it to is where it comes back, as long as that is on a screen.
@@ -1525,7 +1551,7 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
     cursor.setPosition(static_cast<int>(editor.toPlainText().indexOf(wanted)));
     cursor.setPosition(cursor.position() + static_cast<int>(wanted.size()), QTextCursor::KeepAnchor);
     editor.setTextCursor(cursor);
-#ifndef Q_OS_WIN
+#ifdef Q_OS_LINUX
     // Selecting with the mouse or the keyboard is what makes an X11 program offer its selection;
     // a selection set by code is offered by hand.
     QGuiApplication::clipboard()->setText(wanted, QClipboard::Selection);
@@ -1540,7 +1566,8 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
     desktoptest::wait(100);
     desktoptest::Spy<Selection> captured(app.app.get(), &App::selectionCaptured);
 
-    // The shortcut, typed: Ctrl+Alt+F20 on Windows, Ctrl+Alt+Shift+F9 on X.
+    // The shortcut, typed: Ctrl+Alt+F20 on Windows, Ctrl+Alt+Shift+F9 on X, and on a Mac
+    // Command+Option+Shift+F9, which is how Qt reads the same sequence there.
 #ifdef Q_OS_WIN
     INPUT keys[6] = {};
     const WORD sequence[6] = {VK_CONTROL, VK_MENU, VK_F20, VK_F20, VK_MENU, VK_CONTROL};
@@ -1550,6 +1577,8 @@ TEST_CASE("app: the shortcut reads what is selected in the program in front") {
         keys[i].ki.dwFlags = i >= 3 ? KEYEVENTF_KEYUP : 0;
     }
     REQUIRE(SendInput(6, keys, sizeof(INPUT)) == 6);
+#elif defined(Q_OS_MACOS)
+    REQUIRE(desktoptest::type_keys({55 /* Command */, 58 /* Option */, 56 /* Shift */, 101 /* F9 */}));
 #else
     REQUIRE(desktoptest::type_keys({0xffe3 /* Control_L */, 0xffe9 /* Alt_L */, 0xffe1 /* Shift_L */, 0xffc6 /* F9 */}));
 #endif

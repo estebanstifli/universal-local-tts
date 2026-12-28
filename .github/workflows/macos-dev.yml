@@ -1,0 +1,98 @@
+# Work in progress on the macOS reader: the macOS part of the CI alone, on the branch where the
+# work is done, so that a try does not cost a run on three systems. Not meant for main.
+name: macOS (work in progress)
+
+on:
+  push:
+    branches: [macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AUDIOCPP_REPOSITORY: estebanstifli/audio.cpp
+  AUDIOCPP_REF: def3c5f0a9eafcb1d9d73524cc1c04b3b1cd2220
+
+jobs:
+  reader:
+    name: Reader, macos-15
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the engine library
+        id: engine
+        uses: actions/cache@v6
+        with:
+          path: build/engine
+          key: engine-${{ runner.os }}-${{ runner.arch }}-baseline-${{ env.AUDIOCPP_REF }}-${{ hashFiles('scripts/build-audiocpp.ps1', 'scripts/build-audiocpp.sh') }}
+
+      - name: Check out audio.cpp
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.AUDIOCPP_REPOSITORY }}
+          ref: ${{ env.AUDIOCPP_REF }}
+          path: audio.cpp-src
+
+      - name: Build the engine library
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          sh scripts/build-audiocpp.sh --source audio.cpp-src --cpu-arch baseline \
+            --out build/engine --build-dir "$RUNNER_TEMP/audiocpp-build"
+
+      - name: Restore the models
+        id: model
+        uses: actions/cache@v6
+        with:
+          path: models
+          key: models-${{ hashFiles('catalog/models.json') }}
+
+      - name: Download the models
+        if: steps.model.outputs.cache-hit != 'true'
+        run: python3 scripts/fetch_model.py --all --models-dir models
+
+      - name: Install Qt
+        run: brew install qtbase
+
+      - name: Build
+        run: |
+          export CMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+          sh scripts/build.sh --desktop --audiocpp-root build/engine --models-dir models
+
+      - name: The reader's tests
+        run: ctest --test-dir build/release -R desktop --output-on-failure --timeout 1500
+
+      - name: What the reader's tests said
+        if: always()
+        run: grep -hE "MESSAGE|test cases|assertions|ERROR|FAILED" build/release/Testing/Temporary/LastTest.log | cut -c1-300 || true
+
+      - name: A look at the reader
+        if: always()
+        run: |
+          mkdir -p build/pictures
+          data="$RUNNER_TEMP/reader-data"
+          UTTS_ENDPOINT="utts-look-$$" build/release/bin/utts-reader --data-dir "$data" &
+          sleep 6
+          screencapture -x build/pictures/reader.png || true
+          build/release/bin/utts-reader --data-dir "$data" --quit || true
+          sleep 2
+          pgrep -lf utts- || echo "nothing of ours is left running"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-pictures
+          path: build/pictures
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: The other tests
+        run: ctest --test-dir build/release -E desktop --output-on-failure

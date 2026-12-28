@@ -188,11 +188,15 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     auto * const reading_box = new QGroupBox(tr("Reading"), this);
     auto * const reading_layout = new QVBoxLayout(reading_box);
     copy_fallback_ = new QCheckBox(tr("&Copy the selection when an application does not let it be read directly"), reading_box);
+#ifdef Q_OS_MACOS
+    copy_fallback_->setToolTip(tr("Sends Command+C to the application and puts the clipboard back afterwards."));
+#else
     copy_fallback_->setToolTip(tr("Sends Ctrl+Insert to the application and puts the clipboard back afterwards.\n"
                                   "Never used in terminal windows."));
+#endif
     show_player_ = new QCheckBox(tr("Show the &floating player while reading"), reading_box);
     reading_layout->addWidget(copy_fallback_);
-#ifndef Q_OS_WIN
+#ifdef Q_OS_LINUX
     // Where the system hands over the selected text by itself there is nothing to copy.
     copy_fallback_->hide();
 #endif

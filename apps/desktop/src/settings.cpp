@@ -11,7 +11,8 @@ QString defaultDataDir() {
     // UTTS_DATA_DIR, when it is a full path, holds everything the programs keep for the user;
     // the service reads it the same way.
     const QString chosen = qEnvironmentVariable("UTTS_DATA_DIR");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    // On macOS next to the service's too, which is ~/Library/Application Support/UniversalTTS.
     const QString folder = QStringLiteral("Reader"), parent = QStringLiteral("UniversalTTS");
 #else
     // Next to the service's, which is $XDG_DATA_HOME/universal-tts.
@@ -53,9 +54,17 @@ void Settings::setSpeed(double speed) { set(QStringLiteral("reading/speed"), std
 
 QKeySequence Settings::defaultShortcut(Shortcut shortcut) {
     switch (shortcut) {
+#ifdef Q_OS_MACOS
+    // Control+Option, which Mac applications leave alone: with Command these letters are menu
+    // commands in many of them. (Qt calls the Control key of a Mac "Meta".)
+    case Shortcut::ReadSelection: return QKeySequence(Qt::META | Qt::ALT | Qt::Key_R);
+    case Shortcut::PauseResume: return QKeySequence(Qt::META | Qt::ALT | Qt::Key_P);
+    case Shortcut::Stop: return QKeySequence(Qt::META | Qt::ALT | Qt::Key_S);
+#else
     case Shortcut::ReadSelection: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R);
     case Shortcut::PauseResume: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P);
     case Shortcut::Stop: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S);
+#endif
     }
     return {};
 }

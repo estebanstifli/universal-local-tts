@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "platform/instance_unix.h"
 #include "platform/native_events.h"
 #include "platform/system.h"
 #include "support.h"
@@ -48,9 +49,7 @@ constexpr quint32 kControlL = 0xffe3, kSuperL = 0xffeb, kShiftL = 0xffe1, kF9 = 
 const QKeySequence kFirst(Qt::CTRL | Qt::META | Qt::Key_F9);
 const QKeySequence kSecond(Qt::CTRL | Qt::META | Qt::Key_F10);
 
-QString socket_path(const QString & instance) {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)).filePath(QStringLiteral("utts-reader-") + instance);
-}
+QString socket_path(const QString & instance) { return instanceSocketPath(instance); }
 
 }  // namespace
 

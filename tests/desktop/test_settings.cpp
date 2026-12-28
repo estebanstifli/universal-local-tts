@@ -15,12 +15,25 @@ namespace {
 
 QString settings_file() { return QDir(desktoptest::temp_dir()).filePath(QStringLiteral("settings.ini")); }
 
+// The keys held with the letters of the shortcuts the program comes with. On a Mac they are
+// Control and Option, which Qt calls Meta and Alt: with Command, the letters are menu commands
+// in many applications.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers kHeld = Qt::MetaModifier | Qt::AltModifier;
+#else
+constexpr Qt::KeyboardModifiers kHeld = Qt::ControlModifier | Qt::AltModifier;
+#endif
+
 }  // namespace
 
 TEST_CASE("settings: the data folder is in the local profile, next to the service's") {
 #ifdef Q_OS_WIN
     const QString local = QDir::cleanPath(QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")));
     REQUIRE(!local.isEmpty());
+    const QString expected = local + QStringLiteral("/UniversalTTS/Reader");
+    const QString folder = QStringLiteral("/Reader");
+#elif defined(Q_OS_MACOS)
+    const QString local = QDir::cleanPath(QDir::homePath() + QStringLiteral("/Library/Application Support"));
     const QString expected = local + QStringLiteral("/UniversalTTS/Reader");
     const QString folder = QStringLiteral("/Reader");
 #else
@@ -46,9 +59,9 @@ TEST_CASE("settings: a new file gives the documented defaults") {
     const Settings settings(settings_file());
     CHECK(settings.voice().isEmpty());
     CHECK(settings.speed() == doctest::Approx(1.0));
-    CHECK(settings.shortcut(Shortcut::ReadSelection) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
-    CHECK(settings.shortcut(Shortcut::PauseResume) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P));
-    CHECK(settings.shortcut(Shortcut::Stop) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
+    CHECK(settings.shortcut(Shortcut::ReadSelection) == QKeySequence(kHeld | Qt::Key_R));
+    CHECK(settings.shortcut(Shortcut::PauseResume) == QKeySequence(kHeld | Qt::Key_P));
+    CHECK(settings.shortcut(Shortcut::Stop) == QKeySequence(kHeld | Qt::Key_S));
     CHECK(settings.copyFallback());
     CHECK(settings.showPlayer());
     CHECK(settings.playerPosition().isNull());
@@ -93,7 +106,7 @@ TEST_CASE("settings: what is set is there after a restart") {
     CHECK(settings.voice() == QLatin1String("ef_dora"));
     CHECK(settings.speed() == doctest::Approx(1.4));
     CHECK(settings.shortcut(Shortcut::ReadSelection) == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F9));
-    CHECK(settings.shortcut(Shortcut::PauseResume) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P));
+    CHECK(settings.shortcut(Shortcut::PauseResume) == QKeySequence(kHeld | Qt::Key_P));
     // Turned off is not the same as never set: the default does not come back.
     CHECK(settings.shortcut(Shortcut::Stop).isEmpty());
     CHECK_FALSE(settings.copyFallback());

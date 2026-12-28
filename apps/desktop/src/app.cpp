@@ -18,6 +18,7 @@
 #include <cmath>
 #include <thread>
 
+#include "platform/system.h"
 #include "text_file.h"
 #include "ui/history_dialog.h"
 #include "ui/icons.h"
@@ -206,9 +207,15 @@ void App::createActions() {
     actions_.export_audio->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     actions_.show_window = make(tr("&Open Universal TTS Reader"), [this] { showWindow(); });
     actions_.history = make(tr("&History..."), [this] { showHistory(); });
-    actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     actions_.models = make(tr("&Models..."), [this] { showModels(); });
+#ifdef Q_OS_MACOS
+    // On a Mac, Command+H hides the application and Command+M minimizes the window.
+    actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Y));
+    actions_.models->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+#else
+    actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     actions_.models->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+#endif
     actions_.settings = make(tr("&Settings..."), [this] { showSettings(); });
     actions_.about = make(tr("&About Universal TTS Reader"), [this] { showAbout(); });
     actions_.about_qt = make(tr("About &Qt"), [] { QApplication::aboutQt(); });
@@ -243,6 +250,11 @@ void App::createTray() {
 
 void App::start(const QStringList & arguments) {
     tray_.show();
+#ifdef Q_OS_MACOS
+    // A click on the icon in the Dock brings the window back, as it does in every Mac program
+    // whose window was closed.
+    whenReopened([this] { showWindow(); });
+#endif
     voices_.refresh();
     const bool minimized = arguments.contains(QStringLiteral("--minimized"));
     if (!minimized || !QSystemTrayIcon::isSystemTrayAvailable()) showWindow();

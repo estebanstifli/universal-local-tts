@@ -5,6 +5,13 @@ if(WIN32)
     # What the application asks of Windows, and a tool to look at how a selection is captured.
     set(UTTS_DESKTOP_TEST_PLATFORM_SOURCES probe.cpp test_native.cpp test_selection.cpp)
     set(UTTS_DESKTOP_TEST_PLATFORM_LIBRARIES ole32 oleaut32)
+elseif(APPLE)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql Network)
+    # The keys of the shortcuts and the clicks are typed as events of the keyboard and the mouse.
+    set(UTTS_DESKTOP_TEST_PLATFORM_SOURCES test_native_mac.cpp test_selection_mac.cpp mac_input.mm)
+    set_source_files_properties(mac_input.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set(UTTS_DESKTOP_TEST_PLATFORM_LIBRARIES Qt6::Network "-framework AppKit" "-framework ApplicationServices"
+                                             "-framework Carbon")
 else()
     find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql Network)
     find_package(PkgConfig REQUIRED)
@@ -34,6 +41,11 @@ endif()
 add_dependencies(utts_desktop_tests utts_reader)
 
 if(WIN32)
+    add_test(NAME desktop COMMAND utts_desktop_tests)
+elseif(APPLE)
+    # A Mac has one desktop, the one of the session the tests are started in: they open their
+    # windows and type their keys there. On the machines of the continuous integration nobody
+    # is at work in it.
     add_test(NAME desktop COMMAND utts_desktop_tests)
 else()
     # The windows are real and the keys are typed for real: the tests run in a desktop of their

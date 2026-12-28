@@ -1,5 +1,5 @@
-// Linux: system-wide shortcuts through the X server, and the commands of a second copy through
-// a socket of the user's own.
+// Linux: system-wide shortcuts through the X server. The commands of a second copy come through
+// a socket of the user's own, which Linux shares with macOS: instance_unix.cpp.
 //
 // A shortcut is a key grabbed on the root window, which is how X gives a key to one program
 // whatever window has the keyboard. It is asked over a connection of this object's own, so that
@@ -11,15 +11,8 @@
 #include "native_events.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QElapsedTimer>
 #include <QGuiApplication>
-#include <QLocalServer>
-#include <QLocalSocket>
-#include <QLockFile>
 #include <QSocketNotifier>
-#include <QStandardPaths>
-#include <QThread>
 
 #include <cstdlib>
 #include <memory>
@@ -27,24 +20,16 @@
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
 
+#include "instance_unix.h"
+
 namespace utts::reader {
 
 namespace {
 
-constexpr qsizetype kMaxArgumentBytes = 64 * 1024;
 // The modifiers a shortcut is made of. The others (Caps Lock, Num Lock) are states of the
 // keyboard: a shortcut works whatever they are.
 constexpr uint16_t kShortcutModifiers = XCB_MOD_MASK_SHIFT | XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_1 | XCB_MOD_MASK_4;
 constexpr uint16_t kLockStates[] = {0, XCB_MOD_MASK_LOCK, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK | XCB_MOD_MASK_2};
-
-QString socket_name(const QString & instance) { return QStringLiteral("utts-reader-") + instance; }
-
-// Where the user's sockets and locks go: a folder of the session that only the user can open.
-QString runtime_dir() {
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (dir.isEmpty()) dir = QDir::tempPath();
-    return dir;
-}
 
 xcb_window_t root_window(xcb_connection_t * connection) {
     const xcb_setup_t * const setup = xcb_get_setup(connection);
@@ -127,7 +112,7 @@ struct Private {
     }
 
     NativeEvents * owner = nullptr;
-    QLocalServer server;
+    std::unique_ptr<InstanceServer> server;
     QHash<int, Grab> grabs;
     xcb_connection_t * connection = nullptr;
     bool tried = false;
@@ -198,40 +183,13 @@ NativeEvents::NativeEvents(const QString & instance, QObject * parent) : QObject
     auto * const self = new Private;
     self->owner = this;
     window_ = self;
-    // The copy that holds the single-instance lock is the one that listens: a socket left by a
-    // copy that crashed is in the way and is removed.
-    const QString name = QDir(runtime_dir()).filePath(socket_name(instance));
-    QLocalServer::removeServer(name);
-    self->server.setSocketOptions(QLocalServer::UserAccessOption);
-    self->server.listen(name);
-    connect(&self->server, &QLocalServer::newConnection, this, [this, self] {
-        while (QLocalSocket * const socket = self->server.nextPendingConnection()) {
-            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-            // The arguments, separated by zero bytes and ended by a line end. Any program of
-            // this user can connect: what arrives is treated as command-line arguments, nothing more.
-            connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-                if (socket->bytesAvailable() > kMaxArgumentBytes) {
-                    socket->abort();
-                    return;
-                }
-                if (!socket->canReadLine()) return;
-                QByteArray bytes = socket->readLine();
-                bytes.chop(1);
-                QStringList arguments;
-                for (const QByteArray & part : bytes.split('\0')) arguments.append(QString::fromUtf8(part));
-                socket->write("ok\n");
-                socket->flush();
-                socket->disconnectFromServer();
-                deliverArguments(arguments);
-            });
-        }
-    });
+    self->server = std::make_unique<InstanceServer>(instance, this, [this](const QStringList & arguments) { deliverArguments(arguments); });
 }
 
 NativeEvents::~NativeEvents() {
     Private * const self = state(window_);
     // Closing the connection gives the keys back.
-    self->server.close();
+    self->server->close();
     delete self;
 }
 
@@ -297,51 +255,5 @@ void NativeEvents::release(int id) {
 }
 
 QKeySequence NativeEvents::assigned(int id) const { return assigned_.value(id); }
-
-bool NativeEvents::sendToRunning(const QString & instance, const QStringList & arguments, int wait_ms) {
-    const QString name = QDir(runtime_dir()).filePath(socket_name(instance));
-    QLocalSocket socket;
-    QElapsedTimer waited;
-    waited.start();
-    for (;;) {
-        socket.connectToServer(name);
-        if (socket.waitForConnected(200)) break;
-        if (waited.elapsed() >= wait_ms) return false;
-        QThread::msleep(50);
-    }
-    QByteArray bytes;
-    for (const QString & argument : arguments) {
-        if (!bytes.isEmpty()) bytes.append('\0');
-        bytes.append(argument.toUtf8());
-    }
-    if (bytes.isEmpty()) bytes.append("--show");
-    if (bytes.size() > kMaxArgumentBytes || bytes.contains('\n')) return false;
-    bytes.append('\n');
-    socket.write(bytes);
-    if (!socket.waitForBytesWritten(5000)) return false;
-    while (!socket.canReadLine()) {
-        if (!socket.waitForReadyRead(5000)) return false;
-    }
-    return socket.readLine() == "ok\n";
-}
-
-SingleInstance::SingleInstance(const QString & instance) {
-    auto * const lock = new QLockFile(QDir(runtime_dir()).filePath(QStringLiteral("utts-reader-") + instance + QStringLiteral(".lock")));
-    // The lock of a copy that crashed is told by its process being gone, not by its age.
-    lock->setStaleLockTime(0);
-    if (!lock->tryLock(0)) {
-        delete lock;
-        return;
-    }
-    mutex_ = lock;
-    acquired_ = true;
-}
-
-SingleInstance::~SingleInstance() {
-    if (!mutex_) return;
-    auto * const lock = static_cast<QLockFile *>(mutex_);
-    lock->unlock();
-    delete lock;
-}
 
 }  // namespace utts::reader

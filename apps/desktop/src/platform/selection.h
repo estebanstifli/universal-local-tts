@@ -38,8 +38,8 @@ struct AccessibleText {
     QString selection;
     QString note;
 };
-// The selection of a window (a native window handle), or of the element with the keyboard focus
-// when `window` is 0.
+// The selection of a window (a native window handle; on macOS, the process number of an
+// application), or of the element with the keyboard focus when `window` is 0.
 AccessibleText accessibleSelection(quintptr window, int timeout_ms);
 
 // The whole clipboard, format by format, to put it back after borrowing it.
@@ -52,6 +52,7 @@ public:
 private:
     struct Format {
         unsigned id = 0;
+        QString name;  // macOS names its formats, and `id` is the item of the clipboard
         QByteArray data;
     };
     std::vector<Format> formats_;
@@ -61,8 +62,9 @@ private:
 // running program, and terminals expose their selection through accessibility anyway.
 bool isTerminalWindow(quintptr window);
 
-// Copies the selection of the foreground window with a synthetic Ctrl+Insert and returns the
-// text, restoring the clipboard. Used by captureSelection(); `note` says why nothing came back.
+// Copies the selection of the foreground window with a synthetic Ctrl+Insert (Command+C on
+// macOS) and returns the text, restoring the clipboard. Used by captureSelection(); `note` says
+// why nothing came back.
 QString copySelection(QString * note);
 
 }  // namespace utts::reader
