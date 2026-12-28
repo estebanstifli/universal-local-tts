@@ -49,7 +49,12 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 TEXT="The voices of the service are voices of this computer, and this sentence is spoken by one of them."
 
 for taken in "$APP" "$DATA" "$AGENT"; do
-    [ ! -e "$taken" ] || { echo "$taken is already there: somebody uses the program on this machine, and this test is not for it" >&2; exit 2; }
+    [ ! -e "$taken" ] || {
+        echo "$taken is already there: somebody uses the program on this machine, and this test is not for it" >&2
+        # What is in it, by name: on a machine made for tests it says which earlier step left it.
+        [ ! -d "$taken" ] || ls -A "$taken" | sed 's/^/    /' >&2
+        exit 2
+    }
 done
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 [ -n "$OUT" ] || OUT="$WORK/out"

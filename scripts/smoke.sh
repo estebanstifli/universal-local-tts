@@ -33,6 +33,10 @@ done
 [ -x "$BIN/utts-service" ] || { echo "no utts-service in $BIN; build first" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
+# What the service keeps for the user (the token of the REST API, for one) goes to a folder of
+# this test, not to the folder of whoever uses the program on this machine.
+export UTTS_DATA_DIR="$WORK/data"
+mkdir -p "$UTTS_DATA_DIR"
 URL="http://127.0.0.1:$PORT"
 SERVICE_PID=""
 

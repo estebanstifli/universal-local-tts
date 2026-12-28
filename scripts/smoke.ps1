@@ -29,6 +29,10 @@ if (-not (Test-Path $serviceExe)) {
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('utts-smoke-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null
+# What the service keeps for the user (the token of the REST API, for one) goes to a folder of
+# this test, not to the folder of whoever uses the program on this machine.
+$env:UTTS_DATA_DIR = Join-Path $work 'data'
+New-Item -ItemType Directory $env:UTTS_DATA_DIR | Out-Null
 $url = "http://127.0.0.1:$Port"
 $endpointArgs = @()
 if ($Endpoint) { $endpointArgs = @('--endpoint', $Endpoint) }
