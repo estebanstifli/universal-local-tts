@@ -101,7 +101,8 @@ jobs:
         if: steps.model.outputs.cache-hit != 'true'
         run: python3 scripts/fetch_model.py --all --models-dir models
 
-      # Qt for the desktop application, which exists for Windows and for Linux.
+      # Qt for the desktop application: the libraries of the Qt Project on Windows and on
+      # macOS, where they go into the package, and the ones of the system on Linux.
       - name: Restore Qt (Windows)
         if: runner.os == 'Windows'
         id: qt
@@ -114,6 +115,25 @@ jobs:
         if: runner.os == 'Windows' && steps.qt.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./scripts/install-qt.ps1
+
+      - name: Restore Qt (macOS)
+        if: runner.os == 'macOS'
+        id: qt-macos
+        uses: actions/cache@v6
+        with:
+          path: build/tools/qt
+          key: qt-${{ runner.os }}-${{ hashFiles('scripts/install-qt.sh') }}
+
+      # aqtinstall, which downloads Qt, needs packages that are not yet made for the newest Python.
+      - name: A Python that aqtinstall has packages for (macOS)
+        if: runner.os == 'macOS' && steps.qt-macos.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download Qt (macOS)
+        if: runner.os == 'macOS' && steps.qt-macos.outputs.cache-hit != 'true'
+        run: sh scripts/install-qt.sh
 
       # Includes utts-reader and its tests: the reader against the service built here, with the
       # audio going to a silent device, and the shortcuts, the clipboard and the capture of the
@@ -142,18 +162,20 @@ jobs:
             xvfb openbox stalonetray xdotool xclip dbus-x11 \
             speech-dispatcher pulseaudio pulseaudio-utils sox dpkg-dev desktop-file-utils
 
-      # On Linux this includes utts-reader and its tests, which ctest runs in a virtual desktop
+      # This includes utts-reader and its tests. On Linux ctest runs them in a virtual desktop
       # (tests/linux/run-desktop-tests.sh): the shortcuts are typed into that X server and the
-      # selected text is its primary selection.
+      # selected text is its primary selection. On macOS they run on the desktop of the runner,
+      # whose programs are allowed to type keys and to read what other applications show: the
+      # shortcuts are the system's hot keys, and the selected text is that of TextEdit and of
+      # the Finder.
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
           if [ -d /dev/shm ] && [ "$(df -P /dev/shm | tail -1 | cut -d' ' -f1)" != "$(df -P "${TMPDIR:-/tmp}" | tail -1 | cut -d' ' -f1)" ]; then
             export UTTS_TEST_OTHER_DRIVE=/dev/shm
           fi
-          desktop=""
-          if [ "$RUNNER_OS" = Linux ]; then desktop=--desktop; fi
-          sh scripts/build.sh --test $desktop --audiocpp-root build/engine --models-dir models
+          if [ "$RUNNER_OS" = macOS ]; then export CMAKE_PREFIX_PATH="$PWD/build/tools/qt/6.8.3/macos"; fi
+          sh scripts/build.sh --test --desktop --audiocpp-root build/engine --models-dir models
 
       # The SAPI 5 engine, built for 64-bit and for 32-bit applications. Its tests drive it
       # through the system's own voice object, with the service built above doing the speaking.
@@ -192,6 +214,30 @@ jobs:
         with:
           name: linux-package
           path: build/release/package/universal-local-tts_*.deb
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The macOS application and its disk image: built, then mounted, copied out and used on
+      # this throwaway machine. The command line starts the service that is inside the
+      # application and makes speech with it, the reader is opened the way the Finder opens an
+      # application and takes commands, and every library the programs load comes from the
+      # application or from macOS. The signature is ad hoc: it names no one.
+      - name: Build the application and its disk image (macOS)
+        if: runner.os == 'macOS'
+        run: sh scripts/package-macos.sh --build-dir build/release
+
+      - name: Mount the image, copy the application out and use it (macOS)
+        if: runner.os == 'macOS'
+        run: sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir models --pictures build/release/package/pictures --play
+
+      - name: Keep the disk image and a picture of the application (macOS)
+        if: runner.os == 'macOS' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-package
+          path: |
+            build/release/package/UniversalLocalTTS-*.dmg
+            build/release/package/pictures
           if-no-files-found: warn
           retention-days: 14
 
