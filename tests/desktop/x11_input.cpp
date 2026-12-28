@@ -4,6 +4,7 @@
 #include <QThread>
 
 #include <cstdlib>
+#include <cstring>
 
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
@@ -57,6 +58,32 @@ bool type_keys(const std::vector<quint32> & keysyms) {
     for (auto it = keycodes.rbegin(); it != keycodes.rend(); ++it) sent = connection.fake(XCB_KEY_RELEASE, *it) && sent;
     xcb_flush(connection.x);
     return sent;
+}
+
+void ask_to_close(quintptr window) {
+    Connection connection;
+    if (!connection.x) return;
+    const auto atom = [&](const char * name) {
+        xcb_intern_atom_reply_t * const reply =
+            xcb_intern_atom_reply(connection.x, xcb_intern_atom(connection.x, 0, static_cast<uint16_t>(std::strlen(name)), name), nullptr);
+        const xcb_atom_t value = reply ? reply->atom : static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+        free(reply);
+        return value;
+    };
+    // What a pager or a task bar sends to the window manager for "close this window"; the window
+    // manager then asks the window, as it does when its close button is pressed.
+    xcb_client_message_event_t message{};
+    message.response_type = XCB_CLIENT_MESSAGE;
+    message.format = 32;
+    message.window = static_cast<xcb_window_t>(window);
+    message.type = atom("_NET_CLOSE_WINDOW");
+    message.data.data32[0] = XCB_CURRENT_TIME;
+    message.data.data32[1] = 2;  // the request comes from a pager
+    xcb_send_event(connection.x, 0, connection.root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                   reinterpret_cast<const char *>(&message));
+    xcb_flush(connection.x);
+    // The request is on its way before the connection is closed.
+    free(xcb_get_input_focus_reply(connection.x, xcb_get_input_focus(connection.x), nullptr));
 }
 
 bool click_at(const QPoint & position) {

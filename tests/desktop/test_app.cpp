@@ -296,6 +296,32 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
     }
 }
 
+TEST_CASE("app: closing the window leaves the program running, where it can be found again") {
+    TestApp app;
+    app->window().show();
+    REQUIRE(wait_until([&] { return app->window().isVisible(); }, 5000));
+
+    // With a notification area the window goes away, and the icon there brings it back.
+    app->window().setNotificationAreaCheck([] { return true; });
+    desktoptest::ask_to_close(static_cast<quintptr>(app->window().winId()));
+    CHECK(wait_until([&] { return !app->window().isVisible(); }, 5000));
+    app->handleArguments({QStringLiteral("--show")});
+    REQUIRE(wait_until([&] { return app->window().isVisible() && !app->window().isMinimized(); }, 5000));
+
+    // Without one (GNOME, as it comes) a hidden window would be lost: it is minimized instead.
+    app->window().setNotificationAreaCheck([] { return false; });
+    desktoptest::ask_to_close(static_cast<quintptr>(app->window().winId()));
+    CHECK(wait_until([&] { return app->window().isMinimized(); }, 5000));
+    CHECK(app->window().isVisible());
+    app->handleArguments({QStringLiteral("--show")});
+    CHECK(wait_until([&] { return app->window().isVisible() && !app->window().isMinimized(); }, 5000));
+
+    // The program's own request to close, which is what quitting and the end of the session
+    // make, is never refused: a window that refused it would keep the program from ending.
+    CHECK(app->window().close());
+    CHECK_FALSE(app->window().isVisible());
+}
+
 TEST_CASE("app: the text typed in the window is what gets read, or just the selected part") {
     TestApp app;
     app->window().setText(QStringLiteral("First sentence here. Second sentence here."));

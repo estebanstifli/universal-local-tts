@@ -12,6 +12,7 @@
 #include <QSlider>
 #include <QScrollBar>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextEdit>
@@ -255,8 +256,21 @@ void MainWindow::syncControls() {
 
 // Closing the window does not end the application: it stays in the notification area, where
 // "Quit" does.
+// Closing the window does not end the program, which goes on waiting for its shortcuts. It
+// waits in the notification area; on a desktop that has none (GNOME without an extension for
+// it), a hidden window could not be reached again, so there the window is minimized instead.
+//
+// That is for the person who closes the window. When the program itself is ending, or the
+// session is, Qt asks every window to close, and a window that refuses stops the program from
+// quitting or the user from signing out: those requests are let through.
 void MainWindow::closeEvent(QCloseEvent * event) {
-    hide();
+    if (!event->spontaneous()) {
+        event->accept();
+        return;
+    }
+    const bool has_area = notification_area_ ? notification_area_() : QSystemTrayIcon::isSystemTrayAvailable();
+    if (has_area) hide();
+    else showMinimized();
     event->ignore();
 }
 

@@ -54,6 +54,10 @@ bool type_keys(const std::vector<quint32> & keysyms);
 bool click_at(const QPoint & position);
 #endif
 
+// Asks a window to close the way the person at the screen does, through the window system
+// (the close button, Alt+F4), and not from the program's own code.
+void ask_to_close(quintptr window);
+
 // Records what a signal carried each time it was sent.
 template <typename... Arguments>
 class Spy {

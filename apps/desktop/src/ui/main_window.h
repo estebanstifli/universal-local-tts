@@ -4,6 +4,8 @@
 
 #include <QMainWindow>
 
+#include <functional>
+
 #include "../reader.h"
 
 class QAction;
@@ -56,6 +58,9 @@ public:
     // text in the box is the text being read.
     void highlight(qsizetype offset, qsizetype length);
     void clearHighlight();
+    // Whether the desktop has a notification area for the program to wait in, asked each time
+    // the window is closed. By default the system is asked; a test answers for it.
+    void setNotificationAreaCheck(const std::function<bool()> & available) { notification_area_ = available; }
     void showStatus(const QString & message, int milliseconds = 6000);
     // Voice and speed as the settings have them.
     void syncControls();
@@ -76,6 +81,7 @@ protected:
     void closeEvent(QCloseEvent * event) override;
 
 private:
+    std::function<bool()> notification_area_;
     void syncModelNote();
 
     const Actions & actions_;

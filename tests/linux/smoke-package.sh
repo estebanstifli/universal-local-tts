@@ -147,9 +147,22 @@ if command -v Xvfb >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1; then
     tries=0
     while [ -n "$(running utts-reader)" ]; do tries=$((tries + 1)); [ "$tries" -lt 100 ] || fail "the reader did not quit"; sleep 0.1; done
     pass "utts-reader --quit ended the running copy"
+    # A reader that is killed leaves its lock and its socket behind: the next one takes over.
+    as_user sh -c "utts-reader --minimized >'$USER_WORK/killed.log' 2>&1 &"
+    tries=0
+    until [ -n "$(running utts-reader)" ] && as_user utts-reader --stop 2>/dev/null; do
+        tries=$((tries + 1)); [ "$tries" -lt 100 ] || fail "the reader did not start a second time"
+        sleep 0.2
+    done
+    for exe in $(running utts-reader); do pid="${exe#/proc/}"; kill -KILL "${pid%/exe}"; done
+    sleep 0.5
+    [ -z "$(running utts-reader)" ] || fail "the reader survived being killed"
     # Left running for the removal: a reader and its service.
     as_user sh -c "utts-reader --minimized >'$USER_WORK/reader2.log' 2>&1 &"
     sleep 2
+    [ -n "$(running utts-reader)" ] || { cat "$USER_WORK/reader2.log" >&2; fail "after a reader was killed, the next one did not stay"; }
+    as_user utts-reader --stop || fail "after a reader was killed, the next one does not take commands"
+    pass "a reader started after one was killed takes over its lock and its socket"
     as_user utts status >/dev/null || fail "the service is not there before the removal"
 else
     echo "note: Xvfb or xdotool is not installed: the reader was not started"

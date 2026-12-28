@@ -236,6 +236,8 @@ Foreground::~Foreground() {
 
 bool Foreground::held() const { return GetForegroundWindow() == reinterpret_cast<HWND>(window_); }
 
+void ask_to_close(quintptr window) { PostMessageW(reinterpret_cast<HWND>(window), WM_CLOSE, 0, 0); }
+
 #else
 // The test desktop has no user at work in it: nothing to ask and nothing to give back.
 Foreground::Foreground(quintptr window) : window_(window) {}
