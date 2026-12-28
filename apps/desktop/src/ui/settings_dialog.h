@@ -71,6 +71,7 @@ private:
     QSpinBox * history_days_ = nullptr;
     QLabel * history_count_ = nullptr;
     QCheckBox * autostart_ = nullptr;
+    QCheckBox * system_voices_ = nullptr;  // macOS, and only in a copy that has the extension
     QComboBox * theme_ = nullptr;
 
     QTabWidget * pages_ = nullptr;

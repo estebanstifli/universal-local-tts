@@ -254,6 +254,17 @@ void App::start(const QStringList & arguments) {
     // A click on the icon in the Dock brings the window back, as it does in every Mac program
     // whose window was closed.
     whenReopened([this] { showWindow(); });
+    // The voices in the system's own lists: the agent that connects them to the service is
+    // there unless the user turned them off, and follows the application when it is moved.
+    if (systemVoicesAvailable()) {
+        if (settings_.systemVoices() && !systemVoicesEnabled()) {
+            QString problem;
+            if (!setSystemVoices(true, &problem)) qWarning("%s", qUtf8Printable(problem));
+        }
+        connect(&models_, &ModelStore::installedChanged, this, [] {
+            if (systemVoicesEnabled()) systemVoicesChanged();
+        });
+    }
 #endif
     voices_.refresh();
     const bool minimized = arguments.contains(QStringLiteral("--minimized"));

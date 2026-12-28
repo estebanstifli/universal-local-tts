@@ -47,6 +47,9 @@ public:
 
     bool showPlayer() const;
     void setShowPlayer(bool on);
+    // macOS: whether the voices are offered to the system. On until the user says otherwise.
+    bool systemVoices() const;
+    void setSystemVoices(bool on);
     // Where the user left the floating player; null until it was moved.
     QPoint playerPosition() const;
     void setPlayerPosition(const QPoint & position);

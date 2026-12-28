@@ -20,7 +20,7 @@ elseif(APPLE)
     set_source_files_properties(src/platform/selection_mac.mm src/platform/system_mac.mm
                                 PROPERTIES COMPILE_OPTIONS "-fobjc-arc" SKIP_AUTOMOC ON)
     set(UTTS_READER_PLATFORM_LIBRARIES Qt6::Network "-framework AppKit" "-framework ApplicationServices"
-                                       "-framework Carbon")
+                                       "-framework Carbon" "-framework AVFAudio")
 else()
     # The commands of a second copy travel over a local socket, and the shortcuts and the
     # selected text are asked of the X server.

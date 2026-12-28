@@ -237,6 +237,15 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     autostart_ = new QCheckBox(tr("Start &when I sign in"), app_box);
 #endif
     app_form->addRow(autostart_);
+#ifdef Q_OS_MACOS
+    if (systemVoicesAvailable()) {
+        system_voices_ = new QCheckBox(tr("Offer the &voices to macOS and its applications"), app_box);
+        system_voices_->setToolTip(tr("The voices of the installed models appear among the voices of the system:\n"
+                                      "in VoiceOver, in Spoken Content and in the applications that speak with them.\n"
+                                      "macOS starts a small program of this application when one of them is used."));
+        app_form->addRow(system_voices_);
+    }
+#endif
     theme_ = list_box(app_box);
     theme_->setAccessibleName(tr("Appearance"));
     theme_->addItem(tr("Same as the system"), QStringLiteral("system"));
@@ -566,6 +575,9 @@ void SettingsDialog::load() {
     history_days_->setValue(settings_.historyDays());
     history_days_->setEnabled(settings_.historyEnabled());
     autostart_->setChecked(autostartEnabled());
+#ifdef Q_OS_MACOS
+    if (system_voices_) system_voices_->setChecked(systemVoicesEnabled());
+#endif
     theme_->setCurrentIndex(qMax(0, theme_->findData(settings_.theme())));
 }
 
@@ -587,6 +599,18 @@ void SettingsDialog::apply() {
             autostart_->setChecked(autostartEnabled());
         }
     }
+#ifdef Q_OS_MACOS
+    if (system_voices_ && system_voices_->isChecked() != systemVoicesEnabled()) {
+        QString error;
+        if (setSystemVoices(system_voices_->isChecked(), &error)) {
+            // Kept, so that the next start does not put back what was turned off here.
+            settings_.setSystemVoices(system_voices_->isChecked());
+        } else {
+            QMessageBox::warning(this, tr("Settings"), error);
+            system_voices_->setChecked(systemVoicesEnabled());
+        }
+    }
+#endif
     // The service's own settings go to the service; what it answers arrives later.
     if (const QJsonObject changes = engineChanges(); !changes.isEmpty()) {
         setEngineProblem(QString());

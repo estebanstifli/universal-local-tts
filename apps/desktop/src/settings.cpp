@@ -85,6 +85,9 @@ void Settings::setCopyFallback(bool on) { set(QStringLiteral("capture/copy_fallb
 bool Settings::showPlayer() const { return store_.value(QStringLiteral("player/show"), true).toBool(); }
 void Settings::setShowPlayer(bool on) { set(QStringLiteral("player/show"), on); }
 
+bool Settings::systemVoices() const { return store_.value(QStringLiteral("system/voices"), true).toBool(); }
+void Settings::setSystemVoices(bool on) { set(QStringLiteral("system/voices"), on); }
+
 QPoint Settings::playerPosition() const { return store_.value(QStringLiteral("player/position")).toPoint(); }
 void Settings::setPlayerPosition(const QPoint & position) { set(QStringLiteral("player/position"), position); }
 
