@@ -218,7 +218,13 @@ public:
 
 // The folder of the service that answers, when that is not the folder of this program.
 std::optional<std::string> other_copy(ipc::Client & client) {
-    const std::string folder = client.call("status").value("program_dir", "");
+    std::string folder = client.call("status").value("program_dir", "");
+    // A service of version 0.1.0 answered before it knew where it was, for an instant after it
+    // started: one that does not say is asked again before it is taken for another copy.
+    for (int attempt = 0; folder.empty() && attempt < 20; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        folder = client.call("status").value("program_dir", "");
+    }
     if (!folder.empty() && same_folder(apps::utf8_path(folder), executable_directory())) return std::nullopt;
     return folder;
 }

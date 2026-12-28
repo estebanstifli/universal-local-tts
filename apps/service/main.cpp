@@ -259,6 +259,38 @@ int main(int argc, char ** argv) {
         ipc_options.endpoint = endpoint;
         ipc_options.on_shutdown_request = [] { g_shutdown.request(); };
         ipc::Server ipc_server(api, ipc_options);
+
+        // What `status` says of this process. It is in place before the first client can
+        // connect: a client that asks whose copy this service is must never find the answer
+        // missing because it asked early. The REST server starts after that, so what is said of
+        // it is kept under a lock.
+        std::mutex rest_mutex;
+        std::unique_ptr<rest::Server> rest_server;
+        std::string rest_error;
+        const std::string program_dir = platform::utf8_from_path(platform::executable_dir());
+        api.set_status_extension([&] {
+            // `program_dir` tells one copy of the program from another: an installer stops the
+            // service of the copy it replaces and no other.
+            api::json extra = {{"pid", platform::process_id()},
+                               {"endpoint", ipc_server.endpoint()},
+                               {"program_dir", program_dir}};
+            api::json dirs = api::json::array();
+            // As they are now: the folder can be changed while the service runs.
+            for (const auto & dir : service.config().model_dirs) dirs.push_back(platform::utf8_from_path(dir));
+            extra["model_dirs"] = dirs;
+            std::lock_guard<std::mutex> lock(rest_mutex);
+            if (rest_server) {
+                extra["rest"] = {{"enabled", true},
+                                 {"host", rest_server->host()},
+                                 {"port", rest_server->port()},
+                                 {"token_file", platform::utf8_from_path(default_token_path())}};
+            } else {
+                extra["rest"] = {{"enabled", false}};
+                if (!rest_error.empty()) extra["rest"]["error"] = rest_error;
+            }
+            return extra;
+        });
+
         try {
             ipc_server.start();
         } catch (const Error & e) {
@@ -268,8 +300,6 @@ int main(int argc, char ** argv) {
         }
         log::info("IPC listening on ", ipc_server.endpoint());
 
-        std::unique_ptr<rest::Server> rest_server;
-        std::string rest_error;
         if (config.rest_enabled) {
             rest::ServerOptions rest_options;
             rest_options.host = config.rest_host;
@@ -282,39 +312,19 @@ int main(int argc, char ** argv) {
             rest_options.on_shutdown_request = [] { g_shutdown.request(); };
             try {
                 rest_options.token = load_or_create_token(default_token_path());
-                rest_server = std::make_unique<rest::Server>(api, rest_options);
-                rest_server->start();
-                log::info("REST listening on http://", rest_server->host(), ":", rest_server->port());
+                auto starting = std::make_unique<rest::Server>(api, rest_options);
+                starting->start();
+                log::info("REST listening on http://", starting->host(), ":", starting->port());
+                std::lock_guard<std::mutex> lock(rest_mutex);
+                rest_server = std::move(starting);
             } catch (const Error & e) {
                 // The IPC endpoint is what the desktop integrations need; a busy port must not
                 // take the whole service down.
+                log::error("REST API not started: ", e.what());
+                std::lock_guard<std::mutex> lock(rest_mutex);
                 rest_error = e.what();
-                rest_server.reset();
-                log::error("REST API not started: ", rest_error);
             }
         }
-
-        api.set_status_extension([&] {
-            // `program_dir` tells one copy of the program from another: an installer stops the
-            // service of the copy it replaces and no other.
-            api::json extra = {{"pid", platform::process_id()},
-                               {"endpoint", ipc_server.endpoint()},
-                               {"program_dir", platform::utf8_from_path(platform::executable_dir())}};
-            api::json dirs = api::json::array();
-            // As they are now: the folder can be changed while the service runs.
-            for (const auto & dir : service.config().model_dirs) dirs.push_back(platform::utf8_from_path(dir));
-            extra["model_dirs"] = dirs;
-            if (rest_server) {
-                extra["rest"] = {{"enabled", true},
-                                 {"host", rest_server->host()},
-                                 {"port", rest_server->port()},
-                                 {"token_file", platform::utf8_from_path(default_token_path())}};
-            } else {
-                extra["rest"] = {{"enabled", false}};
-                if (!rest_error.empty()) extra["rest"]["error"] = rest_error;
-            }
-            return extra;
-        });
 
         g_shutdown.wait();
         log::info("shutting down");
