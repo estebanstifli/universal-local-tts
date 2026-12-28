@@ -1,8 +1,10 @@
 # System voices on macOS
 
-Web research, with no Mac available. Each statement carries its origin: **[A]** Apple
-documentation consulted, **[D]** reported by developers (repositories, CI, issues),
-**[S]** not verified. None of this has been tested on hardware.
+Web research, with no Mac available, and then what was measured on a CI runner, first with
+throwaway probes and then with the extension that the application carries. Each statement
+carries its origin: **[A]** Apple documentation consulted, **[D]** reported by developers
+(repositories, CI, issues), **[S]** not verified, **[M]** measured on the runner. None of this
+has been tried on a Mac that somebody uses.
 
 ## Measured on a GitHub Actions runner (28 December 2026)
 
@@ -54,6 +56,52 @@ through `kAXSelectedTextAttribute` of the focused element of the application in 
 the system-wide element for the focused element failed there), and Command+C puts it on the
 clipboard, both with the Accessibility permission.
 
+## Measured with the extension of the application (28 December 2026)
+
+The same runner, with what the repository builds: the extension in
+[platform/macos/voices/](../../platform/macos/voices/src/extension.mm), the relay in
+[apps/voices-relay/](../../apps/voices-relay/main.cpp) and the application made by
+`scripts/package-macos.sh`, all signed ad hoc, used by
+[tests/macos/smoke-voices.sh](../../tests/macos/smoke-voices.sh). Where a figure is given, it is
+of the runs of that day.
+
+- **[M]** Nothing has to be registered by hand. The application was copied to `/Applications`
+  and opened with `open`, on a system that had never seen it: `pluginkit -m` listed the
+  extension at once, without `lsregister`, `pluginkit -a` or `pluginkit -e use`, and the voices
+  were in `say -v '?'` 6 to 7 s later.
+- **[M]** It is `com.apple.accessibility.axassetsd` that starts the extension to ask for the
+  voices, in a process that lives a few seconds, and it does so the moment the system learns
+  of the extension. Opening a copy of the application anywhere, a temporary folder included,
+  is enough for that. An extension that answers "none" then (ours did, when the relay was not
+  yet there) is believed: the voices did not appear by themselves in the 90 s that were
+  waited, and did when the reader was opened again, 5 s after which it calls
+  `updateSpeechVoices`.
+- **[M]** `AVSpeechSynthesisProviderVoice.updateSpeechVoices()`, called from the application
+  that contains the extension, makes the system ask the extension again within a second or two. That is how the voices
+  leave the list when they are turned off in the reader (1 to 2 s later) and come back when
+  they are turned on (the 368, within a second).
+- **[M]** **Voices that share a name are not listed, none of them.** With 368 voices given,
+  `say -v '?'` listed the 51 whose names were their own. With the language added to the names
+  that repeat, it listed the 368.
+- **[M]** The extension needs no shared `UserDefaults` to publish its voices: it asks the
+  service when the system asks, and keeps the list in its own preferences, in its container.
+- **[M]** A request is `<speak><prosody>...</prosody></speak>` at the default rate. `say -r 90`,
+  `180`, `270` and `360` bring `rate="40.499996%"`, `"107.20001%"`, `"236.8%"` and `"366.4%"`.
+  Each `say` is served by a new process of the extension.
+- **[M]** `say -v <voice> -o file` wrote, for a voice of each of the four models, as many
+  seconds as the service makes of the same sentence, a model at 44 100 Hz included, with the
+  unit's bus at 24 000 Hz and `AVAudioConverter` in between. The render block waits for audio
+  that is on its way and sets `kAudioOfflineUnitRenderAction_Complete` at the end.
+- **[M]** The extension reaches the relay by a Mach service name that begins with its
+  application group, `group.io.github.estebanstifli.utts.relay`, with no Team ID in it, and
+  launchd starts the relay on the first lookup. The relay finds the service's socket, and
+  starts the service when it is not running; the first sound of a request then waits for the
+  service and for its model to load.
+- **[M]** `say -v <voice>` with no file played a sentence of 4.86 s through the sound system
+  of the runner (two output devices) and returned 7 s later. Nobody listened.
+- Not measured: VoiceOver, Spoken Content and any application but `say`; a signature with a
+  Team ID; a copy marked as downloaded; another version of macOS.
+
 ## Structure that Apple requires
 
 - **[A]** `AVSpeechSynthesisProviderAudioUnit : AUAudioUnit` exists since macOS 13.0 and iOS 16.0.
@@ -99,8 +147,9 @@ sandbox.
 | TCP on localhost | Contradicts Apple's "no network". Not recommended |
 | Loading the model inside the extension | **[D]** It is what all real providers do; one with Kokoro reports 1 GB of resident memory |
 
-**No project found transmits audio from an external service to the extension.** That part of our
-design is new and can only be validated on a Mac.
+**No project found transmits audio from an external service to the extension.** That part of
+our design is new. **[M]** It works on the runner, over XPC to a launch agent that relays to
+the service: see the measurements above. It has not been validated on a Mac.
 
 ## Signing and distribution
 
@@ -151,33 +200,48 @@ load on Apple Silicon. Nothing is built on them.
 - A per-user LaunchAgent with `MachServices` is the right vehicle for the XPC service.
 - **[S]** Access to Metal from the agent and availability at the login window.
 
-## Recommended architecture
+## The architecture that was built
 
-- Host application outside the sandbox, signed with Developer ID and notarized, which contains
-  the sandboxed `ausp` extension (a thin adapter in Objective-C++), the service binary and the
-  LaunchAgent plist.
-- App group `<TeamID>.<short name>`.
-- Main IPC: Mach XPC service `<group>.svc`, launched on demand. The transport is abstracted, with
-  the Unix socket in the group container as the alternative.
-- `speechVoices` reads a cached list from the `UserDefaults` of the group and never waits for the
-  service.
-- The extension parses the SSML, writes the PCM into a lock-free ring, delivers silence if audio
-  is missing and forwards the cancellation.
-- **Alternative if the IPC turns out to be unworkable**: load a lightweight model inside the
-  extension with the audio.cpp library, accepting the duplicated copy of the model. It is what
-  all existing projects do.
+What the research recommended, and what became of each point:
+
+- Host application outside the sandbox, which contains the sandboxed `ausp` extension (a thin
+  adapter in Objective-C++) and the service. **Built.** Signed ad hoc so far; Developer ID and
+  notarization are not done.
+- App group `<TeamID>.<short name>`. **Built with a group that has no Team ID**
+  (`group.io.github.estebanstifli.utts`), which is what an ad hoc signature can have; the
+  packaging script takes another.
+- Main IPC: a Mach XPC service `<group>.<name>`, launched on demand. **Built**, with one
+  change: the service is not that launch agent. A small relay is, and it carries the frames to
+  the service's ordinary socket. The Unix socket in the group container, which was to be the
+  alternative, was written and then dropped before it was ever run: on macOS 15 a service
+  without an entitlement of its developer's team would have the user asked for permission to
+  open the group's folder, with nobody there to answer, and the service would have had to
+  know about application groups at all.
+- `speechVoices` reads a cached list and never waits for the service. **Changed**: it asks the
+  service when the service runs, for up to two seconds, and reads the cache otherwise. The
+  system believes the first answer, so the first answer waits for the relay.
+- The extension parses the SSML, forwards the cancellation and delivers silence if audio is
+  missing. **Built**, except that the render block waits (up to 20 s) for audio that is on its
+  way before it delivers silence: the system takes audio ahead of the playing, and silence
+  handed over while the service works would be heard as a gap.
+- Loading a model inside the extension, the alternative if the IPC had been unworkable, was
+  not needed.
 
 ## Can only be resolved on real hardware
 
-- The lookup of the group-prefixed Mach service from an `ausp` extension.
-- The macOS 15+ container prompt for the service.
-- The lifetime of the extension and how many instances the system creates.
+- ~~The lookup of the group-prefixed Mach service from an `ausp` extension.~~ **[M]** It works
+  on the runner, with an ad hoc signature. With a Team ID it is not measured.
+- ~~The macOS 15+ container prompt for the service.~~ Avoided: nothing opens the group's folder.
+- The lifetime of the extension and how many instances the system creates. **[M]** in part: a
+  process for each query of the voices and for each `say`, gone seconds later. With VoiceOver,
+  not known.
 - The latency with VoiceOver and its return to the default voice.
-- The semantics of the marker positions.
+- The semantics of the marker positions. No markers are sent.
 - Metal from the agent.
-- Gatekeeper and notarization.
+- Gatekeeper and notarization, and whether the extension of a downloaded copy is run.
 
 ## What can be claimed without testing
 
 "Builds on the macOS runners" only if CI does it. "Compatible with VoiceOver" cannot be claimed
-without a Mac.
+without a Mac. What can be said after the measurements above: the voices are listed by macOS
+15 and speak through `say`, on a CI runner.
