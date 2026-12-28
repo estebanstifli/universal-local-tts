@@ -86,6 +86,7 @@ jobs:
       # The application and its disk image: built, then mounted, copied out and used on this
       # throwaway machine.
       - name: Build the application and its disk image
+        id: package
         run: sh scripts/package-macos.sh --build-dir build/release
 
       - name: What is in the application
@@ -98,15 +99,17 @@ jobs:
           codesign -d --entitlements - PlugIns/UniversalTTSVoices.appex 2>&1 | head -30
           codesign -dvv . 2>&1 | head -20
 
-      - name: Mount the image, copy the application out and use it
-        run: sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir models --pictures build/pictures --play
-
       # The voices in the system's own lists, used through the system's own speech. Unlike the
       # other tests this one uses the real places of the user, which on this machine are nobody's.
+      # It goes first, while macOS has never seen the application: that is how a person meets it.
       - name: The voices of the service as voices of macOS
         run: |
           sh tests/macos/smoke-voices.sh --throwaway-machine --models-dir models --out build/voices \
             --app "build/release/package/Universal TTS Reader.app"
+
+      - name: Mount the image, copy the application out and use it
+        if: always() && steps.package.outcome == 'success'
+        run: sh tests/macos/smoke-package.sh --dmg build/release/package/UniversalLocalTTS-*.dmg --models-dir models --pictures build/pictures --play
 
       - name: Keep the disk image, the pictures and what the voices said
         if: always()

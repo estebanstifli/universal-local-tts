@@ -18,6 +18,6 @@ if(APPLE)
     set_target_properties(utts_voices_extension PROPERTIES OUTPUT_NAME UniversalTTSVoices)
     target_compile_options(utts_voices_extension PRIVATE -fobjc-arc -fapplication-extension)
     target_link_options(utts_voices_extension PRIVATE -fapplication-extension "LINKER:-e,_NSExtensionMain")
-    target_link_libraries(utts_voices_extension PRIVATE utts_macvoices_request utts_client_static utts_build_flags
+    target_link_libraries(utts_voices_extension PRIVATE utts_macvoices_request utts_client_static utts_ipc utts_build_flags
         "-framework Foundation" "-framework AVFAudio" "-framework AudioToolbox")
 endif()

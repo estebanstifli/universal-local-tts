@@ -12,9 +12,14 @@
 #
 # Everything the programs keep goes to folders of the test, and the service is one of the test's
 # own, on a socket of its own: the settings, the models and the service of the person at the
-# machine are not touched. The test asks System Events about the reader's windows, which macOS
-# allows to a terminal that was given the Accessibility permission (the runners of GitHub
-# Actions have it).
+# machine are not touched. One thing of the session cannot be kept out of it: macOS learns of
+# an application that is opened, and of the voice extension in it, and may ask that extension
+# for its voices. The copy under test has no way to the service from there (the reader, told to
+# keep its things elsewhere, gives launchd nothing), so no voices come of it, and the test
+# tells macOS to forget the copy when it ends.
+#
+# The test asks System Events about the reader's windows, which macOS allows to a terminal
+# that was given the Accessibility permission (the runners of GitHub Actions have it).
 set -eu
 
 DMG=""; MODELS=""; PICTURES=""; PLAY=0
@@ -54,6 +59,9 @@ cleanup() {
         for pid in $(running "$program"); do kill "$pid" 2>/dev/null || true; done
     done
     [ "$MOUNTED" -eq 0 ] || hdiutil detach "$VOLUME" -force >/dev/null 2>&1 || true
+    # What macOS learned of the copy when it was opened.
+    pluginkit -r "$APP/Contents/PlugIns/UniversalTTSVoices.appex" >/dev/null 2>&1 || true
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT

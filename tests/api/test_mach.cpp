@@ -147,6 +147,7 @@ TEST_CASE("mach: a name nobody serves is reported, and a listener that is closed
         MESSAGE("a name nobody serves: ", e.what());
     }
     CHECK(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(3500));
+    CHECK_FALSE(ipc::mach_service_is_served("utts.test.nobody-serves-this-name", 3000));
     // The same through the name of an endpoint, which is how the clients say it.
     CHECK_THROWS_AS(ipc::connect("mach:utts.test.nobody-serves-this-name", 1000), Error);
 

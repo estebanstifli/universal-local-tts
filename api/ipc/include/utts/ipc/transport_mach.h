@@ -29,6 +29,11 @@ std::unique_ptr<Listener> listen_mach(const std::string & name);
 // which includes the time launchd takes to start it. Throws Error(NotConnected).
 std::unique_ptr<Stream> connect_mach(const std::string & name, int timeout_ms);
 
+// Whether anybody serves the Mach service `name` in this session: false when launchd knows no
+// job that declares it, true when one answers and also when that cannot be told within
+// `timeout_ms`. Asking starts the job, as connecting does.
+bool mach_service_is_served(const std::string & name, int timeout_ms);
+
 // A listener that has no name, and a way to connect to it from this process: what the tests of
 // this transport use, since a name needs launchd.
 struct MachLoopback {

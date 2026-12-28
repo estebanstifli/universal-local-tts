@@ -99,7 +99,6 @@ diagnose() {
     # And all that the system said of them, for when the above does not explain a failure.
     log show --last 30m --info --style compact \
         --predicate 'process == "UniversalTTSVoices" OR process == "utts-voices-relay" OR (eventMessage CONTAINS[c] "UniversalTTSVoices")' > "$OUT/system-all.txt" 2>&1 || true
-    cp "$WORK/say-voices.txt" "$OUT/say-voices.txt" 2>/dev/null || true
 }
 fail() {
     echo "FAILED: $*" >&2
@@ -123,8 +122,14 @@ cleanup() {
 trap cleanup EXIT
 
 # The voices of ours that the system lists, one name a line.
+LISTINGS=0
 system_voices() {
     timed 60 say -v '?' > "$WORK/say-voices.txt" 2>/dev/null || true
+    # Kept as the system gave it, the first few times that it has voices of ours.
+    if [ "$LISTINGS" -lt 3 ] && grep -q '^UTTS ' "$WORK/say-voices.txt"; then
+        LISTINGS=$((LISTINGS + 1))
+        cp "$WORK/say-voices.txt" "$OUT/say-voices-$LISTINGS.txt"
+    fi
     sed -nE 's/^(UTTS .*[^ ]) +[a-z]{2,3}([_-][A-Za-z0-9_-]+)? +#.*$/\1/p' "$WORK/say-voices.txt"
 }
 has_system_voices() { [ -n "$(system_voices)" ]; }
@@ -235,9 +240,16 @@ wait_until 50 reader_gone || fail "the reader did not quit"
 cli stop --own > "$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
 service_gone() { [ -z "$(running utts-service)" ]; }
 wait_until 50 service_gone || fail "the service still runs after utts stop"
+STOPPED="$(date +%s)"
 system_voices > "$WORK/listed-again.txt"
+if [ ! -s "$WORK/listed-again.txt" ]; then
+    # macOS makes its list again when it is told that the voices changed, and for a moment
+    # has none of ours: that is waited for, and told.
+    listed_again() { system_voices > "$WORK/listed-again.txt"; [ -s "$WORK/listed-again.txt" ]; }
+    wait_seconds 60 listed_again || fail "the voices left the system's list when the service stopped, and did not come back within 60 s"
+    note "right after the service stopped the system listed none of the voices; they were back $(( $(date +%s) - STOPPED )) s later"
+fi
 sleep 8
-[ -s "$WORK/listed-again.txt" ] || fail "the voices left the system's list when the service stopped"
 service_gone || fail "listing the system's voices started the service"
 pass "with the service stopped the voices are still listed ($(grep -c . "$WORK/listed-again.txt")), and listing them starts nothing"
 
@@ -294,7 +306,7 @@ done
 
 # ---- The end ---------------------------------------------------------------------------------------
 diagnose
-grep -E "a request for|voices now|no connection|did not" "$OUT/system.txt" | tail -n 20 | cut -c1-400 || true
+sed -n '/^---- what the extension/,$p' "$OUT/system.txt" | sed -E 's/^[0-9-]+ ([0-9:.]+) [A-Za-z]+ +([A-Za-z-]+)\[([0-9]+):[0-9a-f]+\] \[[^]]*\]/\1 \2 \3:/' | tail -n 60 | cut -c1-400 || true
 cli stop --own > "$WORK/stop.txt" 2>&1 || fail "utts stop: $(cat "$WORK/stop.txt")"
 wait_until 50 service_gone || fail "the service still runs after utts stop"
 launchctl bootout "$DOMAIN/$LABEL" || fail "launchd does not let go of the agent"

@@ -231,6 +231,12 @@ private:
     bool cancelled_ = false;  // guarded by accepted_->mutex
 };
 
+// Nobody serves the name: what mach_service_is_served() tells from every other failure.
+class NotServed final : public Error {
+public:
+    explicit NotServed(const std::string & what) : Error(ErrorCode::NotConnected, what + " is not there") {}
+};
+
 // Makes a stream of a connection to a listener, once the other side has answered.
 std::unique_ptr<Stream> connect_to(xpc_connection_t connection, int timeout_ms, const std::string & what) {
     const auto shared = std::make_shared<Shared>();
@@ -259,9 +265,8 @@ std::unique_ptr<Stream> connect_to(xpc_connection_t connection, int timeout_ms, 
     const bool invalid = shared->invalid;
     lock.unlock();
     stream.reset();
-    throw Error(ErrorCode::NotConnected, !in_time ? what + " did not answer in time"
-                                         : invalid ? what + " is not there"
-                                                   : what + " went away before it answered");
+    if (in_time && invalid) throw NotServed(what);
+    throw Error(ErrorCode::NotConnected, what + (in_time ? " went away before it answered" : " did not answer in time"));
 }
 
 }  // namespace
@@ -276,6 +281,17 @@ std::unique_ptr<Stream> connect_mach(const std::string & name, int timeout_ms) {
     xpc_connection_t connection = xpc_connection_create_mach_service(name.c_str(), nullptr, 0);
     if (!connection) throw Error(ErrorCode::NotConnected, "cannot look up the Mach service " + name);
     return connect_to(connection, timeout_ms, "the Mach service " + name);
+}
+
+bool mach_service_is_served(const std::string & name, int timeout_ms) {
+    try {
+        connect_mach(name, timeout_ms)->close();
+    } catch (const NotServed &) {
+        return false;
+    } catch (const Error &) {
+        // Somebody has the name, and is slow or has just gone: launchd knows the job.
+    }
+    return true;
 }
 
 MachLoopback mach_loopback() {

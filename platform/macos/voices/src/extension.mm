@@ -33,6 +33,7 @@
 
 #include "speech_request.h"
 #include "utts.h"
+#include "utts/ipc/transport_mach.h"
 
 namespace {
 
@@ -107,7 +108,14 @@ utts_client * connect_to_service(bool start_it, int timeout_ms) {
 // The list is kept in the preferences of the extension, which are its own: the system asks
 // for the voices in passing, and must not be kept waiting for a service.
 
-NSString * identifier_prefix() { return [(NSBundle.mainBundle.bundleIdentifier ?: @"utts.voices") stringByAppendingString:@"."]; }
+// `text`, or `otherwise` when there is none.
+NSString * or_else(NSString * text, NSString * otherwise) { return text ? text : otherwise; }
+std::string utf8(id text) {
+    const char * const bytes = [text isKindOfClass:NSString.class] ? [(NSString *)text UTF8String] : nullptr;
+    return bytes ? bytes : "";
+}
+
+NSString * identifier_prefix() { return [or_else(NSBundle.mainBundle.bundleIdentifier, @"utts.voices") stringByAppendingString:@"."]; }
 
 // The voices of the installed models, as the service lists them; nil when it cannot be asked.
 NSArray<NSDictionary *> * fetch_voices(bool start_service, int timeout_ms) {
@@ -135,7 +143,7 @@ NSArray<NSDictionary *> * fetch_voices(bool start_service, int timeout_ms) {
             [voices addObject:@{
                 @"identifier" : [NSString stringWithFormat:@"%@%@.%@", prefix, model, voice_id],
                 // The same names as on Windows: they sort together in the system's lists.
-                @"name" : [NSString stringWithFormat:@"UTTS %@ %@", model_names[model] ?: model, @(voice->name)],
+                @"name" : [NSString stringWithFormat:@"UTTS %@ %@", or_else(model_names[model], model), @(voice->name)],
                 @"language" : @(voice->language),
                 @"gender" : @(voice->gender),
                 @"model" : model,
@@ -155,33 +163,65 @@ NSArray<NSDictionary *> * cached_voices() {
     return [value isKindOfClass:NSArray.class] ? value : nil;
 }
 
-// Asks the service for its voices and, when the list is another than the one kept, keeps the
-// new one and tells the system that the voices changed. Says whether the service answered.
-bool refresh_voices(bool start_service, int timeout_ms) {
+// Asks the service for its voices and keeps the list when it is another than the one kept.
+// Says whether the service answered. With `tell_system`, the system is told of a list that
+// changed: for when it is not the system that is asking.
+bool refresh_voices(bool start_service, int timeout_ms, bool tell_system) {
     NSArray<NSDictionary *> * const fresh = fetch_voices(start_service, timeout_ms);
     if (!fresh) return false;
     NSArray<NSDictionary *> * const kept = cached_voices();
     if (kept && [kept isEqualToArray:fresh]) return true;
     [NSUserDefaults.standardUserDefaults setObject:fresh forKey:kVoicesKey];
-    note([NSString stringWithFormat:@"the service has %lu voices now (there were %lu)", (unsigned long)fresh.count,
-                                    (unsigned long)kept.count]);
-    // Not the first time: the system is looking at the old list.
-    if (kept) [AVSpeechSynthesisProviderVoice updateSpeechVoices];
+    note([NSString stringWithFormat:@"the service has %lu voices now (%lu were kept)", (unsigned long)fresh.count, (unsigned long)kept.count]);
+    if (tell_system) [AVSpeechSynthesisProviderVoice updateSpeechVoices];
     return true;
 }
 
-// The same in the background, and not more often than every few seconds: the system makes
-// several units, in several processes, and asks each for the voices.
-void refresh_voices_later() {
-    static std::atomic<int64_t> last{0};
-    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    int64_t before = last.load();
-    if (before != 0 && now - before < 5) return;
-    if (!last.compare_exchange_strong(before, now == 0 ? 1 : now)) return;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        // Only when the service already runs: looking at the voices starts nothing.
-        refresh_voices(false, 3000);
-    });
+// Whether launchd knows the relay at all: it does while the voices are turned on in the
+// reader, which is what gives launchd the relay. Asked through the name that starts no service.
+bool relay_is_there(int timeout_ms) {
+    const std::string name = info_string(@"UTTSMachServiceIfRunning");
+    return !name.empty() && utts::ipc::mach_service_is_served(name, timeout_ms);
+}
+
+// The voices to give to the system, which is asking for them now.
+NSArray<NSDictionary *> * voices_for_the_system() {
+    static std::mutex one_at_a_time;
+    static std::chrono::steady_clock::time_point asked_at;  // when the service last answered
+    std::lock_guard<std::mutex> lock(one_at_a_time);
+    NSArray<NSDictionary *> * const kept = cached_voices();
+    const auto now = std::chrono::steady_clock::now();
+    if (!kept) {
+        // The first time. macOS finds the extension as the application is opened, and may ask
+        // before the reader has given launchd the relay: that is waited for, a little. Then
+        // the service is asked, and started for it, since there is nothing to show otherwise.
+        bool there = false;
+        for (int tries = 0; tries < 20 && !(there = relay_is_there(1000)); ++tries) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+        if (!there) {
+            // The voices are not turned on. Kept as a list of none, so that the next time is
+            // not a first time: the reader tells the system when they are turned on.
+            [NSUserDefaults.standardUserDefaults setObject:@[] forKey:kVoicesKey];
+            note(@"the system asked for the voices, and the relay is not there: none are given");
+        } else if (refresh_voices(true, 15000, false)) {
+            asked_at = now;
+        }
+    } else if (asked_at == std::chrono::steady_clock::time_point() || now - asked_at > std::chrono::seconds(3)) {
+        // Every other time the service is asked only when it is running: looking at the
+        // voices starts nothing. The system makes several units and asks each, so an answer
+        // is good for a few seconds.
+        if (refresh_voices(false, 2000, false)) {
+            asked_at = now;
+        } else if (kept.count > 0 && !relay_is_there(1000)) {
+            // Not a service that is not running, which keeps its voices, but the voices turned off.
+            [NSUserDefaults.standardUserDefaults setObject:@[] forKey:kVoicesKey];
+            note(@"the relay is gone: the voices were turned off, and none are given any more");
+        }
+    }
+    NSArray<NSDictionary *> * const given = cached_voices();
+    note([NSString stringWithFormat:@"the system asked for the voices: %lu given", (unsigned long)given.count]);
+    return given;
 }
 
 // ---- One request -----------------------------------------------------------------------------
@@ -340,7 +380,7 @@ void produce(const std::shared_ptr<Job> & job, const std::string & ssml, const s
         finish(job);
         // The service is here now: a good moment to see whether its voices are still the ones kept.
         utts_disconnect(client);
-        refresh_voices(false, 3000);
+        refresh_voices(false, 3000, true);
     }
 }
 
@@ -398,14 +438,7 @@ void cancel(const std::shared_ptr<Job> & job) {
 }
 
 - (NSArray<AVSpeechSynthesisProviderVoice *> *)speechVoices {
-    NSArray<NSDictionary *> * kept = cached_voices();
-    if (!kept) {
-        // The first time there is nothing to show: the service is asked now, and started for it.
-        refresh_voices(true, 10000);
-        kept = cached_voices();
-    } else {
-        refresh_voices_later();
-    }
+    NSArray<NSDictionary *> * const kept = voices_for_the_system();
     NSMutableArray<AVSpeechSynthesisProviderVoice *> * const voices = [NSMutableArray arrayWithCapacity:kept.count];
     for (NSDictionary * entry in kept) {
         NSString * const identifier = entry[@"identifier"];
@@ -435,13 +468,13 @@ void cancel(const std::shared_ptr<Job> & job) {
 - (void)synthesizeSpeechRequest:(AVSpeechSynthesisProviderRequest *)request {
     // Which model and voice the identifier stands for: from the list it was given in, and
     // when it is not there any more, from the identifier itself.
-    NSString * const identifier = request.voice.identifier ?: @"";
+    NSString * const identifier = or_else(request.voice.identifier, @"");
     std::string model;
     std::string voice;
     for (NSDictionary * entry in cached_voices()) {
         if (![identifier isEqual:entry[@"identifier"]]) continue;
-        model = [entry[@"model"] UTF8String] ?: "";
-        voice = [entry[@"voice"] UTF8String] ?: "";
+        model = utf8(entry[@"model"]);
+        voice = utf8(entry[@"voice"]);
         break;
     }
     NSString * const prefix = identifier_prefix();
@@ -449,11 +482,11 @@ void cancel(const std::shared_ptr<Job> & job) {
         NSString * const rest = [identifier substringFromIndex:prefix.length];
         const NSRange dot = [rest rangeOfString:@"."];
         if (dot.location != NSNotFound) {
-            model = [rest substringToIndex:dot.location].UTF8String;
-            voice = [rest substringFromIndex:dot.location + 1].UTF8String;
+            model = utf8([rest substringToIndex:dot.location]);
+            voice = utf8([rest substringFromIndex:dot.location + 1]);
         }
     }
-    const std::string ssml = request.ssmlRepresentation.UTF8String ?: "";
+    const std::string ssml = utf8(request.ssmlRepresentation);
 
     const auto job = std::make_shared<Job>();
     std::shared_ptr<Job> previous;
