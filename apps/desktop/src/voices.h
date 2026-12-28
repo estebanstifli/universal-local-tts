@@ -7,8 +7,6 @@
 
 #include <thread>
 
-class QComboBox;
-
 namespace utts::reader {
 
 struct VoiceInfo {
@@ -53,9 +51,6 @@ public:
     bool severalModels() const;
     // What to call a voice in the interface: "Dora - Spanish (Spain)", or "Default voice" for "".
     QString displayName(const QString & id) const;
-
-    // Fills a combo box with the voices; the item data is the voice id, "" for the default.
-    void fill(QComboBox * combo, const QString & current) const;
 
 signals:
     void changed();

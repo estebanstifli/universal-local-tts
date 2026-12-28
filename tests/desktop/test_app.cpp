@@ -44,6 +44,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextCursor>
+#include <QTreeWidget>
 #include <QUuid>
 
 #include <memory>
@@ -462,11 +463,70 @@ TEST_CASE("app: started minimized, it waits in the notification area with the vo
     }
     CHECK(defaults == models.size());  // each installed model has one default voice
     CHECK(app->voices().severalModels() == (models.size() > 1));
-    // The window's list: the default voice, and every voice of the service.
-    auto * const combo = app->window().findChild<QComboBox *>();
-    REQUIRE(combo != nullptr);
-    CHECK(combo->count() == voices.size() + 1);
-    CHECK(combo->itemData(0).toString().isEmpty());
+    // The window shows the voice on a button, and the window it opens lists the default voice
+    // and every voice of the service, each under its language.
+    auto * const button = app->window().findChild<VoiceButton *>();
+    REQUIRE(button != nullptr);
+    CHECK(button->voice().isEmpty());
+    CHECK(button->text() == QLatin1String("Default voice..."));
+    {
+        VoicePicker picker(app->voices(), QString());
+        auto * const tree = picker.findChild<QTreeWidget *>();
+        REQUIRE(tree != nullptr);
+        CHECK(picker.chosen().isEmpty());
+        CHECK(tree->currentItem()->text(0) == QLatin1String("Default voice"));
+        int listed = 0;
+        QStringList groups;
+        for (int i = 1; i < tree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem * const language = tree->topLevelItem(i);
+            CHECK(language->childCount() > 0);
+            groups.append(language->text(0));
+            listed += language->childCount();
+            // A language says how many voices it has.
+            CHECK(language->text(0).endsWith(QStringLiteral("(%1)").arg(language->childCount())));
+        }
+        CHECK(listed == voices.size());
+        CHECK(groups.size() == languages.size());
+        // With many voices the languages start closed: the list is as long as the languages are.
+        if (voices.size() > 12) CHECK_FALSE(tree->topLevelItem(1)->isExpanded());
+        // A language cannot be chosen: OK waits for a voice.
+        auto * const ok = picker.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        tree->setCurrentItem(tree->topLevelItem(1));
+        CHECK_FALSE(ok->isEnabled());
+        CHECK(picker.chosen().isEmpty());
+
+        // Searching leaves the voices that match, under their languages, open.
+        auto * const search = picker.findChild<QLineEdit *>();
+        REQUIRE(search != nullptr);
+        const VoiceInfo & wanted = voices.last();
+        search->setText(wanted.name);
+        int found = 0;
+        bool there = false;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem * const language = tree->topLevelItem(i);
+            if (language->childCount() > 0) CHECK(language->isExpanded());
+            for (int j = 0; j < language->childCount(); ++j) {
+                ++found;
+                there = there || language->child(j)->data(0, Qt::UserRole).toString() == wanted.id;
+            }
+        }
+        CHECK(there);
+        CHECK(found >= 1);
+        CHECK(found <= voices.size());
+        search->setText(QStringLiteral("no voice is called this"));
+        CHECK(tree->topLevelItemCount() == 0);
+        CHECK_FALSE(ok->isEnabled());
+        search->clear();
+
+        // Opened with a voice chosen, its language is open and the voice is the selected row.
+        VoicePicker again(app->voices(), wanted.id);
+        auto * const second = again.findChild<QTreeWidget *>();
+        REQUIRE(second->currentItem() != nullptr);
+        CHECK(second->currentItem()->data(0, Qt::UserRole).toString() == wanted.id);
+        REQUIRE(second->currentItem()->parent() != nullptr);
+        CHECK(second->currentItem()->parent()->isExpanded());
+        CHECK(again.chosen() == wanted.id);
+    }
     CHECK(app->voices().displayName(QString()) == QLatin1String("Default voice"));
     CHECK(app->voices().displayName(voices.first().id).contains(voices.first().name));
     MESSAGE(voices.size() << " voices in " << languages.size() << " languages are offered");
@@ -475,6 +535,8 @@ TEST_CASE("app: started minimized, it waits in the notification area with the vo
     const QString chosen = voices.last().id;
     emit app->window().voiceChosen(chosen);
     CHECK(app->settings().voice() == chosen);
+    CHECK(button->voice() == chosen);
+    CHECK(button->text().contains(voices.last().name));
     app->read(QStringLiteral("Uno."), QStringLiteral("window"));
     CHECK(app->reader().request().voice == chosen);
     app->reader().stop();
@@ -556,9 +618,9 @@ TEST_CASE("app: without a model, the window says how to install one, and finds i
     REQUIRE(wait_until([&] { return !app->voices().modelMissing(); }, kPatience));
     CHECK(note->isHidden());
     CHECK_FALSE(app->voices().voices().isEmpty());
-    auto * const combo = app->window().findChild<QComboBox *>();
-    REQUIRE(combo != nullptr);
-    CHECK(combo->count() == app->voices().voices().size() + 1);
+    auto * const button = app->window().findChild<VoiceButton *>();
+    REQUIRE(button != nullptr);
+    CHECK(button->isEnabled());
     CHECK(app->window().statusBar()->currentMessage() == QLatin1String("A model is installed: the voices are ready."));
 }
 
@@ -1325,9 +1387,17 @@ TEST_CASE("app: pictures of the windows") {
         entries.resize(760, 420);
         CHECK(entries.grab().save(QDir(folder).filePath(QStringLiteral("history") + suffix)));
 
+        // As it opens with the default voice, the languages closed; and with a voice chosen.
         VoicePicker picker(app->voices(), QString());
-        picker.resize(420, 480);
+        picker.offerListening();
         CHECK(picker.grab().save(QDir(folder).filePath(QStringLiteral("voice-picker") + suffix)));
+        QString spanish;
+        for (const VoiceInfo & voice : app->voices().voices()) {
+            if (voice.language.startsWith(QLatin1String("es"))) spanish = voice.id;
+        }
+        VoicePicker chosen(app->voices(), spanish.isEmpty() ? app->voices().voices().last().id : spanish);
+        chosen.offerListening();
+        CHECK(chosen.grab().save(QDir(folder).filePath(QStringLiteral("voice-picker-chosen") + suffix)));
 
         ModelsDialog models(app->models());
         app->models().refresh();

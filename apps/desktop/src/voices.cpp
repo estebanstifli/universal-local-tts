@@ -1,6 +1,5 @@
 #include "voices.h"
 
-#include <QComboBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -111,24 +110,6 @@ bool VoiceCatalog::severalModels() const {
         if (voice.model != voices_.first().model) return true;
     }
     return false;
-}
-
-void VoiceCatalog::fill(QComboBox * combo, const QString & current) const {
-    const QSignalBlocker blocker(combo);
-    combo->clear();
-    combo->addItem(tr("Default voice"), QString());
-    const bool several = severalModels();
-    for (const VoiceInfo & voice : voices_) {
-        const QString label = tr("%1 - %2").arg(languageName(voice.language), voice.name);
-        combo->addItem(several ? tr("%1 (%2)").arg(label, voice.model) : label, voice.id);
-    }
-    int index = combo->findData(current);
-    if (index < 0 && !current.isEmpty()) {
-        // A voice the service no longer lists, or has not listed yet: keep the choice visible.
-        combo->addItem(current, current);
-        index = combo->count() - 1;
-    }
-    combo->setCurrentIndex(std::max(index, 0));
 }
 
 }  // namespace utts::reader

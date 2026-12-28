@@ -2,7 +2,6 @@
 
 #include <QAction>
 #include <QCloseEvent>
-#include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -24,6 +23,7 @@
 #include "../settings.h"
 #include "../voices.h"
 #include "icons.h"
+#include "voice_picker.h"
 
 namespace utts::reader {
 
@@ -75,10 +75,7 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     editor_->setTabChangesFocus(true);
 
     auto * const voice_label = new QLabel(tr("&Voice:"), central);
-    voice_ = new QComboBox(central);
-    voice_->setAccessibleName(tr("Voice"));
-    voice_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    voice_->setMinimumContentsLength(18);
+    voice_ = new VoiceButton(voices_, central);
     voice_label->setBuddy(voice_);
 
     auto * const speed_label = new QLabel(tr("&Speed:"), central);
@@ -143,7 +140,8 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     connect(read_, &QPushButton::clicked, actions.read_text, &QAction::trigger);
     connect(pause_, &QPushButton::clicked, actions.pause, &QAction::trigger);
     connect(stop_, &QPushButton::clicked, actions.stop, &QAction::trigger);
-    connect(voice_, &QComboBox::activated, this, [this](int index) { emit voiceChosen(voice_->itemData(index).toString()); });
+    connect(voice_, &VoiceButton::voiceChosen, this, &MainWindow::voiceChosen);
+    connect(voice_, &VoiceButton::listenRequested, this, &MainWindow::voiceListenRequested);
     connect(speed_, &QSlider::valueChanged, this, [this](int value) {
         speed_label_->setText(QStringLiteral("%1x").arg(value / 100.0, 0, 'f', 2));
     });
@@ -249,7 +247,7 @@ void MainWindow::setModelDownload(const QString & progress) {
 
 void MainWindow::syncControls() {
     syncModelNote();
-    voices_.fill(voice_, settings_.voice());
+    voice_->setVoice(settings_.voice());
     const QSignalBlocker blocker(speed_);
     speed_->setValue(slider_from_speed(settings_.speed()));
     speed_label_->setText(QStringLiteral("%1x").arg(settings_.speed(), 0, 'f', 2));

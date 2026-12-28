@@ -22,6 +22,7 @@
 
 #include "../platform/system.h"
 #include "../voices.h"
+#include "voice_picker.h"
 
 namespace utts::reader {
 
@@ -133,8 +134,7 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     // ---- Voice
     auto * const voice_box = new QGroupBox(tr("Voice"), this);
     auto * const voice_form = new QFormLayout(voice_box);
-    voice_ = list_box(voice_box);
-    voice_->setAccessibleName(tr("Voice"));
+    voice_ = new VoiceButton(voices_, voice_box);
     auto * const test = new QPushButton(tr("&Listen"), voice_box);
     test->setToolTip(tr("Read a short sentence with this voice and speed"));
     auto * const voice_row = new QHBoxLayout;
@@ -261,7 +261,10 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
         speed_label_->setText(QStringLiteral("%1x").arg(value / 100.0, 0, 'f', 2));
     });
     connect(test, &QPushButton::clicked, this, [this] {
-        emit testVoiceRequested(voice_->currentData().toString(), speed_->value() / 100.0);
+        emit testVoiceRequested(voice_->voice(), speed_->value() / 100.0);
+    });
+    connect(voice_, &VoiceButton::listenRequested, this, [this](const QString & voice) {
+        emit testVoiceRequested(voice, speed_->value() / 100.0);
     });
     connect(history_, &QCheckBox::toggled, history_days_, &QWidget::setEnabled);
     connect(clear, &QPushButton::clicked, this, [this] {
@@ -277,7 +280,6 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, &SettingsDialog::apply);
     connect(&voices_, &VoiceCatalog::changed, this, [this] {
-        voices_.fill(voice_, voice_->currentData().toString());
         pagesChanged();
     });
     connect(&models_, &ModelStore::changed, this, &SettingsDialog::engineChanged);
@@ -538,7 +540,7 @@ void SettingsDialog::setEngineProblem(const QString & problem) {
 // ---- The reader's settings --------------------------------------------------------------------
 
 void SettingsDialog::load() {
-    voices_.fill(voice_, settings_.voice());
+    voice_->setVoice(settings_.voice());
     speed_->setValue(static_cast<int>(std::lround(settings_.speed() * 100)));
     speed_label_->setText(QStringLiteral("%1x").arg(settings_.speed(), 0, 'f', 2));
     for (const Shortcut shortcut : kShortcuts) {
@@ -554,7 +556,7 @@ void SettingsDialog::load() {
 }
 
 void SettingsDialog::apply() {
-    settings_.setVoice(voice_->currentData().toString());
+    settings_.setVoice(voice_->voice());
     settings_.setSpeed(speed_->value() / 100.0);
     for (const Shortcut shortcut : kShortcuts) {
         settings_.setShortcut(shortcut, shortcuts_.value(static_cast<int>(shortcut))->keySequence());

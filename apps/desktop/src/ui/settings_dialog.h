@@ -22,6 +22,7 @@ class QWidget;
 
 namespace utts::reader {
 
+class VoiceButton;
 class VoiceCatalog;
 
 class SettingsDialog : public QDialog {
@@ -59,7 +60,7 @@ private:
     Settings & settings_;
     VoiceCatalog & voices_;
     ModelStore & models_;
-    QComboBox * voice_ = nullptr;
+    VoiceButton * voice_ = nullptr;
     QSlider * speed_ = nullptr;
     QLabel * speed_label_ = nullptr;
     QHash<int, QKeySequenceEdit *> shortcuts_;

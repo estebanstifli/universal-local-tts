@@ -7,7 +7,6 @@
 #include "../reader.h"
 
 class QAction;
-class QComboBox;
 class QFrame;
 class QLabel;
 class QPlainTextEdit;
@@ -17,6 +16,7 @@ class QSlider;
 namespace utts::reader {
 
 class Settings;
+class VoiceButton;
 class VoiceCatalog;
 
 // The actions shared by this window's menus and the notification area menu. Owned by the App.
@@ -65,6 +65,8 @@ public:
 
 signals:
     void voiceChosen(const QString & voice);
+    // A voice is to be heard, while the user chooses one.
+    void voiceListenRequested(const QString & voice);
     void speedChosen(double speed);
     // "Download..." and "Check again", in the note that says no model is installed.
     void modelDownloadRequested();
@@ -85,7 +87,7 @@ private:
     QPushButton * model_check_ = nullptr;
     QString model_download_progress_;
     QPlainTextEdit * editor_ = nullptr;
-    QComboBox * voice_ = nullptr;
+    VoiceButton * voice_ = nullptr;
     QSlider * speed_ = nullptr;
     QLabel * speed_label_ = nullptr;
     QPushButton * read_ = nullptr;

@@ -117,6 +117,7 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
     connect(player_.get(), &PlayerWindow::moved, &settings_, &Settings::setPlayerPosition);
 
     connect(window_.get(), &MainWindow::voiceChosen, this, &App::setVoice);
+    connect(window_.get(), &MainWindow::voiceListenRequested, this, [this](const QString & voice) { testVoice(voice, settings_.speed()); });
     connect(window_.get(), &MainWindow::speedChosen, this, &App::setSpeed);
     connect(window_.get(), &MainWindow::modelDownloadRequested, this, [this] { showModels(true); });
     connect(window_.get(), &MainWindow::modelCheckRequested, this, [this] {
