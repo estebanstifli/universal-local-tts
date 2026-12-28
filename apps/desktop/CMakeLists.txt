@@ -65,6 +65,21 @@ qt_add_executable(utts_reader WIN32 src/main.cpp)
 set_target_properties(utts_reader PROPERTIES OUTPUT_NAME utts-reader)
 target_link_libraries(utts_reader PRIVATE utts_reader_lib utts_build_flags)
 
+if(APPLE)
+    # The icon of the application bundle, made from the drawing the program makes for its
+    # windows: scripts/package-macos.sh puts it in the bundle.
+    add_executable(utts_reader_iconset tools/iconset.cpp)
+    set_target_properties(utts_reader_iconset PROPERTIES OUTPUT_NAME utts-reader-iconset)
+    target_link_libraries(utts_reader_iconset PRIVATE utts_reader_lib utts_build_flags)
+    find_program(UTTS_ICONUTIL iconutil REQUIRED)
+    set(UTTS_ICONSET "${CMAKE_CURRENT_BINARY_DIR}/utts-reader.iconset")
+    add_custom_command(TARGET utts_reader_iconset POST_BUILD
+        # Drawn without a screen: the pictures are the same, and nothing shows up in the Dock.
+        COMMAND "${CMAKE_COMMAND}" -E env QT_QPA_PLATFORM=offscreen "$<TARGET_FILE:utts_reader_iconset>" "${UTTS_ICONSET}"
+        COMMAND "${UTTS_ICONUTIL}" -c icns "${UTTS_ICONSET}" -o "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/utts-reader.icns"
+        COMMENT "Making the icon of the application bundle"
+        VERBATIM)
+endif()
 if(NOT WIN32)
     # On Linux the program uses the Qt of the system, and on macOS the one it was built with.
     return()

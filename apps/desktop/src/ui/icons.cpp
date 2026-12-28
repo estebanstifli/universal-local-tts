@@ -84,6 +84,8 @@ QIcon controlIcon(ControlIcon which, const QPalette & palette) {
     return icon;
 }
 
+QPixmap appIconPixmap(int size) { return draw(size); }
+
 QIcon appIcon() {
     static const QIcon icon = [] {
         QIcon built;

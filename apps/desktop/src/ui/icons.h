@@ -7,6 +7,8 @@
 namespace utts::reader {
 
 QIcon appIcon();
+// The same drawing at one size, in pixels.
+QPixmap appIconPixmap(int size);
 
 // The symbols on the reading controls, in the text color of a palette so that they are as
 // readable on a dark window as on a light one.
