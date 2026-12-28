@@ -505,6 +505,21 @@ and macOS (phase 7).
 arenas for KittenTTS and Phonon, as was done for Kokoro; keeping weights in RAM and uploading
 them to the card on demand, which audio.cpp does not do and remains a proposal.
 
+**Left for a later version, by the author's decision on 28 December 2026**, after an analysis
+that changed no code:
+- A second, "not verified" tier of the catalog, generated from audio.cpp's `model_specs/*.json`
+  (175 families, 70 of them with a TTS task) for the families the engine library was built
+  with, so that a model can be installed without the program knowing it beforehand. What the
+  specs lack would be taken when a model is downloaded: sizes and SHA-256 from Hugging Face,
+  with the revision pinned then, and the license from audio.cpp's table. A new family still
+  needs a new engine library: that would become a component built by CI and updated apart from
+  the program. Voices cannot be listed through the C API, only as the ids a spec gives.
+- Voice cloning: voices of the user's own, a recording and its transcript, spoken by any
+  installed model that takes a speaker reference (`audiocpp_request_set_voice_audio`, the
+  `reference_text` option, `audiocpp_model_supports_speaker_reference`). VoxCPM2 (Apache-2.0,
+  2.96 GB in Q8) before OmniVoice (CC-BY-NC, 1.35 GB). Neither has been run here; both are
+  measured by audio.cpp on a graphics card only, so this goes with a package for CUDA.
+
 ## Known limitations
 
 - The catalog has four models. Others that the engine can run are not offered until each has
