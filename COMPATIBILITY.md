@@ -19,9 +19,10 @@ Legend: ✅ tested · 🟡 partial, with the stated caveat · ⬜ not tested · 
 | Linux on real hardware, with a desktop | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | Windows Server 2022 x64 **in CI** (MSVC 19.44) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
 | Ubuntu 24.04 x64 **in CI** (GCC 13.3) | ✅ | ✅ | ✅ | ✅ CLI and REST | — |
-| macOS 15 arm64 **in CI** (AppleClang 17) | ✅ | ✅ | ✅ | ✅ CLI and REST | ⬜ |
-| macOS on a real Mac | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| macOS x86_64 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| macOS 15.8.3 arm64 **in CI** (AppleClang 17, Qt 6.8.3) | ✅ with the reader, the voice extension and the application | ✅ | ✅ | ✅ CLI and REST, and the CLI from the application copied out of its disk image | ⬜ nobody listened: `utts speak` and `say` with one of the voices played to their end into the sound outputs of the runner |
+| macOS on a Mac somebody uses | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| macOS 13 and 14 (the programs are built for 13.3 and later), macOS 26 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| macOS on Intel processors | ❌ not built | — | — | — | — |
 
 Notes:
 
@@ -35,9 +36,13 @@ Notes:
   the four models, pass the three suites and run the end-to-end test (`scripts/smoke.ps1` and
   `scripts/smoke.sh`). How many tests there are in each suite is in
   [PROGRESS.md](PROGRESS.md).
-- **macOS has only been run on that runner.** Nobody has used the service on a real Mac or heard
-  audio on one. The first run revealed that on macOS the private memory of the process was not
-  being measured; it is fixed and verified in the following runs.
+- **macOS has only been run on that runner**, a virtual machine with a desktop session that
+  nobody looks at, which gives the Accessibility permission to whatever the job starts. Nobody
+  has used the program on a Mac or heard audio on one. The first run revealed that on macOS
+  the private memory of the process was not being measured; it is fixed and verified in the
+  following runs. On that runner the job also builds the reader, the voice extension and the
+  application with its disk image, and runs the tests described under
+  [the macOS application](#the-macos-application) and [the macOS voices](#macos).
 - On Windows the CI job also builds the desktop application with Qt 6.8.3 and the SAPI 5 engine
   for 64 and for 32 bits, runs their tests, and registers the voices in the system's list to
   speak through them from PowerShell (the runner is a throwaway machine on which the job is
@@ -115,6 +120,22 @@ library for AVX2 processors. **Not published, and installed in a container only.
 | `lintian` | One error it expects of bundled code (`embedded-library libyaml`, inside the engine library) and two warnings (no manual pages) |
 | ARM64 | ⬜ |
 | A repository, Flatpak, AppImage, RPM | ❌ not made |
+
+### The macOS application
+
+Built by [scripts/package-macos.sh](scripts/package-macos.sh): `Universal TTS Reader.app` in a
+disk image, for Apple processors, macOS 13.3 and later. **Not published, signed ad hoc, and
+used on a CI runner only.**
+
+| What | Status |
+|---|---|
+| Mount the image, drag the application out, use it | ✅ **on the `macos-15` runner** ([tests/macos/smoke-package.sh](tests/macos/smoke-package.sh)), with `ditto` for the drag: the signature verifies in the image and in the copy; `utts` starts the service that is inside the application and writes speech; the reader, opened the way the Finder opens an application, is known to the system by its identifier, shows its window (one picture was looked at) and takes commands from a second copy; `dyld` shows that the service loads the engine library, and the reader Qt and its two plugins, from the application and nothing else from outside macOS; nothing wrote into the application |
+| A copy downloaded with a browser | ⬜ Gatekeeper rejects the ad hoc signature (`spctl --assess` says "rejected" on the runner). The copies under test were never marked as downloaded, so what a person would have to do to open one was not tried |
+| Signed with a Developer ID, notarized | ❌ not done. `package-macos.sh --identity` exists and has never been run with a certificate |
+| The Accessibility permission, asked of a person | ⬜ the runner gives it without asking |
+| An update over an older copy | ⬜ there has been one version. An ad hoc signature differs in each build, so macOS is expected to ask for the permission again |
+| Removal | ⬜ dragging the application to the Trash leaves the user's settings and models, and the agent of the voices if they were not turned off first (see below) |
+| macOS 13, 14 and 26; Intel processors | ⬜ and ❌: see the table of systems |
 
 ## Inference backends
 
@@ -228,10 +249,35 @@ Speech Dispatcher have not been tried, and nobody has heard it.**
 
 ### macOS
 
-| Target | Status | What is known |
+The voices of the installed models are voices of the system: the application carries a speech
+synthesis provider extension, and the reader, the first time it is opened, gives launchd the
+program through which that extension reaches the service. **Tested on a CI runner only
+(macOS 15.8.3, Apple processor, everything signed ad hoc), and with `say` only. VoiceOver,
+Spoken Content and applications that speak through `AVSpeechSynthesizer` have not been tried,
+and nobody has heard it.**
+
+| Target | Status | What was done, or what is known |
 |---|---|---|
-| `AVSpeechSynthesisProviderAudioUnit` (VoiceOver, Spoken Content) | ❌ phase 6 | Sandboxed extension. Apple documents IPC between a sandboxed extension and a process outside the sandbox through app groups; **no project has been found that transmits audio this way**, and it can only be validated on a Mac with a real Team ID |
-| Distribution | ❌ | Requires Developer ID and notarization |
+| The voices in the system's list, after the application is put in `/Applications` and opened | ✅ **on the `macos-15` runner** | [tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh), on a system that had never seen the application: nothing else was done, and 6 to 7 s later `say -v '?'` listed the 368 voices of the four models, each matched to a voice of the service by name and language |
+| `say -v <voice> -o <file>` | ✅ **on the runner** | With the reader closed and the service stopped: the request started the relay and the relay the service, and the file held speech, for one voice of each model (Kokoro, KittenTTS, Phonon, and Supertonic, whose audio is converted from 44 100 Hz); each file was as long as what the service makes of the same sentence by itself |
+| `say -v <voice>`, played | ✅ **on the runner, not heard** | `say -v "UTTS Supertonic 3 (Q8) F1 (English)"` with no file, on a runner with two sound output devices: the command returned 7 s later for a sentence of 4.86 s. Nobody listened |
+| The rate (`say -r`) | ✅ **on the runner** | 90, 270 and 360 words a minute arrive as 40 %, 237 % and 366 % of the voice's rate, and the audio follows: 14.45 s, 1.97 s and 0.88 s for a sentence of 4.86 s. Whether that scale suits these voices at the rates people choose in the system's settings has not been judged by anybody |
+| Listing the voices while the service does not run | ✅ **on the runner** | They stay listed, and listing them starts nothing |
+| Turning the voices off and on in the reader | ✅ **on the runner** | With `utts-reader --system-voices off`, which does what the check box of the settings does (the check box itself was not clicked): the agent was gone and the voices left the system's list 1 to 2 s later, and stayed away after the reader was closed and opened again. `on` brought the 368 back within a second |
+| A model installed or removed while the voices are on | ⬜ | The reader tells the system that the voices changed; not tried through the system's list |
+| VoiceOver | ⬜ | Not tried. Nothing is known about the delay before each phrase or about speech being cut off while typing |
+| Spoken Content, the voice list of System Settings, Live Speech | ⬜ | |
+| Applications that speak through `AVSpeechSynthesizer` or the older `NSSpeechSynthesizer`; Safari and Chrome (Web Speech) | ⬜ | |
+| Word marks (the word being spoken, highlighted) | ❌ | The engine gives no timings within a sentence; the extension reports none |
+| Pitch | ❌ | Ignored. Rate, volume and pauses of the markup are followed |
+| An application signed with a Developer ID, with an application group of the developer's team | ⬜ | The name of the group changes with it, and with it the names the extension reaches the relay by. `package-macos.sh --app-group`; never tried |
+| A copy that was downloaded, not built on the machine | ⬜ | Gatekeeper rejects the ad hoc signature; whether macOS runs the extension of such a copy once it has been allowed by hand is not known |
+| macOS 13 and 14, macOS 26; Intel processors | ⬜, ❌ | The extension uses what macOS 13 has; it has run on 15.8.3 only |
+| `auval -v ausp uttv UTTS` | ⬜ | Not run on the extension |
+
+How it works, and why not the way other providers do it, is in
+[ARCHITECTURE.md](ARCHITECTURE.md) and in
+[docs/research/macos-avspeech.md](docs/research/macos-avspeech.md).
 
 The sources for each claim are in [docs/research/](docs/research/).
 
@@ -248,7 +294,8 @@ The sources for each claim are in [docs/research/](docs/research/).
 | Ubuntu 24.04 **in a container**, a real Xfce 4.18 session seen through VNC | ✅ the installed program: its icon is in the panel's notification area, the shortcut reads the selection of real applications (below), the floating player shows up without taking the keyboard from the application. Looked at in pictures of the screen; made to be tried by hand with [scripts/docker/run-linux-desktop.sh](scripts/docker/run-linux-desktop.sh) |
 | Linux on real hardware; GNOME on Xorg, KDE | ⬜ |
 | Linux, Wayland | ⬜ except one check without a screen: in a Sway session (wlroots, headless) the reader, running through XWayland, read the primary selection that `wl-copy` had set when a second copy was started with `--read-selection`. The shortcuts are refused there with the instructions to bind that command in the desktop's settings. GNOME and KDE not tried |
-| macOS | ❌ not implemented: the shortcuts and the capture of the selection have no macOS code |
+| macOS 15.8.3 arm64 **in CI**, Qt 6.8.3 | ✅ the `desktop` suite (84 test cases, 3138 assertions) on the desktop of the runner, with the real service and the four models. Among them: a system hot key, pressed with a synthetic key, read the selection of the window in front through the accessibility interface; the Finder gave the name of a selected file through Command+C, and the clipboard was put back; the floating player is a panel that does not activate, and a click on it left another application in front. And the packaged application, opened the way the Finder opens one (see [the macOS application](#the-macos-application)) |
+| macOS on a Mac somebody uses; the Accessibility permission asked of a person; Safari, Chrome, Pages, Terminal and other real applications | ⬜ |
 | With a screen reader (NVDA, Narrator) | ⬜ the controls have accessible names and Tab reaches them (automated); nobody has used the windows with a screen reader |
 | Playback through speakers | ⬜ every run so far used the silent device |
 

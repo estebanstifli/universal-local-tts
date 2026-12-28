@@ -14,16 +14,16 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 3 SAPI 5 | **Done**, with caveats (see below) |
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
-| 6 macOS | Started: core and service build and pass the tests in CI (arm64); nothing of the extension |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. A Debian package is built and tested in a container; it is not published. No package for macOS |
+| 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and version 0.1.0 is published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; it is signed ad hoc, not with a Developer ID, it is not notarized, and it is not published |
 
 **Automated tests, latest run:**
 
 | Suite | What it covers | Windows 10 | Ubuntu 24.04 (WSL2) |
 |---|---|---|---|
-| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, moving the models to another folder and to another drive, and the scheduler with a test engine | 119 test cases, 3343 assertions, with a folder on another drive given to the tests | 119 test cases, 3339 assertions, with another file system given to them |
+| `unit` | Text, audio (WAV and MP3), the catalog and the one that ships, configuration and settings changed while the service runs, model downloads from a test server, moving the models to another folder and to another drive, and the scheduler with a test engine | 138 test cases, 3551 assertions on 28 December 2026, without a folder on another drive (119 and 3343 the last time one was given to the tests) | 119 test cases, 3339 assertions, with another file system given to them |
 | `api` | Real IPC and REST servers, access rules, SDK, and the system's HTTP client against a server on the same machine | 97 test cases, 1339 or 1341 assertions (two are made only when a race goes one way) | same |
-| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another. A model in a folder named with letters of several scripts | 20 test cases, 1059 assertions on the processor. The run with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA, where one more test checks that ggml's CUDA graphs stay off) was made before the last test case was added: 1077 assertions then | same, on the processor |
+| `integration` | Real audio.cpp with the four models of the catalog. Kokoro: 8 languages, speed, streaming, cancellation, unloading from memory. Supertonic: its 31 languages and ten voices. KittenTTS: its eight voices. Phonon. For each: speed, a long awkward paragraph, and changing from one model to another. A model in a folder named with letters of several scripts | 20 test cases, 1059 assertions on the processor with the four models (425 on 28 December 2026, with Kokoro alone in the models folder). The run with the four models on the graphics card (`UTTS_TEST_BACKEND=cuda`, an engine library built with CUDA, where one more test checks that ggml's CUDA graphs stay off) was made before the last test case was added: 1077 assertions then | same, on the processor |
 | `desktop` | The reader application: settings, the service's settings, history, shortcuts, clipboard, capture of the selection, reading and exporting with the real service, downloading a model from a server on the same machine, and changing the models folder | 85 test cases, 2384 assertions on 28 December 2026, with Kokoro alone in the models folder and no pictures drawn (84 and 3015 the last time the four models were there) | In the container, not in WSL2: 84 test cases, 2357 assertions, with Kokoro only, in a virtual desktop |
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 | `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop, also with the download skipped and with a download that fails | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6. What writes outside the test's folders (the two tasks, the installation for all users and its system voices) is run in CI only | — (Windows only) |
@@ -41,10 +41,12 @@ The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-2
 `scripts/fetch_model.py --all`; `desktop` and `sapi` run there on `windows-2022`. After that an
 end-to-end test is run with the real service: `scripts/smoke.ps1` and `scripts/smoke.sh`, and on
 Windows `scripts/smoke-sapi.ps1`, which registers the voices in the system's list and speaks
-through them ([workflow](.github/workflows/ci.yml)). The workflow now also builds the reader
-on `ubuntu-24.04`, runs its tests in a virtual desktop, builds the Debian package and installs,
-uses and removes it. **Those steps have never run on GitHub**: they were written on 28 December
-2026 and the changes have not been pushed. What they do passed in the local container.
+through them ([workflow](.github/workflows/ci.yml)). The workflow also builds the reader on
+`ubuntu-24.04`, runs its tests in a virtual desktop, builds the Debian package and installs,
+uses and removes it; those steps passed on GitHub on 28 December 2026. On `macos-15` it builds
+the reader with the Qt of the Qt Project, runs its tests on the desktop of the runner (84 test
+cases, 3138 assertions), builds the application and its disk image, and runs the two tests of
+phase 6 below.
 
 ## Phase 0 — Research
 
@@ -435,18 +437,124 @@ Caveats of phase 5:
   0.12 in a container, and no more.
 - The package is for Ubuntu 24.04 on x86-64 with AVX2. No other distribution, no ARM, no
   repository, and it has not been published.
-- The changes of this phase are committed on the development machine and **have not been
-  pushed**: the Linux steps added to CI have never run.
+- CI runs all of it on `ubuntu-24.04` since 28 December 2026, in a virtual desktop like the
+  container's.
 - With only Kokoro in the folder the container was given, the three other models were not
   synthesized on Linux in this run; CI does that on `ubuntu-24.04` with the four.
 
-## Phase 6 — macOS (work done ahead of schedule)
+## Phase 6 — macOS
+
+**Everything in this phase was run on one machine, and it is not a Mac anybody uses**: the
+`macos-15` runner of GitHub Actions (macOS 15.8.3 on an Apple processor, Xcode 16.4), on 28
+December 2026. There is no Mac here. The runner has a desktop session, two sound outputs that
+nobody listens to, and it gives the Accessibility permission to whatever the job starts, so no
+permission was ever asked for. What follows was done by scripts and read in their output, in
+the system's log and in one picture of the screen.
 
 | Task | Status |
 |---|---|
-| Core and service | Done in CI: it builds with AppleClang 17, passes the three suites on `macos-15` (arm64) with real audio, and the service starts and synthesizes through the CLI and through REST. Not tested on a real Mac: nobody has heard audio |
-| `AVSpeechSynthesisProviderAudioUnit` extension | Not started |
-| Signing and notarization | Not started |
+| Core and service | Done in CI: it builds with AppleClang 17, passes the three suites on `macos-15` (arm64) with real audio from the four models, and the service starts and synthesizes through the CLI and through REST |
+| The reader | **Done in CI.** The `desktop` suite passes on the desktop of the runner: 84 test cases, 3138 assertions, with the four models and the Qt 6.8.3 of the Qt Project. Its macOS code: the system's hot keys, the selected text through the accessibility interface and through Command+C with the clipboard put back, commands from a second copy, starting with the session as a launch agent, and a floating player that does not take the keyboard |
+| The application and its disk image | **Done in CI.** [scripts/package-macos.sh](scripts/package-macos.sh) makes `Universal TTS Reader.app` (the reader, the service, `utts`, the engine library, the parts of Qt the reader loads, the licenses) and a `.dmg` of 45 MB; [tests/macos/smoke-package.sh](tests/macos/smoke-package.sh) mounts the image, copies the application out and uses it |
+| `AVSpeechSynthesisProviderAudioUnit` extension | **Done in CI.** The voices of the installed models are in the system's voice list and speak through the system's own speech: [tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh), below |
+| Signing and notarization | **Not done.** Everything is signed ad hoc, which names nobody. `package-macos.sh --identity` signs with a Developer ID certificate and the hardened runtime; it has never been run with one, and nothing has been notarized |
+
+**The voices in the system.** The application carries a speech synthesis provider extension
+([platform/macos/voices/](platform/macos/voices/src/extension.mm)), which macOS runs in a
+sandbox. The sandbox reaches no socket and starts no program, so the extension talks over XPC
+to `utts-voices-relay` ([apps/voices-relay/](apps/voices-relay/main.cpp)), a small program that
+launchd starts when the extension asks for it and that passes the protocol's frames on to the
+service's ordinary socket, starting the service when it is not running. The reader gives
+launchd that program the first time it is opened, and a check box in its settings takes it
+away. The design and what it replaced are in [ARCHITECTURE.md](ARCHITECTURE.md) and in
+[docs/research/macos-avspeech.md](docs/research/macos-avspeech.md).
+
+What the test does, on the runner, with the real places of a user (`/Applications`,
+`~/Library/Application Support`, `~/Library/LaunchAgents`), which on that machine are nobody's:
+
+- The application is copied to `/Applications` and opened, on a system that has never seen it.
+  Nothing else is done: the reader gives launchd its agent, macOS finds the extension, and the
+  voices are in `say -v '?'` 6 to 7 seconds later (the runs of that day).
+- `say -v '?'` lists **the 368 voices of the four models**, each matched to a voice of the
+  service by its name and language.
+- With the reader closed and the service stopped the voices stay listed, and listing them
+  starts nothing. `say -v <voice> -o file` then starts the relay, which starts the service, and
+  the file holds speech: one voice of each model, each file as long as what the service makes
+  of the same sentence by itself (Kokoro 5.19 s against 5.21 s, KittenTTS 8.21 and 7.52,
+  Phonon 4.91 and 4.93, Supertonic, whose 44 100 Hz are converted to the 24 000 Hz the
+  extension hands over, 4.86 and 5.64; the figures are of the last run).
+- The rate is followed: the sentence that takes 4.86 s takes 14.45 s at `say -r 90`, 1.97 s at
+  270 and 0.88 s at 360.
+- `say -v <voice>` without a file plays the sentence through the sound system of the runner,
+  which has two output devices: the command returned 7 s later, for a sentence of 4.86 s.
+  Nobody heard it.
+- `utts-reader --system-voices off`, which does what the check box of the settings does, takes
+  the agent away, and the voices left the system's list 1 to 2 s later. They stay away when
+  the reader is closed and opened again. `--system-voices on` brought the 368 back within a
+  second.
+
+Found on the way:
+
+- **macOS lists none of the voices that share a name.** Of the 368 voices 51 were listed at
+  first: every one whose name was its own. Supertonic has the same ten voices in each of its 31
+  languages, and Kokoro a Dora, an Alex and a Santa in more than one. A name that repeats now
+  gets its language after it, as the system's own voices have: `UTTS Supertonic 3 (Q8) F1
+  (English)`, `UTTS Kokoro 82M (Q8) Dora (Spanish (Spain))`.
+- **The system asks for the voices the moment it learns of the extension**, which can be before
+  the reader has given launchd the relay. The first version answered "none" then, and the
+  system kept that answer. The extension now waits a few seconds for the relay the first time,
+  asks the service again each time the system asks while the service runs, and gives no
+  voices, without waiting, once they are turned off in the reader.
+- **Opening the application anywhere makes macOS learn of its extension**, also a copy under
+  test in a temporary folder. The package test tells macOS to forget its copy when it ends, and
+  the voices test runs before it, on a system that has not seen the application.
+- **A voice gets the rate as a percentage of its own, on a scale of macOS's**: `say -r 90`,
+  `180`, `270` and `360` arrive as `<prosody rate="40.5%">`, `107.2%`, `236.8%` and `366.4%`.
+  The extension applies the percentage as it comes, limited to between a quarter and four
+  times the voice's rate.
+- **The service is not given the application group's folder.** The first design had the service
+  listen on a second socket there, where the sandbox can reach it. On macOS 15 a program that
+  opens a group's folder without an entitlement of its developer's team has the user asked for
+  permission, and a service started in the background has nobody to ask. The relay needs no
+  folder and no entitlement, and the service is the same program on the three systems.
+- For the reader: the system's hot keys need no permission; two programs are both given the
+  same combination unless both ask for it exclusively; a typed function key is taken for a hot
+  key only when its event carries the `fn` flag, which the tests set. A panel is kept from
+  taking the keyboard by a method of the panel that Apple does not document, called only where
+  it exists; without it a click on the floating player would bring the reader to the front.
+
+Caveats of phase 6:
+
+- **Nobody has used any of this on a Mac, and nobody has heard it.** The runner played
+  `utts speak` and a system voice into its sound outputs to their end; that is all that is
+  known about sound.
+- **`say` is the only program that has spoken with the voices.** VoiceOver, Spoken Content, the
+  voice list of System Settings and applications that speak through `AVSpeechSynthesizer` were
+  not tried, and whether the voices are usable with a screen reader (the delay before each
+  phrase, being cut off while typing) is not known.
+- **One system: macOS 15.8.3 on an Apple processor.** The programs are built for macOS 13.3 and
+  later and have run on nothing older or newer. There is no build for Intel processors. The
+  engine runs on the processor: the Metal backend of audio.cpp is not built.
+- **The signature is ad hoc.** Gatekeeper rejects it (`spctl` says so on the runner), so a copy
+  downloaded with a browser would have to be allowed by hand in the system's settings, and that
+  was not tried: the copies under test were never marked as downloaded. An ad hoc signature
+  is a different one in each build, so macOS will ask again for the Accessibility permission
+  after an update. Whether macOS loads the extension of a downloaded, unsigned copy is not
+  known.
+- **The Accessibility permission was never asked for**: the runner gives it. The reader's texts
+  for a user who has not given it were not seen on a screen.
+- The application group, `group.io.github.estebanstifli.utts`, is good for an ad hoc
+  signature. One signed with a Developer ID needs a group of that developer's team, which
+  `package-macos.sh --app-group` takes and which was never tried.
+- The voices exist once the reader has been opened once, since it is the reader that gives
+  launchd the relay. Throwing the application away leaves the agent's file in
+  `~/Library/LaunchAgents`, pointing at a program that is gone; turning the voices off first,
+  in the settings or with `utts-reader --system-voices off`, removes it.
+- The markup a voice is given is followed in its rate, its volume and its pauses. Pitch is
+  ignored, and there are no word marks: the engine gives no timings within a sentence.
+- The wait before the first sound of a request is the service's: seconds, when the model has
+  to be loaded first. It was not measured through the system's speech.
+- The disk image is not published.
 
 ## Phase 7 — Distribution
 
@@ -455,7 +563,7 @@ Caveats of phase 5:
 | CI | Done: build, tests and end-to-end test on the three platforms on every change, and on Windows the installer built, installed and removed. CI does not make releases: it cannot sign, see below |
 | API documentation | Done in phase 1 |
 | Windows installer | **Done**, with caveats: see below |
-| Linux and macOS packages | Not started |
+| Linux and macOS packages | A Debian package (phase 5) and a macOS disk image (phase 6) are built and tested, in a container and in CI. Neither is published; the macOS one cannot be until it is signed with a Developer ID and notarized |
 | Code signing | **Done** for Windows: `package-windows.ps1 -Sign` |
 | A published release, with its checksum | **Done**: 0.1.0, for Windows, on 28 December 2026 |
 
@@ -584,8 +692,9 @@ all users. Its texts in other languages, Spanish first. An icon and pictures of 
 Deleting the engine's eSpeak NG data on removal, once it is known that no other program of the
 user shares it.
 
-**Later phases.** macOS: the speech synthesis extension, the reader's platform code, signing
-and notarization (phase 6), and a package (phase 7). Linux, later: other distributions and
+**Later phases.** macOS: a Mac to try it on, with VoiceOver and Spoken Content; signing with
+a Developer ID and notarization, with an application group of the developer's team; the Metal
+backend; Intel processors. Linux, later: other distributions and
 ARM, a repository or a Flatpak, and the global shortcuts portal for Wayland, on a machine
 with KDE Plasma or GNOME 48.
 
@@ -621,12 +730,15 @@ that changed no code:
   ships with the program. On Linux and macOS they need the system's libcurl.
 - MP3 is the only compressed format: constant bit rate, no tags. `opus`, `aac` and `flac` are
   answered as WAV.
-- The reader exists for Windows and for Linux, not for macOS. On Linux under Wayland it cannot
+- The reader exists for Windows, for Linux and for macOS; on macOS it has only run on a CI
+  runner. On Linux under Wayland it cannot
   take a system-wide shortcut: the desktop's keyboard settings run `utts-reader
   --read-selection` instead, and on GNOME the selection may not be readable from the
   background at all.
 - On Linux the system voices need the package: the Speech Dispatcher of Ubuntu 24.04 only
   reads modules from a system folder.
+- On macOS the system voices exist once the reader has been opened, and the application has to
+  be signed: see the caveats of phase 6.
 - The reader's history is a plain SQLite file in the user's data folder. It is on by default.
 - When an application needs the copy keystroke, the text it copies passes through the clipboard
   for an instant before the old content is put back, and Windows' clipboard history, if it is
