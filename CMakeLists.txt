@@ -234,6 +234,7 @@ add_subdirectory(api/ipc)
 add_subdirectory(api/rest)
 add_subdirectory(sdk)
 add_subdirectory(platform/audio-out)
+add_subdirectory(platform/linux/speechd)
 add_subdirectory(apps/cli)
 if(WIN32)
     # The registration tool for the SAPI 5 voices. The engine DLLs themselves come from their

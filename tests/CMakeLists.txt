@@ -8,8 +8,9 @@ add_executable(utts_unit_tests
     unit/test_downloads.cpp
     unit/test_mp3.cpp
     unit/mp3_decoder.cpp
-    unit/test_service.cpp)
-target_link_libraries(utts_unit_tests PRIVATE utts_core utts_mp3 utts_miniaudio utts_json utts_doctest utts_build_flags)
+    unit/test_service.cpp
+    unit/test_speechd.cpp)
+target_link_libraries(utts_unit_tests PRIVATE utts_core utts_mp3 utts_miniaudio utts_json utts_speechd_module utts_doctest utts_build_flags)
 # The catalog that ships is checked as data too.
 target_compile_definitions(utts_unit_tests PRIVATE UTTS_SOURCE_CATALOG="${CMAKE_SOURCE_DIR}/catalog/models.json")
 add_test(NAME unit COMMAND utts_unit_tests)
