@@ -30,7 +30,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 
 **On Linux the latest run is in a Docker container** (Ubuntu 24.04, g++ 13.3, Qt 6.4.2, on
 28 December 2026), with one command, `scripts/docker/run-linux-tests.sh`: `unit` 131 test cases
-and 3483 assertions (the 12 of the Speech Dispatcher module among them), `api` 97 and 1341,
+and 3491 assertions (the 12 of the Speech Dispatcher module among them), `api` 97 and 1341,
 `integration` 20 and 425 (with Kokoro alone in the models folder given to it: the tests of the
 other three models leave by themselves), `desktop` 84 and 2357. Then the Debian package is
 built, installed, used and removed by [tests/linux/smoke-package.sh](tests/linux/smoke-package.sh).
