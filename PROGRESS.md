@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; it is signed ad hoc, not with a Developer ID, it is not notarized, and it is not published |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and it is not published |
 
 **Automated tests, latest run:**
 
@@ -457,7 +457,7 @@ the system's log and in one picture of the screen.
 | The reader | **Done in CI.** The `desktop` suite passes on the desktop of the runner: 84 test cases, 3138 assertions, with the four models and the Qt 6.8.3 of the Qt Project. Its macOS code: the system's hot keys, the selected text through the accessibility interface and through Command+C with the clipboard put back, commands from a second copy, starting with the session as a launch agent, and a floating player that does not take the keyboard |
 | The application and its disk image | **Done in CI.** [scripts/package-macos.sh](scripts/package-macos.sh) makes `Universal TTS Reader.app` (the reader, the service, `utts`, the engine library, the parts of Qt the reader loads, the licenses) and a `.dmg` of 45 MB; [tests/macos/smoke-package.sh](tests/macos/smoke-package.sh) mounts the image, copies the application out and uses it |
 | `AVSpeechSynthesisProviderAudioUnit` extension | **Done in CI.** The voices of the installed models are in the system's voice list and speak through the system's own speech: [tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh), below |
-| Signing and notarization | **Not done.** Everything is signed ad hoc, which names nobody. `package-macos.sh --identity` signs with a Developer ID certificate and the hardened runtime; it has never been run with one, and nothing has been notarized |
+| Signing and notarization | **Done in CI, when a run is started by hand and asked to** (`sign_macos`). On 29 December 2026 a run of CI started by hand signed the application with a Developer ID certificate and the hardened runtime, with the application group `2FPJ5WXX2G.io.github.estebanstifli.utts`, and Apple notarized the disk image, which carries the stapled answer. Gatekeeper accepts the image and the application (`spctl`: "accepted, source=Notarized Developer ID"), and the two tests of this phase pass on the signed application: the 368 voices are listed and speak through the group of the team. Every other run signs ad hoc, which names nobody. **The notarized image is not published, and nobody has downloaded one with a browser and opened it** |
 
 **The voices in the system.** The application carries a speech synthesis provider extension
 ([platform/macos/voices/](platform/macos/voices/src/extension.mm)), which macOS runs in a
@@ -542,17 +542,18 @@ Caveats of phase 6:
 - **One system: macOS 15.8.3 on an Apple processor.** The programs are built for macOS 13.3 and
   later and have run on nothing older or newer. There is no build for Intel processors. The
   engine runs on the processor: the Metal backend of audio.cpp is not built.
-- **The signature is ad hoc.** Gatekeeper rejects it (`spctl` says so on the runner), so a copy
-  downloaded with a browser would have to be allowed by hand in the system's settings, and that
-  was not tried: the copies under test were never marked as downloaded. An ad hoc signature
-  is a different one in each build, so macOS will ask again for the Accessibility permission
-  after an update. Whether macOS loads the extension of a downloaded, unsigned copy is not
-  known.
+- **A downloaded copy was never opened.** Gatekeeper rejects the ad hoc signature of an ordinary
+  build and accepts the notarized one (`spctl` says both on the runner), but the copies under
+  test were never marked as downloaded, so what a person sees on the first opening is not
+  known. An ad hoc signature is a different one in each build, so macOS will ask again for
+  the Accessibility permission after an update; with the Developer ID it should not, which
+  was not tried.
 - **The Accessibility permission was never asked for**: the runner gives it. The reader's texts
   for a user who has not given it were not seen on a screen.
-- The application group, `group.io.github.estebanstifli.utts`, is good for an ad hoc
-  signature. One signed with a Developer ID needs a group of that developer's team, which
-  `package-macos.sh --app-group` takes and which was never tried.
+- The application group is `group.io.github.estebanstifli.utts` with an ad hoc signature and
+  `2FPJ5WXX2G.io.github.estebanstifli.utts`, a group of the team, with the Developer ID
+  (`package-macos.sh --app-group`). Both were run on the runner. A Mac that has had one kind of
+  copy and then gets the other was not tried.
 - The voices exist once the reader has been opened once, since it is the reader that gives
   launchd the relay. Throwing the application away leaves the agent's file in
   `~/Library/LaunchAgents`, pointing at a program that is gone; turning the voices off first,

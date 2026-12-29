@@ -205,11 +205,11 @@ load on Apple Silicon. Nothing is built on them.
 What the research recommended, and what became of each point:
 
 - Host application outside the sandbox, which contains the sandboxed `ausp` extension (a thin
-  adapter in Objective-C++) and the service. **Built.** Signed ad hoc so far; Developer ID and
-  notarization are not done.
+  adapter in Objective-C++) and the service. **Built.** Signed ad hoc in ordinary builds; signed
+  with a Developer ID and notarized by Apple in a run of CI on 29 December 2026.
 - App group `<TeamID>.<short name>`. **Built with a group that has no Team ID**
-  (`group.io.github.estebanstifli.utts`), which is what an ad hoc signature can have; the
-  packaging script takes another.
+  (`group.io.github.estebanstifli.utts`), which is what an ad hoc signature can have, and
+  with `<TeamID>.io.github.estebanstifli.utts` when it is signed with the Developer ID.
 - Main IPC: a Mach XPC service `<group>.<name>`, launched on demand. **Built**, with one
   change: the service is not that launch agent. A small relay is, and it carries the frames to
   the service's ordinary socket. The Unix socket in the group container, which was to be the
@@ -230,7 +230,8 @@ What the research recommended, and what became of each point:
 ## Can only be resolved on real hardware
 
 - ~~The lookup of the group-prefixed Mach service from an `ausp` extension.~~ **[M]** It works
-  on the runner, with an ad hoc signature. With a Team ID it is not measured.
+  on the runner, with an ad hoc signature and, on 29 December 2026, with a Developer ID and a
+  group that begins with the Team ID.
 - ~~The macOS 15+ container prompt for the service.~~ Avoided: nothing opens the group's folder.
 - The lifetime of the extension and how many instances the system creates. **[M]** in part: a
   process for each query of the voices and for each `say`, gone seconds later. With VoiceOver,

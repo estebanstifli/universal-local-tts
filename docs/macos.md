@@ -2,8 +2,8 @@
 
 **All of this has only been run on a CI runner** (GitHub's `macos-15`: macOS 15.8.3 on an Apple
 processor), by scripts. There is no Mac here: nobody has used it on one, and nothing was heard.
-The application is signed ad hoc, not with a Developer ID, and is not notarized, so it is not
-published; it can be built.
+An application signed with a Developer ID and notarized by Apple has been made and tested in
+CI, on 29 December 2026; it is not published yet. It can be built, signed ad hoc.
 
 ## What there is
 
@@ -59,7 +59,8 @@ downloaded from somewhere else is refused by Gatekeeper until it is allowed by h
 *System Settings > Privacy & Security*, which has not been tried here. An ad hoc signature
 is a new one in each build, so macOS asks for the Accessibility permission again after each.
 `package-macos.sh --identity "Developer ID Application: ..." --app-group <team id>.<name>`
-signs with a certificate instead; that has never been run. The engine runs on the processor:
+signs with a certificate instead; CI does that, and has Apple notarize the disk image, when a
+run is started by hand with `sign_macos`. The engine runs on the processor:
 the Metal backend of audio.cpp is not built.
 
 Without the reader and the application, `sh scripts/build.sh` needs no Qt, and

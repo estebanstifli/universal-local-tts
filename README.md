@@ -194,7 +194,8 @@ The project is young (0.1.x), and only Windows has published downloads.
 ✅ Available · 🧪 Experimental: passes automated tests, but nobody has used it on a real desktop yet
 
 Work with screen readers such as NVDA, Narrator, Orca or VoiceOver has not been verified by a user
-on any platform. The macOS application is not signed with a Developer ID or notarized.
+on any platform. The macOS application has been signed with a Developer ID and
+notarized by Apple in a test run of CI; that disk image is not published yet.
 [COMPATIBILITY.md](COMPATIBILITY.md) says exactly what has been tested, and
 [PROGRESS.md](PROGRESS.md) what is left.
 
