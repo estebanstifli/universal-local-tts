@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="packaging/linux/utts-reader.svg" width="96" alt="Universal Local TTS icon: a speech bubble with sound bars">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
+  <img src="docs/images/banner-light.png" width="800" alt="Select text in any program, press Ctrl+Alt+R and listen. Works offline, private, more than 30 languages, free and open source.">
+</picture>
 
 # Universal Local TTS
 

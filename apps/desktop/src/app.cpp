@@ -527,6 +527,7 @@ void App::updateShortcuts() {
     const QKeySequence read = events_.assigned(static_cast<int>(Shortcut::ReadSelection));
     actions_.read_selection->setText(read.isEmpty() ? tr("Read &selected text")
                                                     : tr("Read &selected text\t%1").arg(read.toString(QKeySequence::NativeText)));
+    window_->setReadShortcut(read);
 }
 
 void App::applyTheme() {

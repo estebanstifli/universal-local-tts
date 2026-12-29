@@ -61,7 +61,12 @@ target_link_libraries(utts_reader_lib
     PUBLIC Qt6::Widgets Qt6::Sql utts_client_static utts_sdk_cpp utts_audio_out utts_core
     PRIVATE utts_mp3 utts_build_flags ${UTTS_READER_PLATFORM_LIBRARIES})
 
+qt_add_resources(utts_reader_lib "utts_reader_images" PREFIX "/" BASE assets FILES assets/mascot.png)
+
 qt_add_executable(utts_reader WIN32 src/main.cpp)
+if(WIN32)
+    target_sources(utts_reader PRIVATE assets/utts-reader.rc)
+endif()
 set_target_properties(utts_reader PROPERTIES OUTPUT_NAME utts-reader)
 target_link_libraries(utts_reader PRIVATE utts_reader_lib utts_build_flags)
 
@@ -92,7 +97,7 @@ get_filename_component(UTTS_QT_BIN "${UTTS_QMAKE}" DIRECTORY)
 find_program(UTTS_WINDEPLOYQT windeployqt HINTS "${UTTS_QT_BIN}" REQUIRED)
 add_custom_command(TARGET utts_reader POST_BUILD
     # Only what the application uses: the Windows platform plugin and the SQLite driver. Its
-    # icons are drawn in code and its style is built into Qt, so no image or style plugins.
+    # pictures are PNG, which Qt itself reads, and its style is built into Qt, so no image or style plugins.
     COMMAND "${UTTS_WINDEPLOYQT}" --no-translations --no-compiler-runtime --no-opengl-sw
             --no-system-d3d-compiler --no-system-dxc-compiler
             --skip-plugin-types iconengines,imageformats,styles,generic,networkinformation,tls

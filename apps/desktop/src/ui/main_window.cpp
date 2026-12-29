@@ -5,8 +5,10 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QKeySequence>
 #include <QLocale>
 #include <QMenuBar>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
@@ -33,6 +35,50 @@ namespace {
 int slider_from_speed(double speed) { return static_cast<int>(std::lround(speed * 100)); }
 
 }  // namespace
+
+// What the empty text box shows: the mascot, and how to hear a text of any other program. It is
+// painted over the box and takes neither the mouse nor the keyboard from it.
+class Welcome : public QWidget {
+public:
+    explicit Welcome(QWidget * parent) : QWidget(parent) {
+        setObjectName(QStringLiteral("welcome"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+    }
+    void setText(const QString & text) {
+        text_ = text;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        constexpr int kPicture = 144;
+        constexpr int kGap = 12;
+        constexpr int kMargin = 24;
+        QFont font = this->font();
+        font.setPointSizeF(font.pointSizeF() * 1.25);
+        const int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
+        const QRect room = rect().adjusted(kMargin, 0, -kMargin, 0);
+        const int text_height = QFontMetrics(font).boundingRect(room, flags, text_).height();
+        const int top = (height() - kPicture - kGap - text_height) / 2;
+        // The first line belongs to the placeholder of the box. Without room there is no welcome.
+        if (top < fontMetrics().height() * 2) return;
+
+        QPainter painter(this);
+        const qreal ratio = devicePixelRatioF();
+        const int pixels = qRound(kPicture * ratio);
+        if (picture_.width() != pixels) picture_ = mascotPixmap(pixels);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(QRect((width() - kPicture) / 2, top, kPicture, kPicture), picture_);
+        painter.setFont(font);
+        painter.setPen(palette().color(QPalette::Text));
+        painter.drawText(QRect(room.left(), top + kPicture + kGap, room.width(), text_height), flags, text_);
+    }
+
+private:
+    QString text_;
+    QPixmap picture_;
+};
 
 MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalog & voices, QWidget * parent)
     : QMainWindow(parent), actions_(actions), settings_(settings), voices_(voices) {
@@ -74,6 +120,10 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     editor_->setAccessibleName(tr("Text to read"));
     editor_->setPlaceholderText(tr("Type or paste the text to read here, or open a text file."));
     editor_->setTabChangesFocus(true);
+    welcome_ = new Welcome(editor_->viewport());
+    editor_->viewport()->installEventFilter(this);
+    connect(editor_, &QPlainTextEdit::textChanged, this, &MainWindow::syncWelcome);
+    setReadShortcut({});
 
     auto * const voice_label = new QLabel(tr("&Voice:"), central);
     voice_ = new VoiceButton(voices_, central);
@@ -215,6 +265,25 @@ void MainWindow::highlight(qsizetype offset, qsizetype length) {
 void MainWindow::clearHighlight() { editor_->setExtraSelections({}); }
 
 void MainWindow::showStatus(const QString & message, int milliseconds) { statusBar()->showMessage(message, milliseconds); }
+
+void MainWindow::setReadShortcut(const QKeySequence & shortcut) {
+    const QString text = shortcut.isEmpty() ? tr("Paste a text here and press Read to hear it.")
+                                            : tr("Select text in any program, press %1 and listen.")
+                                                  .arg(shortcut.toString(QKeySequence::NativeText));
+    welcome_->setText(text);
+    // Painted text says nothing to a screen reader: the box says it.
+    editor_->setAccessibleDescription(text);
+}
+
+void MainWindow::syncWelcome() {
+    welcome_->setGeometry(editor_->viewport()->rect());
+    welcome_->setVisible(editor_->document()->isEmpty());
+}
+
+bool MainWindow::eventFilter(QObject * watched, QEvent * event) {
+    if (event->type() == QEvent::Resize && watched == editor_->viewport()) syncWelcome();
+    return QMainWindow::eventFilter(watched, event);
+}
 
 // Without a model the reader can do nothing, and nothing else in the window would say why.
 void MainWindow::syncModelNote() {

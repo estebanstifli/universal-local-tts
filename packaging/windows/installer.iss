@@ -87,6 +87,7 @@ OutputBaseFilename={#BaseName}-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\..\apps\desktop\assets\utts-reader.ico
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\utts-reader.exe
 ; The programs of this copy are asked to end in [Code]; nothing else is closed for the user.

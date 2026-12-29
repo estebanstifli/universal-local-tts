@@ -58,6 +58,7 @@
 #include "app.h"
 #include "support.h"
 #include "ui/history_dialog.h"
+#include "ui/icons.h"
 #include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
@@ -342,6 +343,26 @@ TEST_CASE("app: the text typed in the window is what gets read, or just the sele
     editor->setTextCursor(cursor);
     CHECK(app->window().textToRead(&start) == QStringLiteral("Second sentence here."));
     CHECK(start == 21);
+}
+
+TEST_CASE("app: the empty window says how to hear a text, and makes way for one") {
+    // The picture is inside the program: a build that left it out would show the plain bubble.
+    CHECK(mascotPixmap(128).size() == QSize(128, 128));
+    TestApp app;
+    auto * const editor = app->window().findChild<QPlainTextEdit *>();
+    auto * const welcome = app->window().findChild<QWidget *>(QStringLiteral("welcome"));
+    REQUIRE(editor != nullptr);
+    REQUIRE(welcome != nullptr);
+    CHECK_FALSE(welcome->isHidden());
+    app->window().setReadShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+F22")));
+    CHECK(editor->accessibleDescription().contains(QKeySequence(QStringLiteral("Ctrl+Alt+F22")).toString(QKeySequence::NativeText)));
+    app->window().setReadShortcut({});
+    CHECK(editor->accessibleDescription().contains(QLatin1String("press Read")));
+
+    app->window().setText(QStringLiteral("A text."));
+    CHECK(welcome->isHidden());
+    app->window().setText(QString());
+    CHECK_FALSE(welcome->isHidden());
 }
 
 TEST_CASE("app: nothing to read is said so, and nothing is sent to the service") {
@@ -1430,6 +1451,10 @@ TEST_CASE("app: pictures of the windows") {
         desktoptest::wait(200);
         app->voices().refresh();
         REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+
+        app->window().resize(720, 520);
+        app->window().setReadShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+R")));
+        CHECK(app->window().grab().save(QDir(folder).filePath(QStringLiteral("main-window-empty") + suffix)));
 
         const QString first = QStringLiteral("Universal TTS Reader reads any text aloud with a neural voice that runs on this computer.");
         app->window().setText(first + QStringLiteral(" Select text in any application and press the shortcut, or type it here.\n\n"

@@ -1,5 +1,6 @@
 #include "icons.h"
 
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -8,8 +9,12 @@ namespace utts::reader {
 
 namespace {
 
+// From this size up, in pixels, the application's icon is the mascot; below it the face would
+// be a blur, and the icon is the plain bubble.
+constexpr int kSmallestMascot = 32;
+
 // A speech bubble holding three sound bars.
-QPixmap draw(int size) {
+QPixmap draw_bubble(int size) {
     QPixmap pixmap(size, size);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
@@ -35,6 +40,14 @@ QPixmap draw(int size) {
         painter.drawRoundedRect(QRectF(x, 6.75 * unit - height / 2, bar, height), bar / 2, bar / 2);
     }
     return pixmap;
+}
+
+QPixmap draw(int size) {
+    if (size >= kSmallestMascot) {
+        const QPixmap picture = mascotPixmap(size);
+        if (!picture.isNull()) return picture;
+    }
+    return draw_bubble(size);
 }
 
 QPixmap draw_control(ControlIcon which, const QColor & color, int size) {
@@ -82,6 +95,12 @@ QIcon controlIcon(ControlIcon which, const QPalette & palette) {
         icon.addPixmap(draw_control(which, palette.color(QPalette::Disabled, QPalette::ButtonText), size), QIcon::Disabled);
     }
     return icon;
+}
+
+QPixmap mascotPixmap(int size) {
+    static const QImage mascot(QStringLiteral(":/mascot.png"));
+    if (mascot.isNull()) return {};
+    return QPixmap::fromImage(mascot.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 
 QPixmap appIconPixmap(int size) { return draw(size); }

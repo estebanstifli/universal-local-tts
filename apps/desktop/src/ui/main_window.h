@@ -20,6 +20,7 @@ namespace utts::reader {
 class Settings;
 class VoiceButton;
 class VoiceCatalog;
+class Welcome;
 
 // The actions shared by this window's menus and the notification area menu. Owned by the App.
 struct Actions {
@@ -64,6 +65,9 @@ public:
     void showStatus(const QString & message, int milliseconds = 6000);
     // Voice and speed as the settings have them.
     void syncControls();
+    // The shortcut that reads the selection, for the welcome in the empty text box; an empty
+    // sequence when there is none.
+    void setReadShortcut(const QKeySequence & shortcut);
     // How the download of the missing model is going, for the note that says none is installed;
     // empty when none is being downloaded.
     void setModelDownload(const QString & progress);
@@ -79,10 +83,12 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent * event) override;
+    bool eventFilter(QObject * watched, QEvent * event) override;
 
 private:
     std::function<bool()> notification_area_;
     void syncModelNote();
+    void syncWelcome();
 
     const Actions & actions_;
     Settings & settings_;
@@ -93,6 +99,7 @@ private:
     QPushButton * model_check_ = nullptr;
     QString model_download_progress_;
     QPlainTextEdit * editor_ = nullptr;
+    Welcome * welcome_ = nullptr;
     VoiceButton * voice_ = nullptr;
     QSlider * speed_ = nullptr;
     QLabel * speed_label_ = nullptr;

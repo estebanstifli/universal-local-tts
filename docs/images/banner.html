@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- The picture at the top of the README. scripts/make-images.py renders it, once light and once
+     with class="dark" on <html>. -->
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  :root { --bg1:#f4f8ff; --bg2:#e3edff; --ink:#14213d; --soft:#51607e; --card:#ffffff; --line:#c3cee2;
+          --edge:#d5e0f3; --mark:#ffd75e; --markline:#7a5a00; --key:#ffffff; --keyside:#c5d2ea; --blue:#1f6feb; }
+  .dark { --bg1:#111a2c; --bg2:#0b111e; --ink:#f2f6ff; --soft:#a5b4d0; --card:#1c2840; --line:#4a5b7d;
+          --edge:#2c3b59; --mark:#ffd75e; --markline:#7a5a00; --key:#293855; --keyside:#121b2e; --blue:#6aa5ff; }
+  * { box-sizing:border-box; margin:0; }
+  body { width:1280px; height:640px; overflow:hidden; background:radial-gradient(circle at 78% 58%,var(--bg2),var(--bg1) 70%);
+         color:var(--ink); font-family:"Segoe UI",system-ui,sans-serif; text-align:center; }
+  h1 { font-size:66px; font-weight:800; letter-spacing:-1.5px; padding-top:52px; line-height:1.1; }
+  h1 span { color:var(--blue); }
+  .tag { font-size:29px; color:var(--soft); font-weight:600; margin-top:8px; }
+  .steps { display:grid; grid-template-columns:330px 60px 340px 60px 350px; justify-content:center; margin-top:26px; }
+  .art { height:270px; display:flex; align-items:center; justify-content:center; }
+  .label { font-size:29px; font-weight:700; }
+  .arrow { height:270px; display:flex; align-items:center; justify-content:center; }
+  .arrow svg { width:34px; }
+  .page { width:290px; padding:28px 26px; background:var(--card); border:2px solid var(--edge); border-radius:22px;
+          box-shadow:0 14px 34px #0a1f4a22; position:relative; }
+  .page i { display:block; height:12px; border-radius:6px; background:var(--line); margin:14px 0; }
+  .page .sel { background:var(--mark); margin:0 -12px; padding:11px 12px; border-radius:8px; }
+  .page .sel i { background:var(--markline); margin:0; }
+  .page .sel i + i { margin-top:12px; }
+  .page svg { position:absolute; width:42px; right:38px; bottom:36px; }
+  .keys { gap:14px; }
+  .key { height:92px; min-width:92px; padding:0 17px; border-radius:18px; background:var(--key); border:2px solid var(--edge);
+         box-shadow:0 9px 0 var(--keyside),0 18px 26px #0a1f4a26; font-size:32px; font-weight:700; line-height:86px; }
+  .key.hit { background:#1f6feb; border-color:#1f6feb; color:#fff; box-shadow:0 4px 0 #1450b4; transform:translateY(5px); }
+  .listen img { height:256px; }
+  .listen svg { width:62px; margin-left:4px; }
+  .facts { margin-top:28px; font-size:23px; font-weight:600; color:var(--soft); }
+  .facts b { color:var(--blue); padding:0 13px; }
+</style>
+<body>
+  <h1>Universal <span>Local</span> TTS</h1>
+  <p class="tag">Natural voices for every program on your computer</p>
+  <div class="steps">
+    <div><div class="art"><div class="page">
+      <i style="width:92%"></i><i style="width:70%"></i>
+      <div class="sel"><i></i><i style="width:78%"></i></div>
+      <i style="width:88%"></i><i style="width:52%"></i>
+      <svg viewBox="0 0 24 24"><path d="M5 2l14 11.5-6.3.7 3.6 6.6-2.9 1.5-3.5-6.7L5 20z" fill="#14213d" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </div></div><p class="label">Select</p></div>
+    <div class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4l8 8-8 8"/></svg></div>
+    <div><div class="art keys"><div class="key">Ctrl</div><div class="key">Alt</div><div class="key hit">R</div></div><p class="label">Press</p></div>
+    <div class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4l8 8-8 8"/></svg></div>
+    <div><div class="art listen"><img src="../../apps/desktop/assets/mascot.png" alt="">
+      <svg viewBox="0 0 40 60" fill="none" stroke="#ff6b45" stroke-width="5" stroke-linecap="round"><path d="M6 21q7 9 0 18M17 13q13 17 0 34M28 5q20 25 0 50"/></svg>
+    </div><p class="label">Listen</p></div>
+  </div>
+  <p class="facts">Works offline<b>•</b>Private<b>•</b>30+ languages<b>•</b>Free and open source</p>
+</body>
+</html>

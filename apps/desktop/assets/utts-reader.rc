@@ -1,0 +1,2 @@
+// The icon Windows shows for the program: its file, its shortcuts and the taskbar.
+IDI_ICON1 ICON "utts-reader.ico"
