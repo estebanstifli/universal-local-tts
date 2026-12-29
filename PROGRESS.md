@@ -653,7 +653,7 @@ Written down on 27 December 2026, with the author of the project, so that none o
   task ticked, removal with the system voices registered from an account that is not an
   administrator.
 - ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0 and 0.1.1. A release is made
-  on the author's machine, where the certificate is: the steps are in the README, under
+  on the author's machine, where the certificate is: the steps are in [docs/building-windows.md](docs/building-windows.md), under
   *Signing, and making a release*.
 
 **Listening.** The author has heard it once and found it good. Still to be listened to, one by
