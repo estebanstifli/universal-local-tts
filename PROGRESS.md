@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and it is not published |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
 
 **Automated tests, latest run:**
 
@@ -457,7 +457,7 @@ the system's log and in one picture of the screen.
 | The reader | **Done in CI.** The `desktop` suite passes on the desktop of the runner: 84 test cases, 3138 assertions, with the four models and the Qt 6.8.3 of the Qt Project. Its macOS code: the system's hot keys, the selected text through the accessibility interface and through Command+C with the clipboard put back, commands from a second copy, starting with the session as a launch agent, and a floating player that does not take the keyboard |
 | The application and its disk image | **Done in CI.** [scripts/package-macos.sh](scripts/package-macos.sh) makes `Universal TTS Reader.app` (the reader, the service, `utts`, the engine library, the parts of Qt the reader loads, the licenses) and a `.dmg` of 45 MB; [tests/macos/smoke-package.sh](tests/macos/smoke-package.sh) mounts the image, copies the application out and uses it |
 | `AVSpeechSynthesisProviderAudioUnit` extension | **Done in CI.** The voices of the installed models are in the system's voice list and speak through the system's own speech: [tests/macos/smoke-voices.sh](tests/macos/smoke-voices.sh), below |
-| Signing and notarization | **Done in CI, when a run is started by hand and asked to** (`sign_macos`). On 29 December 2026 a run of CI started by hand signed the application with a Developer ID certificate and the hardened runtime, with the application group `2FPJ5WXX2G.io.github.estebanstifli.utts`, and Apple notarized the disk image, which carries the stapled answer. Gatekeeper accepts the image and the application (`spctl`: "accepted, source=Notarized Developer ID"), and the two tests of this phase pass on the signed application: the 368 voices are listed and speak through the group of the team. Every other run signs ad hoc, which names nobody. **The notarized image is not published, and nobody has downloaded one with a browser and opened it** |
+| Signing and notarization | **Done in CI, when a run is started by hand and asked to** (`sign_macos`). On 29 December 2026 a run of CI started by hand signed the application with a Developer ID certificate and the hardened runtime, with the application group `2FPJ5WXX2G.io.github.estebanstifli.utts`, and Apple notarized the disk image, which carries the stapled answer. Gatekeeper accepts the image and the application (`spctl`: "accepted, source=Notarized Developer ID"), and the two tests of this phase pass on the signed application: the 368 voices are listed and speak through the group of the team. Every other run signs ad hoc, which names nobody. The notarized image is published with release 0.1.1 as an experimental download. **Nobody has downloaded it with a browser and opened it on a Mac** |
 
 **The voices in the system.** The application carries a speech synthesis provider extension
 ([platform/macos/voices/](platform/macos/voices/src/extension.mm)), which macOS runs in a
@@ -562,7 +562,8 @@ Caveats of phase 6:
   ignored, and there are no word marks: the engine gives no timings within a sentence.
 - The wait before the first sound of a request is the service's: seconds, when the model has
   to be loaded first. It was not measured through the system's speech.
-- The disk image is not published.
+- The notarized disk image is published with release 0.1.1 as an experimental download, on 29 December 2026. It was built from a commit later
+  than the tag of that release, which the notes of the release say.
 
 ## Phase 7 — Distribution
 

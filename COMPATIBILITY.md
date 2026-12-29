@@ -124,14 +124,14 @@ library for AVX2 processors. **Not published, and installed in a container only.
 ### The macOS application
 
 Built by [scripts/package-macos.sh](scripts/package-macos.sh): `Universal TTS Reader.app` in a
-disk image, for Apple processors, macOS 13.3 and later. **Not published, and used on a CI runner
-only**; signed ad hoc, or with a Developer ID and notarized when a run of CI is asked to.
+disk image, for Apple processors, macOS 13.3 and later. **Used on a CI runner only**; published
+with release 0.1.1 as an experimental download; signed ad hoc, or with a Developer ID and notarized when a run of CI is asked to.
 
 | What | Status |
 |---|---|
 | Mount the image, drag the application out, use it | ✅ **on the `macos-15` runner** ([tests/macos/smoke-package.sh](tests/macos/smoke-package.sh)), with `ditto` for the drag: the signature verifies in the image and in the copy; `utts` starts the service that is inside the application and writes speech; the reader, opened the way the Finder opens an application, is known to the system by its identifier, shows its window (one picture was looked at) and takes commands from a second copy; `dyld` shows that the service loads the engine library, and the reader Qt and its two plugins, from the application and nothing else from outside macOS; nothing wrote into the application |
 | A copy downloaded with a browser | ⬜ Gatekeeper rejects the ad hoc signature and accepts the notarized image and its application (`spctl --assess` on the runner: "rejected", and "accepted, source=Notarized Developer ID"). The copies under test were never marked as downloaded, so the first opening by a person was not tried |
-| Signed with a Developer ID, notarized | ✅ **on the runner**, 29 December 2026, in a run of CI started by hand: signed with the hardened runtime, the image notarized by Apple and stapled, and the tests of the package and of the voices passed on it. Not published |
+| Signed with a Developer ID, notarized | ✅ **on the runner**, 29 December 2026, in a run of CI started by hand: signed with the hardened runtime, the image notarized by Apple and stapled, and the tests of the package and of the voices passed on it. That image is in release 0.1.1 |
 | The Accessibility permission, asked of a person | ⬜ the runner gives it without asking |
 | An update over an older copy | ⬜ there has been one version. An ad hoc signature differs in each build, so macOS is expected to ask for the permission again |
 | Removal | ⬜ dragging the application to the Trash leaves the user's settings and models, and the agent of the voices if they were not turned off first (see below) |
