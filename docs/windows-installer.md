@@ -35,7 +35,7 @@ by itself and can be deleted by hand.
 Without questions, for scripts:
 
 ```powershell
-.\UniversalLocalTTS-0.1.2-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
+.\UniversalLocalTTS-0.1.1-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /DIR="D:\Programs\Universal Local TTS" /MODELSDIR="E:\Speech\models" /MODELS=kokoro-82m,phonon-31m-en
 ```
 
