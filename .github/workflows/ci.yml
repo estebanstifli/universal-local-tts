@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      sign_macos:
+        description: Sign the macOS application with the Developer ID certificate and have Apple notarize its disk image
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +23,9 @@ env:
   # 0xShug0/audio.cpp at 76364fe plus eight commits that only add the Chotu-TTS community model.
   AUDIOCPP_REPOSITORY: estebanstifli/audio.cpp
   AUDIOCPP_REF: def3c5f0a9eafcb1d9d73524cc1c04b3b1cd2220
+  # The team of the Developer ID certificate the macOS application is signed with, when it is.
+  # Not a secret: every signature carries it.
+  MACOS_TEAM_ID: 2FPJ5WXX2G
 
 jobs:
   # Everything that does not need the engine library: core, IPC and REST servers, SDK, CLI,
@@ -222,10 +230,69 @@ jobs:
       # application and makes speech with it, the reader is opened the way the Finder opens an
       # application and takes commands, and every library the programs load comes from the
       # application or from macOS. The signature is ad hoc: it names no one.
+      # Only when a run is started by hand and asked to: the certificate goes into a keychain
+      # of this job, and the application is then signed with it and with the application group
+      # of its team. Nothing here prints the name on the certificate.
+      - name: The Developer ID certificate, into a keychain of this job (macOS, when asked)
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.sign_macos
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERT_P12_BASE64" ] || { echo "there is no certificate among the secrets of this repository" >&2; exit 1; }
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN" >/dev/null
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/^ *1) \([0-9A-F]\{40\}\) .*/\1/p')"
+          [ -n "$IDENTITY" ] || { echo "the keychain holds no certificate that can sign code" >&2; exit 1; }
+          echo "MACOS_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "a certificate that can sign code is in the keychain"
+
       - name: Build the application and its disk image (macOS)
         if: runner.os == 'macOS'
         id: package-macos
-        run: sh scripts/package-macos.sh --build-dir build/release
+        run: |
+          if [ -n "${MACOS_IDENTITY:-}" ]; then
+            sh scripts/package-macos.sh --build-dir build/release --identity "$MACOS_IDENTITY" --app-group "$MACOS_TEAM_ID.io.github.estebanstifli.utts"
+          else
+            sh scripts/package-macos.sh --build-dir build/release
+          fi
+
+      # Apple looks at the disk image and at everything in it, and its answer is stapled to the
+      # image, so that a Mac without a network knows it too. Then Gatekeeper is asked what it
+      # would say of the image had it been downloaded.
+      - name: Have Apple notarize the disk image (macOS, when asked)
+        if: runner.os == 'macOS' && env.MACOS_IDENTITY != ''
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          DMG="$(ls build/release/package/UniversalLocalTTS-*.dmg)"
+          KEY="$RUNNER_TEMP/notary-key.p8"
+          printf '%s\n' "$ASC_API_KEY_P8" > "$KEY"
+          xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 45m --output-format json > "$RUNNER_TEMP/notary.json" || true
+          STATUS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+          ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+          echo "Apple's answer: ${STATUS:-none}"
+          if [ "$STATUS" != Accepted ]; then
+            [ -z "$ID" ] || xcrun notarytool log "$ID" --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            rm -f "$KEY"
+            exit 1
+          fi
+          rm -f "$KEY"
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature -v "$DMG" 2>&1 | grep -v '^origin='
+          shasum -a 256 "$DMG"
 
       # The voices of the service in the system's own voice list: the application is put in
       # /Applications and opened, and from then on the system's own speech is used: say lists
@@ -248,7 +315,7 @@ jobs:
         if: runner.os == 'macOS' && always()
         uses: actions/upload-artifact@v7
         with:
-          name: macos-package
+          name: ${{ env.MACOS_IDENTITY != '' && 'macos-package-signed' || 'macos-package' }}
           path: |
             build/release/package/UniversalLocalTTS-*.dmg
             build/release/package/pictures

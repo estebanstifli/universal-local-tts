@@ -106,10 +106,11 @@ ditto "$VOLUME/$APP_NAME.app" "$APP"
 hdiutil detach "$VOLUME" >/dev/null 2>&1 || hdiutil detach "$VOLUME" -force >/dev/null 2>&1 || fail "the image does not unmount"
 MOUNTED=0
 codesign --verify --deep --strict "$APP" 2>"$WORK/codesign.log" || { cat "$WORK/codesign.log" >&2; fail "the signature does not verify after the application was copied out of the image"; }
-signature="$(codesign -dv "$APP" 2>&1 | sed -n 's/^Signature=//p; s/^Authority=//p' | head -n 1)"
+# The kind of certificate and the team, not the name of its holder.
+signature="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Signature=//p; s/^Authority=\([^:]*\): .*(\([A-Z0-9]*\))$/\1, team \2/p; s/^Authority=//p' | head -n 1)"
 pass "copied out of the image, the application still verifies (signature: ${signature:-unknown})"
 # What macOS would say of this signature had the image been downloaded: told, not judged here.
-note "Gatekeeper on this signature: $(spctl --assess --type execute -v "$APP" 2>&1 | tr '\n' ' ')"
+note "Gatekeeper on this signature: $(spctl --assess --type execute -v "$APP" 2>&1 | grep -v '^origin=' | tr '\n' ' ')"
 
 # ---- What the application says of itself, and what is in it ----------------------------------------
 version="$(plist CFBundleShortVersionString)"
