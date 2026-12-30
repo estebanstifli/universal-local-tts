@@ -7,9 +7,10 @@
 
 # Universal Local TTS
 
-**Natural, offline text-to-speech for every program on your computer.**
+**Natural, offline text-to-speech for every program on your computer, in your own voice if you like.**
 
-Select text anywhere, press a shortcut and listen. Private, free and open source.
+Select text anywhere, press a shortcut and listen. Free, private and open source: no account, no
+cloud, no Python.
 
 [![Latest release](https://img.shields.io/github/v/release/estebanstifli/universal-local-tts?color=1f6feb&label=release)](https://github.com/estebanstifli/universal-local-tts/releases/latest)
 [![CI](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml/badge.svg)](https://github.com/estebanstifli/universal-local-tts/actions/workflows/ci.yml)
@@ -18,7 +19,7 @@ Select text anywhere, press a shortcut and listen. Private, free and open source
 <br>
 [![Windows: installer](https://img.shields.io/badge/Windows-installer-0078D4)](#install-on-windows)
 [![Linux: from source](https://img.shields.io/badge/Linux-from%20source-E95420)](docs/linux.md)
-[![macOS: from source](https://img.shields.io/badge/macOS-from%20source-555555)](docs/macos.md)
+[![macOS: disk image, experimental](https://img.shields.io/badge/macOS-disk%20image%20(experimental)-555555)](docs/macos.md)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)](docs/building-windows.md)
 [![API: OpenAI-compatible](https://img.shields.io/badge/API-OpenAI--compatible-412991)](docs/api/README.md)
 
@@ -36,43 +37,123 @@ Select text anywhere, press a shortcut and listen. Private, free and open source
 
 ---
 
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Free and open source**<br>
+No account, no subscription and no limit on how much you read.
+
+</td>
+<td width="50%" valign="top">
+
+**Private and offline**<br>
+Your text never leaves your computer. No telemetry, and no network needed once a voice is installed.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Reads any selected text**<br>
+Select text in any program, press **Ctrl+Alt+R** and listen.
+
+</td>
+<td valign="top">
+
+**Clones your voice**<br>
+Record ten seconds at the microphone, trim them on the waveform, and the program reads with your voice.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**More than 200 TTS models**<br>
+One list with a search box. A click downloads a model, and it is tried on your computer by itself.
+
+</td>
+<td valign="top">
+
+**Native C++, no Python**<br>
+Nothing to set up: no environments and no packages. It runs on the processor, and on a graphics card if you have one.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Installed in a minute**<br>
+A signed installer of 48 MB that asks for no administrator rights.
+
+</td>
+<td valign="top">
+
+**Works with your tools**<br>
+An OpenAI-compatible local API, a command line, a C/C++ SDK and Windows system voices.
+
+</td>
+</tr>
+</table>
+
 Universal Local TTS runs neural text-to-speech (TTS) models such as Kokoro on your own computer
 and shares them with all your programs: a read-aloud app for selected text, a command line, an
 OpenAI-compatible local speech API, a C/C++ SDK and Windows SAPI 5 system voices. It is built on
 [audio.cpp](https://github.com/0xShug0/audio.cpp).
 
-There are no accounts and no telemetry, and your text is not sent anywhere. Once a voice model is
-installed, it works offline.
-
 ## Features
 
-- **Reads any selected text.** Press **Ctrl+Alt+R** in any application. A small floating player
-  follows the reading sentence by sentence.
-- **Saves audio.** Turn text, the clipboard or a text file into MP3 or WAV.
-- **Reads with your own voice.** From version 0.1.2, record ten seconds of your voice in the
-  reader, or add a recording, and the models that copy a voice read with it.
-  [With permission, and saying that it is artificial](#artificial-speech-and-copied-voices).
-- **Many voices and languages.** Four models that this project has tried, including one that
-  speaks 31 languages. From version 0.1.2 the list also has every other model its engine can
-  speak with, more than two hundred, as their makers describe them: each is tried on your
-  computer after its download, and some speak with the voice of a recording.
-- **No graphics card needed.** The four models are small enough for a CPU. From version 0.1.2 a
-  graphics card of any maker can be used through Vulkan, as an option; it has been tried on one
-  NVIDIA card. NVIDIA CUDA is available when you
+- **Free and open source.** The code is under the Apache License 2.0. There are no accounts, no
+  subscription and no limit on how much you read or save.
+- **Private and offline.** The speech is made on your computer: there is no telemetry, and your
+  text is not sent anywhere. Once a voice model is installed, it works without a network.
+- **Reads any selected text.** Press **Ctrl+Alt+R** in any program where text can be selected. A
+  small floating player follows the reading sentence by sentence.
+- **Reads with your own voice.** Record some ten seconds of your voice in the reader, or add a
+  recording. The sound is drawn as a wave with a box around the part that is kept: drag its
+  edges to leave out noise or silence, listen, and save. The models that copy a voice then read
+  with it. [With permission, and saying that it is artificial](#artificial-speech-and-copied-voices).
+- **More than 200 TTS models.** *Tools > Models* lists every model the engine can speak with,
+  with a search box. A click downloads one, and the program then tries it on your computer and
+  says whether it works there, with which voices and in which languages. Four of them were
+  tried by this project ([below](#voices-and-models)); the others are listed as their makers
+  describe them, each with its license.
+- **Many voices and languages.** Kokoro, the default, has 49 voices in 7 languages; Supertonic
+  speaks 31 languages with each of its voices.
+- **No graphics card needed.** The four models are small enough for a processor. A graphics card
+  of any maker can be used through Vulkan, as an option; it has been tried on one NVIDIA card.
+  NVIDIA CUDA is available when you
   [build from source](docs/building-windows.md#on-an-nvidia-graphics-card-with-cuda).
 - **Starts speaking early.** Audio is streamed: the first sound comes in 1.2 to 1.5 s on a
   Ryzen 9 3900XT, while the rest is still being synthesized.
+- **Native C++, no Python.** The programs and the engine are compiled code. There is no Python,
+  no environment to prepare and no package to install: the installer is 48 MB, and the models
+  are downloaded when you choose them.
+- **Installed in a minute.** A [signed installer for Windows](#install-on-windows) that does not
+  need administrator rights: press *Next* and start reading.
+- **Saves audio.** Turn text, the clipboard or a text file into MP3 or WAV.
+- **Works with your tools.** OpenAI-compatible REST API, command line, native SDK and
+  [Windows system voices](docs/system-voices.md), for the programs that speak through the system.
 - **Light when idle.** One background service shares the model among all programs, and unloads it
   after a while without use.
-- **Works with your tools.** OpenAI-compatible REST API, command line, native SDK and
-  [Windows system voices](docs/system-voices.md).
+- **Careful with artificial speech.** A voice is saved only after you confirm that it is yours to
+  copy, and the audio files the programs save say, in a mark that other programs read, that the
+  speech was generated by AI.
 - **Checked downloads.** Models come from Hugging Face, can be paused and continued, and are
   verified with SHA-256. Keep them [in any folder or drive](docs/configuration.md#where-the-models-are-kept).
 
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/record-a-voice-dark.png">
+  <img src="docs/images/record-a-voice-light.png" width="460" alt="The window that records a voice: a text to read aloud, the recording drawn as a wave with a box around the part that is kept, and a box to tick that the voice may be copied.">
+</picture>
+<br>
+<sub>Recording a voice: the box over the wave is dragged to leave out noise or silence.</sub>
+</div>
+
 ## Install on Windows
 
-1. **Download** `UniversalLocalTTS-<version>-windows-x64-setup.exe` (36 MB; 48 MB from version
-   0.1.2) from the [latest release](https://github.com/estebanstifli/universal-local-tts/releases/latest).
+1. **Download** `UniversalLocalTTS-<version>-windows-x64-setup.exe` (48 MB) from the [latest release](https://github.com/estebanstifli/universal-local-tts/releases/latest).
 2. **Run it.** It does not need administrator rights.
 3. **Press *Next*** through its pages. The Kokoro voices are already ticked: 190 MB, 49 voices in
    7 languages.
@@ -81,7 +162,7 @@ installed, it works offline.
 Now select some text in any application and press **Ctrl+Alt+R**.
 
 **Requirements:** 64-bit Windows 10 (version 1809 or later), a processor with AVX2 (Intel Core
-since 2013, any AMD Ryzen) and 75 MB for the program (160 MB from version 0.1.2), besides the
+since 2013, any AMD Ryzen) and 160 MB for the program, besides the
 models. It has not been tried on Windows 11 yet.
 
 <details>
@@ -125,6 +206,7 @@ The reader lives in the notification area, next to the clock. From its window yo
 - choose a voice with the *Voice* button: search by name, language or model, and listen before
   choosing;
 - download more voices in *Tools > Models* (Ctrl+M);
+- record your own voice, or add a recording of it, in *Tools > Recorded voices*;
 - change the speed, the shortcuts and the rest in *Settings*.
 
 More in [The reader](docs/reader.md), including how it reads the selection and what it keeps in
@@ -154,6 +236,12 @@ In the folder of the program:
 
 ¹ Times faster than real time on a Ryzen 9 3900XT, CPU only, 8 threads. This is speed, not sound
 quality. See the [benchmarks](BENCHMARKS.md).
+
+These four are the models this project has tried. *Tools > Models* lists more than two hundred
+others, every one the engine can speak with, as their makers describe them: among them the ones
+that read with a recorded voice, such as XTTS-v2, ZipVoice, ZONOS and MOSS-TTS-Nano. What has
+been seen of each is in [COMPATIBILITY.md](COMPATIBILITY.md#models), and its license in
+[LICENSES.md](LICENSES.md).
 
 ## Use it from your own programs
 
@@ -189,11 +277,12 @@ The API listens only on your own computer by default, and rejects requests forge
 
 ## Platform status
 
-The project is young (0.1.x), and only Windows has published downloads.
+The project is young (0.1.x). Windows has a signed installer; macOS has a disk image that is
+marked experimental; on Linux it is built from source.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| **How to get it** | [Signed installer](https://github.com/estebanstifli/universal-local-tts/releases/latest) | [Build from source](docs/linux.md) (Debian package) | [Build from source](docs/macos.md) (disk image) |
+| **How to get it** | [Signed installer](https://github.com/estebanstifli/universal-local-tts/releases/latest) | [Build from source](docs/linux.md) (Debian package) | [Disk image](https://github.com/estebanstifli/universal-local-tts/releases/latest), experimental, or [build from source](docs/macos.md) |
 | **Service, command line, API, reader** | ✅ | 🧪 | 🧪 |
 | **System voices** | ✅ SAPI 5 | 🧪 Speech Dispatcher | 🧪 System voice list |
 | **Tested on** | Windows 10, by its author and by scripts | Ubuntu 24.04, in a container only | macOS 15 on Apple silicon, on a CI runner only |
