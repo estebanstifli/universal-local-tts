@@ -129,6 +129,12 @@ EXTENSION="$APP/Contents/PlugIns/UniversalTTSVoices.appex"
 extension_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$EXTENSION/Contents/Info.plist"; }
 [ "$(extension_plist CFBundleIdentifier)" = "$identifier.voices" ] || fail "the extension is not named after the application: $(extension_plist CFBundleIdentifier)"
 [ "$(extension_plist NSExtension:NSExtensionPointIdentifier)" = com.apple.AudioUnit ] || fail "the extension does not say it is an audio unit"
+# The reader may record a voice: macOS asks the person with the words of its Info.plist, and
+# lets a hardened program hear the microphone only with this entitlement.
+/usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist" >/dev/null 2>&1 ||
+    fail "the application does not say what it uses the microphone for"
+codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q "com.apple.security.device.audio-input" ||
+    fail "the application is signed without the microphone entitlement"
 codesign -d --entitlements - --xml "$EXTENSION" >"$WORK/entitlements.plist" 2>/dev/null || fail "the extension is not signed"
 entitlement() { /usr/libexec/PlistBuddy -c "Print :$1" "$WORK/entitlements.plist" 2>/dev/null; }
 [ "$(entitlement com.apple.security.app-sandbox)" = true ] || fail "the extension is not signed into a sandbox"

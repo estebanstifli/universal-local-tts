@@ -24,25 +24,31 @@ struct EngineModelSpec {
 };
 
 struct EngineSessionSpec {
+    // What the session is for: "tts", or "clon" for a family that only speaks with the voice of
+    // a recording under that name.
+    std::string task = "tts";
     std::string backend = "cpu";  // cpu, cuda, vulkan, metal, hip, best
     int device = 0;
     int threads = 4;
     std::map<std::string, std::string> session_options;  // audio.cpp --session-option
 };
 
-struct EngineRequest {
-    std::string text;
-    std::string voice;     // engine-native voice id; empty uses the model default
-    std::string language;  // engine-native language code; empty lets the model decide
-    float speed = 1.0f;
-    std::optional<int64_t> seed;
-    std::map<std::string, std::string> options;  // audio.cpp --request-option
-};
-
 struct EngineAudio {
     std::vector<float> samples;  // interleaved
     int sample_rate = 0;
     int channels = 1;
+};
+
+struct EngineRequest {
+    std::string text;
+    std::string voice;     // engine-native voice id; empty uses the model default
+    // A recording of the voice to speak with, for the models that clone one. What is said in it
+    // goes in `options`, under the name the engine has for it ("reference_text").
+    std::shared_ptr<const EngineAudio> voice_audio;
+    std::string language;  // engine-native language code; empty lets the model decide
+    float speed = 1.0f;
+    std::optional<int64_t> seed;
+    std::map<std::string, std::string> options;  // audio.cpp --request-option
 };
 
 class IEngineSession {
@@ -61,6 +67,10 @@ public:
     virtual ~IEngineModel() = default;
     virtual std::string family() const = 0;
     virtual std::vector<std::string> languages() const = 0;
+    // Whether the model does a task ("tts", "clon") one request at a time.
+    virtual bool supports(const std::string & task) const { return task == "tts"; }
+    // Whether a request may carry a recording of the voice to speak with.
+    virtual bool takes_voice_audio() const { return false; }
     virtual std::unique_ptr<IEngineSession> create_session(const EngineSessionSpec & spec) = 0;
 };
 

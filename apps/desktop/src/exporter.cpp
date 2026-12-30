@@ -13,6 +13,7 @@
 #include "utts.hpp"
 #include "utts/core/audio/mp3.h"
 #include "utts/core/audio/pcm.h"
+#include "utts/core/audio/provenance.h"
 
 namespace utts::reader {
 
@@ -65,6 +66,14 @@ void Exporter::start(const ReadRequest & request, const QString & path) {
                 }
             };
 
+            // Every file says, in a mark that programs read, that a machine made the speech in
+            // it (see provenance.h). The model that spoke is known when the speech is over: a
+            // WAV file takes the mark at its end, and an MP3 file leaves room for it at its start.
+            audio::SyntheticMark mark;
+            mark.software = "Universal Local TTS " UTTS_VERSION_STRING;
+            constexpr std::size_t kLongestModelName = 96;
+            const std::size_t tag_size = audio::mp3_synthetic_tag(mark).size() + 2 * kLongestModelName + 64;
+
             AudioFormat format;
             std::uint64_t data_bytes = 0;  // of sound, before any encoding
             sdk::Callbacks callbacks;
@@ -73,6 +82,8 @@ void Exporter::start(const ReadRequest & request, const QString & path) {
                 format.channels = channels;
                 if (mp3) {
                     encoder = std::make_unique<audio::Mp3Encoder>(sample_rate, channels);
+                    const std::vector<uint8_t> tag = audio::mp3_synthetic_tag(mark, tag_size);
+                    write(tag.data(), tag.size());
                     return;
                 }
                 // The sizes are not known yet; the header is written again at the end.
@@ -105,12 +116,23 @@ void Exporter::start(const ReadRequest & request, const QString & path) {
                 encoded.clear();
                 encoder->finish(encoded);
                 write(encoded.data(), encoded.size());
+                // The tag again, in the room it left, with the model that spoke.
+                mark.model = stats.model.substr(0, kLongestModelName);
+                const std::vector<uint8_t> tag = audio::mp3_synthetic_tag(mark, tag_size);
+                if (!tag.empty() && (!file.seek(0) || file.write(reinterpret_cast<const char *>(tag.data()), static_cast<qint64>(tag.size())) !=
+                                                          static_cast<qint64>(tag.size()))) {
+                    throw std::runtime_error(file.errorString().toStdString());
+                }
                 if (!file.flush()) throw std::runtime_error(file.errorString().toStdString());
                 ok = true;
-            } else if (data_bytes > std::numeric_limits<std::uint32_t>::max() - 64) {
+            } else if (data_bytes > std::numeric_limits<std::uint32_t>::max() - 65536) {
                 error = tr("The audio is too long for a WAV file; save it as MP3.");
             } else {
-                const std::vector<uint8_t> header = audio::make_wav_header(format, static_cast<std::uint32_t>(data_bytes));
+                mark.model = stats.model;
+                const std::vector<uint8_t> chunks = audio::wav_synthetic_chunks(mark);
+                write(chunks.data(), chunks.size());
+                const std::vector<uint8_t> header =
+                    audio::make_wav_header(format, static_cast<std::uint32_t>(data_bytes), static_cast<std::uint32_t>(chunks.size()));
                 if (!file.seek(0) ||
                     file.write(reinterpret_cast<const char *>(header.data()), static_cast<qint64>(header.size())) !=
                         static_cast<qint64>(header.size()) ||

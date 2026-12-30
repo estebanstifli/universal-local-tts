@@ -118,14 +118,14 @@ void put_u32(std::vector<uint8_t> & out, size_t pos, uint32_t value) {
 
 }  // namespace
 
-std::vector<uint8_t> make_wav_header(const AudioFormat & format, uint32_t data_bytes) {
+std::vector<uint8_t> make_wav_header(const AudioFormat & format, uint32_t data_bytes, uint32_t trailing_bytes) {
     std::vector<uint8_t> header(44);
     const uint16_t channels = static_cast<uint16_t>(std::max(format.channels, 1));
     const uint32_t rate = static_cast<uint32_t>(format.sample_rate);
     const uint16_t block_align = static_cast<uint16_t>(channels * 2);
     const bool unknown = data_bytes == std::numeric_limits<uint32_t>::max();
     std::memcpy(header.data(), "RIFF", 4);
-    put_u32(header, 4, unknown ? data_bytes : data_bytes + 36);
+    put_u32(header, 4, unknown ? data_bytes : data_bytes + 36 + trailing_bytes);
     std::memcpy(header.data() + 8, "WAVEfmt ", 8);
     put_u32(header, 16, 16);
     put_u16(header, 20, 1);  // PCM
@@ -158,6 +158,97 @@ void write_wav_file(const std::filesystem::path & path, const AudioFormat & form
     if (!file) throw Error(ErrorCode::IoError, "cannot open " + path.string() + " for writing");
     file.write(reinterpret_cast<const char *>(wav.data()), static_cast<std::streamsize>(wav.size()));
     if (!file) throw Error(ErrorCode::IoError, "failed to write " + path.string());
+}
+
+WavAudio read_wav_file(const std::filesystem::path & path, double max_seconds) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw Error(ErrorCode::IoError, "cannot open " + path.string());
+    const auto bad = [&](const char * why) { return Error(ErrorCode::InvalidArgument, path.filename().string() + ": " + why); };
+    const auto read = [&](void * into, size_t bytes) {
+        file.read(static_cast<char *>(into), static_cast<std::streamsize>(bytes));
+        return static_cast<size_t>(file.gcount()) == bytes;
+    };
+    const auto u16 = [](const uint8_t * at) { return static_cast<uint16_t>(at[0] | (at[1] << 8)); };
+    const auto u32 = [](const uint8_t * at) {
+        return static_cast<uint32_t>(at[0]) | (static_cast<uint32_t>(at[1]) << 8) | (static_cast<uint32_t>(at[2]) << 16) |
+               (static_cast<uint32_t>(at[3]) << 24);
+    };
+    uint8_t riff[12];
+    if (!read(riff, sizeof(riff)) || std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0) {
+        throw bad("not a WAV file");
+    }
+    WavAudio audio;
+    uint16_t format = 0;
+    uint16_t bits = 0;
+    bool described = false;
+    for (;;) {
+        uint8_t chunk[8];
+        if (!read(chunk, sizeof(chunk))) throw bad("the WAV file has no audio in it");
+        const uint32_t size = u32(chunk + 4);
+        if (std::memcmp(chunk, "fmt ", 4) == 0) {
+            uint8_t fmt[40] = {};
+            const size_t take = std::min<size_t>(size, sizeof(fmt));
+            if (take < 16 || !read(fmt, take)) throw bad("the WAV header is cut short");
+            format = u16(fmt);
+            audio.channels = u16(fmt + 2);
+            audio.sample_rate = static_cast<int>(u32(fmt + 4));
+            bits = u16(fmt + 14);
+            // "Extensible": the real format is the first two bytes of the sub-format.
+            if (format == 0xFFFE && take >= 26) format = u16(fmt + 24);
+            file.seekg(static_cast<std::streamoff>(size - take + (size & 1)), std::ios::cur);
+            described = true;
+        } else if (std::memcmp(chunk, "data", 4) == 0) {
+            if (!described) throw bad("the WAV file describes its audio after it");
+            const bool pcm = format == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32);
+            const bool floating = format == 3 && bits == 32;
+            if ((!pcm && !floating) || audio.channels < 1 || audio.channels > 8 || audio.sample_rate < 4000 ||
+                audio.sample_rate > 384000) {
+                throw bad("only uncompressed WAV audio can be read");
+            }
+            const size_t width = bits / 8u;
+            const double limit = max_seconds * audio.sample_rate * audio.channels * static_cast<double>(width);
+            std::vector<uint8_t> bytes;
+            // A stream of unknown length says 0xFFFFFFFF: what is there is read.
+            constexpr size_t kBlock = 1u << 16;
+            uint64_t left = size;
+            while (left > 0) {
+                const size_t want = static_cast<size_t>(std::min<uint64_t>(left, kBlock));
+                const size_t before = bytes.size();
+                bytes.resize(before + want);
+                file.read(reinterpret_cast<char *>(bytes.data() + before), static_cast<std::streamsize>(want));
+                const size_t got = static_cast<size_t>(file.gcount());
+                bytes.resize(before + got);
+                if (static_cast<double>(bytes.size()) > limit) throw bad("the recording is too long");
+                if (got < want) break;
+                left -= got;
+            }
+            const size_t count = bytes.size() / width;
+            audio.samples.resize(count - count % static_cast<size_t>(audio.channels));
+            for (size_t i = 0; i < audio.samples.size(); ++i) {
+                const uint8_t * at = bytes.data() + i * width;
+                float value = 0;
+                if (floating) {
+                    std::memcpy(&value, at, 4);
+                } else if (bits == 8) {
+                    value = (static_cast<float>(at[0]) - 128.0f) / 128.0f;
+                } else if (bits == 16) {
+                    value = static_cast<float>(static_cast<int16_t>(u16(at))) / 32768.0f;
+                } else if (bits == 24) {
+                    const int32_t wide = static_cast<int32_t>((static_cast<uint32_t>(at[0]) << 8) | (static_cast<uint32_t>(at[1]) << 16) |
+                                                              (static_cast<uint32_t>(at[2]) << 24));
+                    value = static_cast<float>(wide >> 8) / 8388608.0f;
+                } else {
+                    value = static_cast<float>(static_cast<double>(static_cast<int32_t>(u32(at))) / 2147483648.0);
+                }
+                audio.samples[i] = value == value ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
+            }
+            if (audio.samples.empty()) throw bad("the WAV file has no audio in it");
+            return audio;
+        } else {
+            file.seekg(static_cast<std::streamoff>(size + (size & 1)), std::ios::cur);
+            if (!file) throw bad("the WAV file has no audio in it");
+        }
+    }
 }
 
 double frames_to_ms(uint64_t frames, int sample_rate) noexcept {

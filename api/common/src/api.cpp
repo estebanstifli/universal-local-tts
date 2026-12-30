@@ -137,6 +137,8 @@ json Api::call(const std::string & method, const json & params) {
     if (method == "downloads") return downloads();
     if (method == "cancel_download") return cancel_download(string_field(args, "model"));
     if (method == "remove") return remove(string_field(args, "model"));
+    if (method == "prepare") return prepare(string_field(args, "model"));
+    if (method == "recordings") return recordings();
     if (method == "config") return config();
     if (method == "set_config") return set_config(args);
     throw Error(ErrorCode::NotFound, "unknown method '" + method + "'");
@@ -162,6 +164,55 @@ json Api::status() {
     return result;
 }
 
+namespace {
+
+json preparation_json(const Preparation & found) {
+    json result = {{"state", to_string(found.state)}};
+    if (found.state == Preparation::State::Failed) result["error"] = found.error;
+    if (found.state == Preparation::State::Ready || found.state == Preparation::State::Failed) {
+        result["backend"] = found.state == Preparation::State::Ready ? found.backend : found.asked_backend;
+        result["at"] = found.at;
+    }
+    if (found.state == Preparation::State::Ready) {
+        result["own_voices"] = found.voice_mode;
+        result["recorded_voices"] = found.reference;
+        result["sample_rate"] = found.sample_rate;
+        result["channels"] = found.channels;
+        result["load_ms"] = round1(found.load_ms);
+        result["first_sentence_ms"] = round1(found.synth_ms);
+        result["first_sentence_audio_ms"] = round1(found.audio_ms);
+        // The model stopped before the end of that sentence: it may cut what it reads.
+        result["cut_short"] = found.cut_short;
+    }
+    return result;
+}
+
+}  // namespace
+
+json Api::engine_backends() const {
+    json backends = json::array({"cpu"});
+    if (!engine_build_.is_object()) return backends;
+    const std::string built = engine_build_.value("backend", "cpu");
+    if (built == "cpu") return backends;
+    if (engine_build_.value("plugins", false)) {
+        // The backend is a library of its own beside the engine's, which looks for it when it
+        // starts: a copy of the program without that file runs on the processor alone.
+        bool there = false;
+        const std::filesystem::path program = platform::executable_dir();
+        for (const std::filesystem::path & folder : {program, program.parent_path() / "lib", program.parent_path() / "Frameworks"}) {
+            for (const char * name : {"ggml-{}.dll", "libggml-{}.so", "libggml-{}.dylib"}) {
+                std::string file(name);
+                file.replace(file.find("{}"), 2, built);
+                std::error_code ec;
+                there = there || std::filesystem::exists(folder / file, ec);
+            }
+        }
+        if (!there) return backends;
+    }
+    backends.push_back(built);
+    return backends;
+}
+
 json Api::models() {
     std::set<std::string> loaded;
     for (const LoadedModelStatus & model : service_.loaded_models()) loaded.insert(model.id);
@@ -177,14 +228,19 @@ json Api::models() {
             {"tier", model->tier},
             {"precision", model->precision},
             {"verified", model->verified},
+            // How far along audio.cpp says the family is, for the models nobody here has tried.
+            {"status", model->status},
             {"installed", model->installed},
+            {"preparation", preparation_json(model->preparation)},
             {"loaded", loaded.count(model->id) > 0},
             {"default", model->id == default_model},
             {"license", license_json(model->license)},
-            {"sample_rate", model->sample_rate},
+            {"sample_rate", model->output_sample_rate()},  // 0: not known until the model is prepared
             {"languages", model->languages},
             {"backends", model->backends},
-            {"capabilities", {{"streaming", model->streaming}, {"voice_cloning", model->voice_cloning}}},
+            {"capabilities", {{"streaming", model->streaming},
+                              {"voice_cloning", model->voice_cloning},
+                              {"reference_text", model->reference_text}}},
             {"download_bytes", model->download_bytes},
             // Where a download comes from, to show before asking for one.
             {"source", model->repo.empty() ? std::string() : download_base + "/" + model->repo},
@@ -223,6 +279,8 @@ json Api::voices(const std::string & model_filter, const std::string & language_
                 {"name", voice.name},
                 {"language", voice.language},
                 {"gender", voice.gender},
+                // The voice of a recording of the voice store, which the model clones.
+                {"recorded", !voice.reference_audio.empty()},
                 {"default", voice.id == model->default_voice},
                 {"installed", model->installed},
             });
@@ -257,11 +315,6 @@ json Api::devices() {
     const ServiceConfig & config = service_.config();
     // audio.cpp has no device enumeration. What can be reported truthfully: the backend the engine
     // library was compiled with, the GPUs the operating system sees, and what is in use.
-    json engine_backends = json::array({"cpu"});
-    if (engine_build_.is_object()) {
-        const std::string built = engine_build_.value("backend", "cpu");
-        if (built != "cpu") engine_backends.push_back(built);
-    }
     json gpus = json::array();
     for (const platform::GpuInfo & gpu : platform::enumerate_gpus()) {
         if (gpu.software) continue;
@@ -277,7 +330,7 @@ json Api::devices() {
     return {
         {"engine", {{"name", service_.engine().name()},
                     {"version", service_.engine().version()},
-                    {"backends", engine_backends},
+                    {"backends", engine_backends()},
                     {"families", service_.engine().families()},
                     {"build", engine_build_.is_object() ? engine_build_ : json::object()}}},
         {"configured", {{"backend", config.backend}, {"device", config.device}, {"threads", config.effective_threads()}}},
@@ -363,10 +416,33 @@ json Api::cancel(const json & params) {
 }
 
 json Api::refresh() {
+    // The voice store too: recordings come and go as files, like models put there by hand.
+    const size_t recordings = service_.refresh_voices();
     service_.catalog().refresh();
     size_t installed = 0;
     for (const auto & model : service_.catalog().models()) installed += model->installed ? 1 : 0;
-    return {{"installed", installed}};
+    return {{"installed", installed}, {"recordings", recordings}};
+}
+
+json Api::prepare(const std::string & model) {
+    const std::string id = service_.catalog().named_model(model)->id;
+    service_.prepare_model(id);
+    return {{"model", id}, {"preparation", preparation_json(service_.catalog().find_model(id)->preparation)}};
+}
+
+json Api::recordings() {
+    const ServiceConfig settings = service_.config();
+    json list = json::array();
+    for (const ReferenceVoice & voice : service_.catalog().reference_voices()) {
+        list.push_back({{"id", voice.id},
+                        {"name", voice.name},
+                        {"language", voice.language},
+                        {"gender", voice.gender},
+                        {"has_text", !voice.text.empty()},
+                        {"shipped", voice.shipped}});
+    }
+    // Where a recording of one's own goes: "<name>.wav", and its words in "prompt_text".
+    return {{"recordings", list}, {"folder", platform::utf8_from_path(settings.voices_dir)}};
 }
 
 json to_json(const DownloadStatus & status) {
@@ -383,11 +459,6 @@ json to_json(const DownloadStatus & status) {
 
 json Api::config() {
     const ServiceConfig settings = service_.config();
-    json engine_backends = json::array({"cpu"});
-    if (engine_build_.is_object()) {
-        const std::string built = engine_build_.value("backend", "cpu");
-        if (built != "cpu") engine_backends.push_back(built);
-    }
     json model_dirs = json::array();
     for (const auto & dir : settings.model_dirs) model_dirs.push_back(platform::utf8_from_path(dir));
     return {
@@ -404,7 +475,7 @@ json Api::config() {
         {"min_free_memory_mb", settings.min_free_memory_mb},
         // What `backend` may be set to, and which of those the engine library was built with.
         {"backends", known_backends()},
-        {"engine_backends", engine_backends},
+        {"engine_backends", engine_backends()},
         // Where changes are kept. Empty: they last until the service stops.
         {"file", platform::utf8_from_path(settings.file)},
     };

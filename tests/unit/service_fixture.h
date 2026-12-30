@@ -36,12 +36,18 @@ struct Fixture {
 
     // more_models: further entries for the catalog, as JSON text that starts with a comma; their
     // entry files are created when they are named in more_files.
+    // auto_prepare: whether a model is prepared when its download ends, as the service does it.
+    // Off unless a test is about that: preparing a model loads it and has it speak, which the
+    // tests that count loads and requests would have to count too.
     explicit Fixture(ServiceConfig config = {}, const std::string & more_models = {},
-                     const std::vector<std::string> & more_files = {}) {
+                     const std::vector<std::string> & more_files = {}, bool auto_prepare = false) {
         root = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
         std::filesystem::create_directories(root);
         for (const char * name : {"alpha.bin", "beta.bin"}) std::ofstream(root / name) << "weights";
-        for (const std::string & name : more_files) std::ofstream(root / name) << "weights";
+        for (const std::string & name : more_files) {
+            std::filesystem::create_directories((root / name).parent_path());
+            std::ofstream(root / name) << "weights";
+        }
         Sha256 ghost_digest;
         ghost_digest.update(kGhostWeights, std::char_traits<char>::length(kGhostWeights));
         catalog = Catalog::from_text(std::string(R"({
@@ -69,6 +75,7 @@ struct Fixture {
         config.first_chunk_chars = 40;
         config.min_free_memory_mb = 0;  // the fake models need no memory
         config.download_base_url = "https://models.test";
+        config.auto_prepare = auto_prepare;
         downloads->files[kGhostUrl] = kGhostWeights;
         service = std::make_unique<TtsService>(std::make_unique<FakeEngine>(state), catalog, config,
                                                std::make_unique<FakeFetcher>(downloads));

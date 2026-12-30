@@ -1,6 +1,7 @@
 #include "voices.h"
 
 #include <QDir>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -66,6 +67,13 @@ void VoiceCatalog::refresh() {
         } catch (const std::exception & e) {
             error = QString::fromUtf8(e.what());
         }
+        // The same id in two models (a recorded voice, in every model that clones) would be one
+        // voice to the service: each is asked for with its model.
+        QHash<QString, int> times;
+        for (const VoiceInfo & voice : voices) ++times[voice.id];
+        for (VoiceInfo & voice : voices) {
+            if (times.value(voice.id) > 1) voice.id = voice.model + QLatin1Char('/') + voice.id;
+        }
         std::sort(voices.begin(), voices.end(), [](const VoiceInfo & a, const VoiceInfo & b) {
             const int by_language = languageName(a.language).localeAwareCompare(languageName(b.language));
             if (by_language != 0) return by_language < 0;
@@ -94,7 +102,22 @@ const VoiceInfo * VoiceCatalog::find(const QString & id) const {
     for (const VoiceInfo & voice : voices_) {
         if (voice.id == id) return &voice;
     }
+    // A voice chosen when one model had it, and now one of several: the service still reads
+    // with the first model that has it, and the name of that one is shown.
+    if (id.isEmpty() || id.contains(QLatin1Char('/'))) return nullptr;
+    const QString ending = QLatin1Char('/') + id;
+    for (const VoiceInfo & voice : voices_) {
+        if (voice.id.endsWith(ending) && voice.id == voice.model + ending) return &voice;
+    }
     return nullptr;
+}
+
+QString VoiceCatalog::idOf(const QString & model, const QString & voice) const {
+    const QString pinned = model + QLatin1Char('/') + voice;
+    for (const VoiceInfo & listed : voices_) {
+        if (listed.model == model && (listed.id == voice || listed.id == pinned)) return listed.id;
+    }
+    return pinned;
 }
 
 QString VoiceCatalog::displayName(const QString & id) const {

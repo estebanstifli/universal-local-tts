@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "utts/core/audio/pcm.h"
+#include "utts/core/audio/provenance.h"
 #include "utts/core/platform/platform.h"
 
 using namespace utts;
@@ -168,6 +169,63 @@ TEST_CASE("WAV header and file") {
     audio::write_wav_file(path, format, samples);
     CHECK(std::filesystem::file_size(path) == wav.size());
     std::filesystem::remove(path);
+}
+
+TEST_CASE("a WAV file says that a machine made its speech, and is still the same sound") {
+    const AudioFormat format{24000, 1};
+    std::vector<int16_t> samples;
+    for (int i = 0; i < 2400; ++i) samples.push_back(static_cast<int16_t>(i * 7 - 8000));
+    audio::SyntheticMark mark;
+    mark.software = "Universal Local TTS 9.9";
+    mark.model = "some-model <&> \"quoted\"";
+    const std::vector<uint8_t> chunks = audio::wav_synthetic_chunks(mark);
+    CHECK(chunks.size() % 2 == 0);  // chunks start on even bytes
+
+    const uint32_t data_bytes = static_cast<uint32_t>(samples.size() * 2);
+    std::vector<uint8_t> wav = audio::make_wav_header(format, data_bytes, static_cast<uint32_t>(chunks.size()));
+    const auto * raw = reinterpret_cast<const uint8_t *>(samples.data());
+    wav.insert(wav.end(), raw, raw + data_bytes);
+    wav.insert(wav.end(), chunks.begin(), chunks.end());
+    // The file is as long as it says, and its samples as many as before.
+    CHECK(u32_at(wav, 4) == wav.size() - 8);
+    CHECK(u32_at(wav, 40) == data_bytes);
+    CHECK(audio::has_synthetic_mark(wav));
+    CHECK_FALSE(audio::has_synthetic_mark(audio::make_wav(format, samples)));
+
+    // Chunk by chunk, as a program that reads the file walks it: the format, the samples, the
+    // list of the file's own tags, and the XMP packet.
+    std::vector<std::string> names;
+    std::string info, xmp;
+    for (size_t at = 12; at + 8 <= wav.size();) {
+        const std::string name(wav.begin() + static_cast<std::ptrdiff_t>(at), wav.begin() + static_cast<std::ptrdiff_t>(at + 4));
+        const uint32_t size = u32_at(wav, at + 4);
+        REQUIRE(at + 8 + size <= wav.size());
+        const std::string body(wav.begin() + static_cast<std::ptrdiff_t>(at + 8), wav.begin() + static_cast<std::ptrdiff_t>(at + 8 + size));
+        if (name == "LIST") info = body;
+        if (name == "_PMX") xmp = body;
+        names.push_back(name);
+        at += 8 + size + (size & 1);
+    }
+    CHECK(names == std::vector<std::string>{"fmt ", "data", "LIST", "_PMX"});
+    CHECK(info.rfind("INFOICMT", 0) == 0);
+    CHECK(info.find("AI-generated: synthetic speech made by a text-to-speech model (some-model <&> \"quoted\")") != std::string::npos);
+    CHECK(info.find("ISFT") != std::string::npos);
+    CHECK(info.find("Universal Local TTS 9.9") != std::string::npos);
+    CHECK(xmp.rfind("<?xpacket begin=", 0) == 0);
+    CHECK(xmp.find("Iptc4xmpExt:DigitalSourceType=\"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia\"") !=
+          std::string::npos);
+    // What a name may hold does not break the XML.
+    CHECK(xmp.find("(some-model &lt;&amp;&gt; &quot;quoted&quot;)") != std::string::npos);
+    CHECK(xmp.find("xmp:CreatorTool=\"Universal Local TTS 9.9\"") != std::string::npos);
+
+    // And our own reader finds the same sound in it.
+    const auto path = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6) + ".wav");
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(wav.data()), static_cast<std::streamsize>(wav.size()));
+    const audio::WavAudio read = audio::read_wav_file(path);
+    std::filesystem::remove(path);
+    CHECK(read.sample_rate == 24000);
+    REQUIRE(read.samples.size() == samples.size());
+    CHECK(read.samples[100] == doctest::Approx(samples[100] / 32768.0f));
 }
 
 TEST_CASE("frames_to_ms") {

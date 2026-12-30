@@ -76,18 +76,23 @@ std::filesystem::path user_data_dir() {
 
 std::filesystem::path user_config_dir() { return user_data_dir(); }
 
-std::filesystem::path executable_dir() {
+std::filesystem::path executable_path() {
     std::wstring buffer(MAX_PATH, L'\0');
     for (;;) {
         const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-        if (length == 0) return std::filesystem::current_path();
+        if (length == 0) return {};
         if (length < buffer.size()) {
             buffer.resize(length);
             break;
         }
         buffer.resize(buffer.size() * 2);
     }
-    return std::filesystem::path(buffer).parent_path();
+    return std::filesystem::path(buffer);
+}
+
+std::filesystem::path executable_dir() {
+    const std::filesystem::path program = executable_path();
+    return program.empty() ? std::filesystem::current_path() : program.parent_path();
 }
 
 std::string utf8_from_path(const std::filesystem::path & path) { return narrow(path.wstring()); }
@@ -153,6 +158,88 @@ void trim_process_memory() {
 }
 
 uint32_t process_id() { return GetCurrentProcessId(); }
+
+namespace {
+
+// One argument, the way CommandLineToArgvW and the C runtime take a command line apart.
+void append_argument(std::wstring & command, const std::wstring & argument) {
+    if (!command.empty()) command.push_back(L' ');
+    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        command += argument;
+        return;
+    }
+    command.push_back(L'"');
+    size_t backslashes = 0;
+    for (const wchar_t c : argument) {
+        if (c == L'\\') {
+            ++backslashes;
+            continue;
+        }
+        // Backslashes count for themselves, except before a quotation mark.
+        command.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
+        backslashes = 0;
+        command.push_back(c);
+    }
+    command.append(backslashes * 2, L'\\');
+    command.push_back(L'"');
+}
+
+}  // namespace
+
+ProgramRun run_program(const std::filesystem::path & program, const std::vector<std::string> & arguments,
+                       std::chrono::milliseconds timeout, const std::function<bool()> & cancelled) {
+    ProgramRun run;
+    std::wstring command;
+    append_argument(command, program.wstring());
+    for (const std::string & argument : arguments) append_argument(command, widen(argument));
+
+    // A job that ends with this process: the program is not left behind when this one is stopped.
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const std::wstring directory = program.parent_path().wstring();
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
+                        directory.empty() ? nullptr : directory.c_str(), &startup, &process)) {
+        if (job) CloseHandle(job);
+        return run;
+    }
+    run.started = true;
+    if (job) AssignProcessToJobObject(job, process.hProcess);
+    ResumeThread(process.hThread);
+    CloseHandle(process.hThread);
+
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        if (WaitForSingleObject(process.hProcess, 100) == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            GetExitCodeProcess(process.hProcess, &code);
+            run.ended = true;
+            run.exit_code = static_cast<long long>(code);
+            break;
+        }
+        run.timed_out = std::chrono::steady_clock::now() >= deadline;
+        if (run.timed_out || (cancelled && cancelled())) {
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+            break;
+        }
+    }
+    CloseHandle(process.hProcess);
+    if (job) CloseHandle(job);
+    return run;
+}
+
+void fail_quietly() {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    // abort() says what it has to say on stderr and asks nobody whether to send a report.
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+}
 
 unsigned physical_core_count() {
     DWORD size = 0;

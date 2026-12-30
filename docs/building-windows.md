@@ -25,24 +25,66 @@ cd build\release\bin
 .\utts stop
 ```
 
-`utts models` lists the catalog with what is installed, `utts pull supertonic-3` downloads
-another model, `utts rm <model>` deletes one, `utts config default_model supertonic-3` makes it
+`utts models` lists the catalog with what is installed: the four models this project tried
+(`--verified` shows only those) and every other model the engine can speak with, more than two
+hundred; `utts pull supertonic-3` downloads another model, `utts rm <model>` deletes one, `utts config default_model supertonic-3` makes it
 the one that speaks when no model is named, and `-o` writes MP3 or WAV depending on the name of
 the file. A voice chooses its model: `.\utts speak "Hola." --voice es-F1` speaks with Supertonic
 when it is installed, and the model that was loaded gives way to it.
 
 The build in step 1 uses the instruction set of this machine's CPU by default
 (`-CpuArch native`): it is the fastest one here and **is not suitable for taking to another
-machine**; for that, use `-CpuArch avx2` or `baseline`.
+machine**; for that, use `-CpuArch portable`, which builds the code for each generation of
+processor into a library of its own and lets the engine choose when it starts, or `avx2` or
+`baseline` for one library.
+
+It also builds every family of models of the checkout that synthesizes speech, 68 of them, which
+takes a long while. `-Models kokoro_tts,supertonic,kitten_tts,pocket_tts` builds only what the
+four models this project tried need, in a fraction of the time; the service then lists only the
+models of the families that were built.
+
+After a download, a model that nobody of this project has tried is *prepared*: the service
+loads it and has it say a sentence, to find out which voices it has, whether it reads with a
+recording, and whether it works on this machine. `utts pull` waits for that and says what was
+found; `utts prepare <model>` does it again, and `utts recordings` lists the recordings that
+the models which clone a voice speak with, and the folder where one's own go.
 
 `.\scripts\build.ps1 -Test` also runs the tests. The ones with real audio need the model; if
 they do not find it they are skipped and say so. To point them at another directory:
 `.\scripts\build.ps1 -Test -ModelsDir D:\modelos`.
 
-## On an NVIDIA graphics card
+## On a graphics card, with Vulkan
 
-The engine library is built for one backend. With the CUDA toolkit installed, a second one is
-built next to the first, and the project against it:
+Vulkan runs on the cards of every maker, and needs nothing but the graphics driver on the
+machine that runs the program. To build it, the Vulkan SDK is downloaded into the build folder:
+
+```powershell
+.\scripts\install-vulkan-sdk.ps1      # LunarG's SDK into build\tools\vulkan-sdk, checked; nothing is installed
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -Backend vulkan -CpuArch portable   # into build\audiocpp-vulkan
+.\scripts\build.ps1 -BuildDir build\vulkan -AudioCppRoot build\audiocpp-vulkan
+cd build\vulkan\bin
+.\utts config backend vulkan
+.\utts load                       # "loaded kokoro-82m on vulkan in ... ms"
+```
+
+The backend is a library beside the engine, `ggml-vulkan.dll`, which the engine loads only
+where the driver has Vulkan; elsewhere the same build runs on the processor. The setting stays
+`cpu` until somebody changes it. When it is changed, every installed model is prepared again on
+the card, one at a time and in a program of its own, because a model that the backend cannot
+run may end the program that tried: such a model is used on the processor from then on, and
+`utts models` and the reader say where each was tried.
+
+This has been run on one machine: Windows 10, an RTX 3070 with 8 GB. Of 18 models, 16 ran on
+the card. The first sentence after a model is loaded takes up to 14 s there, while the shaders
+are compiled. In the [study](research/model-catalog-and-voice-cloning/README.md) that came
+before this, with the library audio.cpp itself publishes, a sentence took as long through
+Vulkan as through CUDA; this build has not been measured. No card of AMD or Intel has been
+tried.
+
+## On an NVIDIA graphics card, with CUDA
+
+The engine library is built for one graphics backend. With the CUDA toolkit installed, another
+one is built next to the first, and the project against it:
 
 ```powershell
 .\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -Backend cuda    # into build\audiocpp-cuda
@@ -71,9 +113,10 @@ After the steps above, with the engine built for processors other than this one'
 reader and the system voices:
 
 ```powershell
-.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2
+.\scripts\install-vulkan-sdk.ps1
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -Backend vulkan -CpuArch portable   # into build\audiocpp-vulkan
 .\scripts\install-qt.ps1
-.\scripts\build.ps1 -Desktop -Sapi
+.\scripts\build.ps1 -Desktop -Sapi -AudioCppRoot build\audiocpp-vulkan
 .\scripts\install-innosetup.ps1      # Inno Setup 6.7.4 into build\tools\innosetup, once
 .\scripts\package-windows.ps1        # build\package\UniversalLocalTTS-<version>-windows-x64-setup.exe
 ```
@@ -81,7 +124,9 @@ reader and the system voices:
 `package-windows.ps1` copies into a staging folder exactly what gets installed, reads the
 import tables of every program and DLL to check that each DLL they load is either in the
 package or a part of Windows, puts the Visual C++ runtime next to the programs, and refuses an
-engine built for this machine's processor only or for a graphics card. Inno Setup is
+engine built for this machine's processor only, or for a graphics card in any other way than
+the Vulkan backend as a library of its own: that one asks only for `vulkan-1.dll`, which comes
+with the graphics driver and is not packaged. Inno Setup is
 downloaded from its project's releases and checked against a pinned SHA-256 and its signature
 before it is run.
 
@@ -104,8 +149,8 @@ afterwards; it is what CI runs.
 ## Signing, and making a release
 
 ```powershell
-.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -CpuArch avx2 -OutDir build\audiocpp-avx2
-.\scripts\build.ps1 -BuildDir build\pkg -Desktop -Sapi -AudioCppRoot build\audiocpp-avx2
+.\scripts\build-audiocpp.ps1 -Source ..\audio.cpp -Backend vulkan -CpuArch portable
+.\scripts\build.ps1 -BuildDir build\pkg -Desktop -Sapi -AudioCppRoot build\audiocpp-vulkan
 .\scripts\package-windows.ps1 -BinDir build\pkg\bin -OutputDir build\pkg\package -Sign
 ```
 

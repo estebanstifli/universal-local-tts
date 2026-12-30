@@ -1,11 +1,32 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "utts/core/models/catalog.h"
+
 namespace utts {
+
+// Preparing a model in a process of its own. The engine is asked there for what nobody tried
+// before, a family on a graphics card for one, and when it stops the program instead of
+// refusing, the program it stops is not the one that is reading a text to somebody.
+struct PrepareJob {
+    std::string model;
+    std::string backend;
+    int device = 0;
+    int threads = 0;
+    std::vector<std::filesystem::path> model_dirs;
+    std::function<bool()> cancelled;
+};
+struct PrepareOutcome {
+    // False: the other process did not live to tell, and `problem` says how it ended.
+    bool ended = false;
+    Preparation found;
+    std::string problem;
+};
 
 struct ServiceConfig {
     // ---- Models ------------------------------------------------------------
@@ -64,6 +85,20 @@ struct ServiceConfig {
     // Not a setting: the file this configuration came from. Settings changed while the service
     // runs are written there; when it is empty they last until the service stops.
     std::filesystem::path file;
+
+    // Not settings either: where the program is told to keep and to find things.
+    // What preparing each model found is kept in "prepared.json" of this folder. Empty: it is
+    // known until the service stops.
+    std::filesystem::path state_dir;
+    // The voice store (see voice_store.h): the user's recordings, and the ones that came with
+    // the program. Either may be empty or not be there.
+    std::filesystem::path voices_dir;
+    std::filesystem::path shipped_voices_dir;
+    // A model is prepared (see Preparation) as soon as its download ends, and when the service
+    // starts and finds one installed that it knows nothing of. Off: only when it is asked for.
+    bool auto_prepare = true;
+    // How a model is prepared in another process. Not set: in this one.
+    std::function<PrepareOutcome(const PrepareJob &)> prepare_elsewhere;
 
     int effective_threads() const;
 };

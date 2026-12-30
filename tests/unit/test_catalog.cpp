@@ -226,6 +226,20 @@ TEST_CASE("the catalog that ships pins every download, and no voice id means two
             CHECK(file.sha256.find_first_not_of("0123456789abcdef") == std::string::npos);
             CHECK(file.path.find("..") == std::string::npos);
         }
+        CHECK(model->entry.size() > 5);
+        CHECK(std::any_of(model->files.begin(), model->files.end(), [&](const ModelFile & file) { return file.path == model->entry; }));
+        if (model->derived_voices) {
+            // An entry taken from audio.cpp's specs: nobody of this project tried the model, the
+            // entry says so, and its voices are found out when the model is installed.
+            CHECK_FALSE(model->verified);
+            CHECK(model->voice_aliases.empty());
+            for (const std::string & language : model->languages) {
+                CAPTURE(language);
+                CHECK(model->language_codes.count(language) == 1);
+            }
+            continue;
+        }
+        CHECK(model->verified);
         REQUIRE_FALSE(model->voices.empty());
         CHECK(model->find_voice(model->default_voice) != nullptr);
         CHECK(model->sample_rate >= 8000);

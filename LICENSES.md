@@ -55,7 +55,9 @@ permissively licensed phonemizer of equivalent quality appears.
 |---|---|---|---|
 | This project | Service, CLI, SDK, reader, SAPI engine, Speech Dispatcher module, macOS voice extension and its relay | Apache-2.0 ([LICENSE](LICENSE)) | Own code |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) | Inference engine | Apache-2.0 | Dynamic library built separately, unmodified |
-| [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | Inside the engine library |
+| [ggml](https://github.com/ggml-org/ggml) | Tensors and backends, inside audio.cpp | MIT | On Windows and Linux, libraries of their own beside the engine library (`ggml*.dll`, `libggml*.so`): one for each generation of processor and one for Vulkan, built from the same audio.cpp commit. Inside the engine library on macOS |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) (with Vulkan-Hpp) and [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers), of the Khronos Group | Header files the Vulkan backend is compiled with | Apache-2.0 OR MIT, used as MIT; MIT | Parts of them are inside `ggml-vulkan`. On Windows they come from the LunarG Vulkan SDK 1.4.370.0, downloaded at build time by [scripts/install-vulkan-sdk.ps1](scripts/install-vulkan-sdk.ps1) and checked against a pinned SHA-256 and its signature; on Linux from the system's packages. The SDK's shader compiler, `glslc`, is used at build time and not distributed |
+| The Vulkan loader (`vulkan-1.dll`, `libvulkan.so.1`) | What the Vulkan backend asks the system for | Apache-2.0 | **Not included.** On Windows it comes with the graphics driver; the Debian package recommends `libvulkan1`. Without it the engine runs on the processor |
 | [eSpeak-ng](https://github.com/espeak-ng/espeak-ng) 1.52.0 | Phonemization | **GPL-3.0-or-later** | Statically linked into the engine library; data in `espeak-ng-data.bin` |
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.72.0 | REST server | MIT | One header in `third_party/` |
 | [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 | JSON | MIT | Header in `third_party/` |
@@ -66,6 +68,7 @@ permissively licensed phonemizer of equivalent quality appears.
 | SQLite, inside Qt's `qsqlite` plugin | The reader's history | Public domain | Inside the Qt plugin |
 | Microsoft Visual C++ runtime and OpenMP runtime | Compiler libraries | Microsoft's terms for redistributable code; **not free software** | In the Windows installer, as DLLs next to the programs. **An open question:** see [below](#the-visual-c-runtime-next-to-gpl-programs-an-open-question) |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.4 | Builds the Windows installer; the installer and the uninstaller are its code | Inno Setup License (permissive) | Downloaded at build time by [scripts/install-innosetup.ps1](scripts/install-innosetup.ps1), checked against a pinned SHA-256 and its signature |
+| The recordings in [voices/](voices/) | What a model that clones a voice speaks with until the user adds a recording | This project's license | Six short recordings synthesized with Kokoro-82M (weights under Apache-2.0) by [scripts/make-reference-voices.py](scripts/make-reference-voices.py). **Nobody was recorded** |
 | NVIDIA CUDA libraries (cuBLAS) | Only with an engine library built for CUDA | NVIDIA's license for the CUDA toolkit | **Not included.** Loaded from the user's own installation of the toolkit. Whether they may go into an installer has not been looked into |
 
 The license texts of what is in `third_party/` are next to each header, and the build copies
@@ -74,7 +77,10 @@ programs. audio.cpp brings in other dependencies of its own (cJSON, ggml, libyam
 sentencepiece, utf8proc): their licenses are kept in
 [packaging/licenses/audio.cpp/](packaging/licenses/audio.cpp/README.txt), copied from the
 audio.cpp commit that its `COMMIT` file names, and the packaging script refuses an engine
-library built from any other commit.
+library built from any other commit. The notice of the Khronos headers is in the folder
+`vulkan-headers` there. The engine is built with every family of audio.cpp that synthesizes
+speech, 68 at that commit; a look at what their code includes found no library beyond those
+named here, and nobody has audited it family by family.
 
 ### What the Windows installer carries
 
@@ -228,7 +234,8 @@ package as a whole is under the GPL-3.0-or-later and that the models are not par
 the ones the system's own packages install, which the package names as dependencies; so there
 is no Qt notice, and nothing like the question of Microsoft's runtime arises on Linux. The
 engine library bundles the same libraries as on Windows (ggml, cJSON, libyaml, lz4,
-sentencepiece, utf8proc).
+sentencepiece, utf8proc), with ggml in libraries of its own beside it, as there. The package
+recommends `libvulkan1`, which the Vulkan backend needs, and does not depend on it.
 
 | Project | License | What is taken |
 |---|---|---|
@@ -246,36 +253,143 @@ request and each one has its own license, which may be more restrictive than tha
 program. For each model the catalog stores the SPDX identifier, the license URL, whether it
 allows commercial use and notes, and the service exposes it (`GET /api/models`, `utts models`).
 
-Status according to
+The catalog has two kinds of entry. Four models were tried by this project, and their licenses
+were read on each publisher's own page on 27 December 2026. The other 226 packages, of 67
+families, are every model audio.cpp can speak with, listed since version 0.1.2 so that any of
+them can be downloaded: their license is the one
 [`docs/model_licenses.md`](https://github.com/0xShug0/audio.cpp/blob/main/docs/model_licenses.md)
-of audio.cpp (the verification dates are those of the upstream project), and for the models in
-the catalog also according to the license each publisher states on its own page, read on
-27 December 2026:
+of audio.cpp states (the verification dates are those of the upstream project), **which nobody
+at this project has reviewed**, and the catalog says so in the notes of each. By that document,
+149 of the 230 entries allow commercial use, 33 set conditions, 33 forbid it and 15 are unclear.
+
+Status of the ones that were looked at here:
 
 | Model | License of the weights | Commercial use | Status here |
 |---|---|---|---|
 | Kokoro-82M | Apache-2.0 | Yes | **In the catalog**, verified |
 | Phonon 31M (English) | Apache-2.0 | Yes | **In the catalog**, verified |
-| Phonon 40M (other languages and multilingual) | CC-BY-NC-4.0 | **No** | Candidate only with a non-commercial use notice |
+| Phonon 40M (other languages and multilingual) | CC-BY-NC-4.0 | **No** | Listed, not tried; flagged as non-commercial |
 | KittenTTS Mini 0.8 | Apache-2.0 | Yes | **In the catalog**, verified |
-| KittenTTS 2 Mini | Apache-2.0 | Yes | Candidate |
-| KittenTTS 2 | Stellon Labs Community License | Conditional | Pending assessment |
-| Pocket TTS | CC-BY-4.0 | Yes, with attribution | Candidate; the attribution has to be shown, and the license of each voice has to be established first |
+| KittenTTS 2 Mini | Apache-2.0 | Yes | Listed, not tried |
+| KittenTTS 2 | Stellon Labs Community License | Conditional | Listed, not tried; not assessed |
+| Pocket TTS | CC-BY-4.0 | Yes, with attribution | Listed, not tried; the license of each of its voices was not established |
 | Supertonic 3 | BigScience OpenRAIL-M | Yes, with use restrictions that are passed on | **In the catalog**, verified; flagged as conditional, with the restrictions named and the license linked before the download |
-| Piper (voices) | MIT for the model; the dataset of each voice varies | Doubtful depending on the voice | Only voices with a clear data license. **Left out:** `en_US-lessac-medium`, the one voice audio.cpp packages, was trained on the Lessac recordings of the Blizzard Challenge 2013, which are [licensed for research purposes only](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html) |
-| Qwen3-TTS | Apache-2.0 | Yes | Phase 4 |
-| OmniVoice | CC-BY-NC | **No** | Phase 4, with notice |
-| Drama 3 (Fish Audio) | Fish Audio Community License v1.0 | Conditional (revenue threshold) | Phase 4, with notice |
+| Piper (voices) | MIT for the model; the dataset of each voice varies | Doubtful depending on the voice | Listed, not tried, **flagged as unclear**: `en_US-lessac-medium`, the one voice audio.cpp packages, was trained on the Lessac recordings of the Blizzard Challenge 2013, which are [licensed for research purposes only](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html), and the catalog's notes say so. Until 0.1.1 it was left out for that reason |
+| Qwen3-TTS | Apache-2.0 | Yes | Listed, not tried |
+| OmniVoice | CC-BY-NC | **No** | Listed, not tried; flagged as non-commercial |
+| Drama 3 (Fish Audio) | Fish Audio Community License v1.0 | Conditional (revenue threshold) | Listed, not tried; flagged as conditional |
 
 Catalog rules:
 
 1. A model is marked as `verified` only when its license is identified and real audio has been
-   synthesized with it in the integration tests.
+   synthesized with it in the integration tests. Every other entry says, in its notes, that its
+   license is as audio.cpp lists it and was not reviewed here, and the reader says that nobody
+   at this project has tried the model.
 2. The license and its restrictions are shown before downloading: in the reader's Models window
    and in the question it asks, and by `utts pull` and `utts models`.
 3. Non-commercial or conditional licenses are flagged visibly; the program does not decide for
    the user whether their use complies with them.
 4. Every file of a model is pinned in the catalog by commit, size and SHA-256, and the service
    installs nothing that does not match.
-5. Voices cloned from reference audio are outside the current scope; when they are addressed,
-   the consent of the person whose voice is cloned will be a requirement of the interface.
+5. A model that clones a voice reads with a recording of the voice store. The recordings that
+   come with the program were synthesized, and nobody was recorded. A recording of a person is
+   added in the reader's *Recorded voices* window, at the microphone or from a file, and only
+   after the person who adds it confirms that the voice is their own or that they have the
+   permission of who speaks; the date of that confirmation is kept with the recording. See
+   [the next section](#artificial-speech-copied-voices-and-the-european-ai-act).
+
+## Artificial speech, copied voices and the European AI Act
+
+This section says what the project understands of the rules on speech generated by a machine,
+and what the programs do about them. Like the rest of this document it is not legal advice, and
+it does not decide for anybody whether their use of the program is lawful.
+
+### What this project is, and what it is not
+
+Universal Local TTS runs text-to-speech models on the user's own computer. It **trains no model
+and publishes none**: the models are made by others, listed in a catalog and downloaded by the
+user from their publishers' repositories, each under its own license (see [Models](#models)).
+The project runs no online service: the text that is read, the recordings of a voice and the
+audio that is made stay on the computer, and nobody at the project sees them.
+
+The models are artificial intelligence, and so is a program that generates speech with them,
+whoever made the models. The project therefore treats the transparency rules of the European
+AI Act ([Regulation (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)) as rules
+for the program too, and does not rely on being free software to stay out of them: Article 2(12)
+leaves systems released under free licenses out of the Regulation, but not out of its
+Article 50. Those rules have applied since 2 August 2026, and since 2 December 2026 also to
+systems that were available before that date (the
+[Commission's questions and answers on Article 50](https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act)).
+
+### What Article 50 asks, and what the programs do
+
+| What the Regulation asks | Of whom | What is done here |
+|---|---|---|
+| Synthetic audio is **marked in a machine-readable format** and detectable as artificially generated (Article 50(2)) | Whoever provides the system | From version 0.1.2, every audio file the programs save is marked: the reader's *Save as audio* and `utts speak --out`, in WAV and in MP3. See [the mark](#the-mark-in-saved-audio-files) for what it is and where it ends |
+| People are told that what they deal with is an AI system (Article 50(1)) | Whoever provides the system | The program holds no conversation: it reads aloud the text its user gives it. The reader says that its speech is artificial in *About* and in *Help > Artificial voices and the law*, and this document and the README say it of every program |
+| A **deep fake** (audio that resembles an existing person and would falsely appear authentic) is disclosed as artificially generated (Article 50(4)) | Whoever uses the system, except for a purely personal, non-professional activity | This is the user's duty, and the program cannot do it for them. It tells them so where a voice is copied: in the *Recorded voices* window, in the window that records or adds a voice, and in *Help*. The project asks everybody to say so, whatever their use |
+
+The models themselves are general-purpose or speech models of their publishers, and the duties
+the Regulation puts on those who make models are theirs.
+
+### The mark in saved audio files
+
+A file saved by the programs says, in its own data, that the speech in it was generated by AI.
+The mark has two forms, written by `core/src/audio/provenance.cpp`:
+
+- an **XMP packet** whose `Iptc4xmpExt:DigitalSourceType` is
+  `http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia`, the term of the
+  [IPTC vocabulary](https://cv.iptc.org/newscodes/digitalsourcetype/) for media made by a trained
+  model, with the name and version of the program in `xmp:CreatorTool`. In a WAV file it is the
+  chunk `_PMX`; in an MP3 file, a `PRIV` frame of the ID3 tag owned by `XMP`, which is where the
+  XMP specification puts it;
+- a **comment** that players and file managers show, "AI-generated: synthetic speech made by a
+  text-to-speech model (*model*)": the `ICMT` entry of the WAV file's `INFO` list, and the `COMM`
+  frame of the MP3 file's ID3 tag, which also carries the source type in a `TXXX` frame.
+
+What the mark is not, said plainly:
+
+- It is **metadata, not a watermark in the sound**. Converting the file to another format,
+  editing it, or recording what a loudspeaker plays loses it. The Commission's
+  [code of practice on the transparency of AI-generated content](https://digital-strategy.ec.europa.eu/en/policies/code-practice-ai-generated-content)
+  describes marking in several layers; this is one of them, and the project has not signed the
+  code. An imperceptible watermark is not implemented.
+- **Speech that is only played carries no mark**: it is sound in a loudspeaker.
+- **Audio handed to another program carries no mark**: the REST API, the IPC protocol and the
+  SDK, the Windows system voices (SAPI), Speech Dispatcher and the macOS system voices deliver
+  raw sound, and the program that receives it is the one that makes a file or a broadcast of
+  it. Whoever builds on these interfaces is the provider of what they build, and marks its
+  output; `utts/core/audio/provenance.h` is there to be used.
+- Versions up to 0.1.1 saved files without the mark.
+
+### Copying a voice
+
+A model that clones voices can speak like the person in a recording. The rule of this project
+is the one the law has everywhere in one form or another: **a voice is copied only with the
+permission of the person it belongs to.**
+
+- The six recordings that come with the program were synthesized with Kokoro: they are nobody's
+  voice (`scripts/make-reference-voices.py`).
+- The reader adds a recording only after its user ticks, each time and never ticked for them,
+  "This is my own voice, or the person who speaks has given me permission to copy theirs". The
+  moment of that confirmation is kept next to the recording, as `consent` in `<name>.json`.
+- The program cannot check that the confirmation is true, or whose voice a file holds: the
+  responsibility for a recording is that of the person who adds it. A file can also be put in
+  the voice folder by hand (see [the voice folder](docs/configuration.md#the-voice-folder));
+  the same rule holds for it.
+- A recording is kept only in the user's folder on their computer. A person's voice is personal
+  data, and a recording of somebody else is theirs to have deleted: *Recorded voices > Delete*
+  removes it with everything kept about it.
+- Besides the AI Act, imitating a person can breach their right to their own voice and image,
+  data protection law, and criminal law when it is used to deceive. The licenses of some models
+  forbid it as well.
+
+**What the programs are not for:** making anybody believe that a real person said what they did
+not say, or that a recording is authentic. Do not use them for that.
+
+### The pictures of the reader
+
+The icons of the reader's menus, toolbar and buttons (`apps/desktop/assets/icons`) were
+generated with an AI image model on 29 December 2026, in the manner of the project's mascot,
+and cropped and scaled for the program. They show objects and the mascot, and no person. They
+are distributed with the code, under its license.

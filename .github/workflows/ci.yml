@@ -51,21 +51,30 @@ jobs:
         run: sh scripts/build.sh --no-service --test
 
   # The whole service on top of the real engine, with the integration tests synthesizing speech
-  # with the default model. The engine library and the model are cached.
+  # with the models this project tried. The engine library and the models are cached.
+  #
+  # The engine is built with every family of audio.cpp that synthesizes speech. On Windows and
+  # Linux its processor code and its Vulkan backend are libraries of their own, which the engine
+  # picks from when it starts: these machines have no graphics card, so what is seen here is that
+  # the backend is built and packaged and that the engine works without loading it.
   service:
     name: Service with audio.cpp, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # Long enough for a run that finds no engine library kept: every family is compiled then.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2022
-            cpu_arch: avx2
+            cpu_arch: portable
+            backend: vulkan
           - os: ubuntu-24.04
-            cpu_arch: avx2
+            cpu_arch: portable
+            backend: vulkan
           - os: macos-15
             cpu_arch: baseline
+            backend: cpu
     steps:
       - uses: actions/checkout@v7
 
@@ -74,7 +83,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/engine
-          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu_arch }}-${{ env.AUDIOCPP_REF }}-${{ hashFiles('scripts/build-audiocpp.ps1', 'scripts/build-audiocpp.sh') }}
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu_arch }}-${{ matrix.backend }}-${{ env.AUDIOCPP_REF }}-${{ hashFiles('scripts/build-audiocpp.ps1', 'scripts/build-audiocpp.sh', 'scripts/audiocpp_targets.py', 'scripts/install-vulkan-sdk.ps1') }}
 
       - name: Check out audio.cpp
         if: steps.engine.outputs.cache-hit != 'true'
@@ -84,26 +93,40 @@ jobs:
           ref: ${{ env.AUDIOCPP_REF }}
           path: audio.cpp-src
 
+      # What the Vulkan backend is compiled with: the headers, the import library of the loader
+      # and the shader compiler. Only the build needs them.
+      - name: Download the Vulkan SDK (Windows)
+        if: steps.engine.outputs.cache-hit != 'true' && runner.os == 'Windows' && matrix.backend == 'vulkan'
+        shell: pwsh
+        run: ./scripts/install-vulkan-sdk.ps1
+
+      - name: Install the Vulkan headers and the shader compiler (Linux)
+        if: steps.engine.outputs.cache-hit != 'true' && runner.os == 'Linux' && matrix.backend == 'vulkan'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan-dev spirv-headers glslc
+
       - name: Build the engine library (Windows)
         if: steps.engine.outputs.cache-hit != 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./scripts/build-audiocpp.ps1 -Source audio.cpp-src -CpuArch ${{ matrix.cpu_arch }} -OutDir build/engine
+          ./scripts/build-audiocpp.ps1 -Source audio.cpp-src -CpuArch ${{ matrix.cpu_arch }} -Backend ${{ matrix.backend }} -OutDir build/engine
           Remove-Item -Recurse -Force build/engine/_build
 
       - name: Build the engine library (Linux, macOS)
         if: steps.engine.outputs.cache-hit != 'true' && runner.os != 'Windows'
         run: |
-          sh scripts/build-audiocpp.sh --source audio.cpp-src --cpu-arch ${{ matrix.cpu_arch }} \
+          sh scripts/build-audiocpp.sh --source audio.cpp-src --cpu-arch ${{ matrix.cpu_arch }} --backend ${{ matrix.backend }} \
             --out build/engine --build-dir "$RUNNER_TEMP/audiocpp-build"
 
-      # Every model of the catalog, 770 MB in all: each one is tried with the real engine.
+      # The models of the catalog that this project tried, 770 MB in all: each one is tried with
+      # the real engine. The catalog lists some two hundred more, which nobody downloads here.
       - name: Restore the models
         id: model
         uses: actions/cache@v6
         with:
           path: models
-          key: models-${{ hashFiles('catalog/models.json') }}
+          key: models-tried-${{ hashFiles('catalog/models.json') }}
 
       - name: Download the models
         if: steps.model.outputs.cache-hit != 'true'

@@ -1,5 +1,7 @@
-# Errors and logging: no dependencies, shared by the service and by thin clients.
+# Errors, logging and the mark that says a sound file was made by a machine: no dependencies,
+# shared by the service and by thin clients.
 add_library(utts_common STATIC
+    src/audio/provenance.cpp
     src/error.cpp
     src/log.cpp)
 target_include_directories(utts_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -17,6 +19,7 @@ add_library(utts_core STATIC
     src/audio/pcm.cpp
     src/models/catalog.cpp
     src/models/downloader.cpp
+    src/models/voice_store.cpp
     src/models/sha256.cpp
     src/service/tts_service.cpp)
 

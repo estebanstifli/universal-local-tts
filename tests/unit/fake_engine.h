@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +19,23 @@
 #include "utts/core/inference/engine.h"
 
 namespace utts::test {
+
+// How a family of models behaves, for the tests of what the service finds out when it prepares
+// a model. A family that is not described takes any request.
+struct FakeFamily {
+    std::vector<std::string> voices;     // not empty: a request names one of these, or brings a recording
+    std::vector<std::string> languages;  // not empty: a request that names another language is refused
+    bool refuses_language = false;       // a request that names a language at all is refused
+    bool clones = false;                 // speaks with the voice of a recording
+    bool own_voice = true;               // speaks when the request names no voice and brings no recording
+    bool wants_words = false;            // a recording must come with what is said in it
+    bool clon_task_only = false;         // speaks under the task "clon" and no other
+    std::string entry;                   // not empty: the one file of the package that loads
+    bool silent = false;                 // returns silence
+    std::string broken_backend;          // a session on this backend cannot be made
+    int sample_rate = 0;                 // 0: the fake engine's usual one
+    size_t cut_after_frames = 0;         // not 0: stops speaking there, whatever the text
+};
 
 struct FakeEngineState {
     static constexpr int kSampleRate = 16000;
@@ -37,8 +55,12 @@ struct FakeEngineState {
     bool gate_closed = false;       // synthesize blocks while true
     size_t lead_silence_frames = 0; // silence before and after the tone, as real models produce
     size_t tail_silence_frames = 0;
+    std::map<std::string, FakeFamily> families;  // by family name
 
     // Observations.
+    std::vector<std::string> session_tasks;      // the task of each session made, in order
+    std::vector<std::string> loaded_files;       // the name of the file each load was given
+
     std::vector<EngineRequest> calls;
     std::vector<std::string> loads;
     int live_models = 0;
@@ -79,8 +101,8 @@ struct FakeEngineState {
 
 class FakeSession final : public IEngineSession {
 public:
-    FakeSession(std::shared_ptr<FakeEngineState> state, std::string backend)
-        : state_(std::move(state)), backend_(std::move(backend)) {}
+    FakeSession(std::shared_ptr<FakeEngineState> state, std::string backend, std::string family = {})
+        : state_(std::move(state)), backend_(std::move(backend)), family_(std::move(family)) {}
 
     EngineAudio synthesize(const EngineRequest & request) override {
         std::chrono::milliseconds delay{0};
@@ -102,9 +124,15 @@ public:
         bool too_long = false;
         int channels = 1;
         size_t lead = 0, tail = 0;
+        FakeFamily family;
+        bool described = false;
         {
             std::lock_guard lock(state_->mutex);
             state_->in_synthesis -= 1;
+            if (const auto it = state_->families.find(family_); it != state_->families.end()) {
+                family = it->second;
+                described = true;
+            }
             lead = state_->lead_silence_frames;
             tail = state_->tail_silence_frames;
             fail = !state_->fail_on_text.empty() && request.text.find(state_->fail_on_text) != std::string::npos;
@@ -113,12 +141,35 @@ public:
         }
         if (too_long) throw Error(ErrorCode::EngineError, "fake engine: input too long");
         if (fail) throw Error(ErrorCode::EngineError, "fake engine failure");
+        // What a family refuses, in the order a real one finds it out.
+        if (!request.language.empty()) {
+            if (family.refuses_language) throw Error(ErrorCode::InvalidArgument, "fake engine: unknown request option: language");
+            if (!family.languages.empty() &&
+                std::find(family.languages.begin(), family.languages.end(), request.language) == family.languages.end()) {
+                throw Error(ErrorCode::EngineError, "fake engine: this voice does not speak '" + request.language + "'");
+            }
+        }
+        if (request.voice_audio) {
+            if (!family.clones) throw Error(ErrorCode::EngineError, "fake engine: this family takes no recording");
+            if (family.wants_words && request.options.count("reference_text") == 0) {
+                throw Error(ErrorCode::EngineError, "fake engine: the recording needs its words");
+            }
+        } else if (!request.voice.empty()) {
+            if (described &&
+                std::find(family.voices.begin(), family.voices.end(), request.voice) == family.voices.end()) {
+                throw Error(ErrorCode::EngineError, "fake engine: unknown voice '" + request.voice + "'");
+            }
+        } else if (!family.own_voice) {
+            throw Error(ErrorCode::EngineError, "fake engine: a reference voice is required");
+        }
 
         EngineAudio audio;
-        audio.sample_rate = FakeEngineState::kSampleRate;
+        audio.sample_rate = family.sample_rate > 0 ? family.sample_rate : FakeEngineState::kSampleRate;
         audio.channels = channels;
-        const size_t frames = request.text.size() * FakeEngineState::kFramesPerByte;
+        size_t frames = request.text.size() * FakeEngineState::kFramesPerByte;
+        if (family.cut_after_frames > 0) frames = std::min(frames, family.cut_after_frames);
         audio.samples.assign((lead + frames + tail) * static_cast<size_t>(channels), 0.0f);
+        if (family.silent) return audio;
         // A 220 Hz tone, so time-stretching has a periodic signal to work on.
         for (size_t i = 0; i < frames; ++i) {
             const float value = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * static_cast<double>(i) /
@@ -139,6 +190,7 @@ public:
 private:
     std::shared_ptr<FakeEngineState> state_;
     std::string backend_;
+    std::string family_;
 };
 
 class FakeModel final : public IEngineModel {
@@ -155,12 +207,30 @@ public:
     }
     std::string family() const override { return family_; }
     std::vector<std::string> languages() const override { return {"en"}; }
+    bool supports(const std::string & task) const override {
+        return task == (described().clon_task_only ? "clon" : "tts");
+    }
+    bool takes_voice_audio() const override { return described().clones; }
     std::unique_ptr<IEngineSession> create_session(const EngineSessionSpec & spec) override {
-        if (spec.backend == "broken-gpu") throw Error(ErrorCode::ModelLoadFailed, "fake backend unavailable");
-        return std::make_unique<FakeSession>(state_, spec.backend);
+        const FakeFamily family = described();
+        if (spec.backend == "broken-gpu" || (!family.broken_backend.empty() && spec.backend == family.broken_backend)) {
+            throw Error(ErrorCode::ModelLoadFailed, "fake backend unavailable");
+        }
+        if (!supports(spec.task)) throw Error(ErrorCode::InvalidArgument, "fake engine: no task '" + spec.task + "'");
+        {
+            std::lock_guard lock(state_->mutex);
+            state_->session_tasks.push_back(spec.task);
+        }
+        return std::make_unique<FakeSession>(state_, spec.backend, family_);
     }
 
 private:
+    FakeFamily described() const {
+        std::lock_guard lock(state_->mutex);
+        const auto it = state_->families.find(family_);
+        return it == state_->families.end() ? FakeFamily() : it->second;
+    }
+
     std::shared_ptr<FakeEngineState> state_;
     std::string family_;
 };
@@ -178,6 +248,12 @@ public:
             if (!state_->fail_load_family.empty() && spec.family == state_->fail_load_family) {
                 throw Error(ErrorCode::ModelLoadFailed, "fake load failure");
             }
+            const std::string file = spec.path.filename().string();
+            if (const auto it = state_->families.find(spec.family);
+                it != state_->families.end() && !it->second.entry.empty() && it->second.entry != file) {
+                throw Error(ErrorCode::ModelLoadFailed, "fake engine: '" + file + "' is not what this family opens");
+            }
+            state_->loaded_files.push_back(file);
             state_->loads.push_back(spec.family);
             delay = state_->load_delay;
         }

@@ -1,0 +1,47 @@
+The Vulkan and SPIR-V headers of the Khronos Group
+==================================================
+
+The Vulkan backend of the engine (ggml-vulkan.dll on Windows, libggml-vulkan.so on Linux) is
+compiled with two sets of header files of the Khronos Group, and parts of them end up inside
+that library. A package without that library has none of this.
+
+Vulkan-Headers and Vulkan-Hpp (https://github.com/KhronosGroup/Vulkan-Headers), which their
+files mark "SPDX-License-Identifier: Apache-2.0 OR MIT". They are used here under the MIT
+license:
+
+    Copyright 2015-2026 The Khronos Group Inc.
+
+SPIRV-Headers (https://github.com/KhronosGroup/SPIRV-Headers), which its files mark
+"License: MIT":
+
+    Copyright 2014-2024 The Khronos Group Inc.
+
+    MODIFICATIONS TO THIS FILE MAY MEAN IT NO LONGER ACCURATELY REFLECTS
+    KHRONOS STANDARDS. THE UNMODIFIED, NORMATIVE VERSIONS OF KHRONOS
+    SPECIFICATIONS AND HEADER INFORMATION ARE LOCATED AT
+    https://www.khronos.org/registry/
+
+The MIT license, for both:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+What is not in the package: the Vulkan loader (vulkan-1.dll, libvulkan.so.1), which the
+backend asks the system for. On Windows it comes with the graphics driver; on Linux it is the
+package libvulkan1. Without it, or without a graphics driver that has Vulkan, the engine does
+not load the backend and runs on the processor.

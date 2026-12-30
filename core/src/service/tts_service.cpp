@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <future>
 #include <new>
 #include <tuple>
 
 #include "utts/core/audio/pcm.h"
 #include "utts/core/log.h"
+#include "utts/core/models/voice_store.h"
 #include "utts/core/text/text.h"
 
 namespace utts {
@@ -54,6 +56,69 @@ const VoiceInfo * first_voice_for_language(const ModelInfo & model, const std::s
         if (language_matches(voice.language, language)) return &voice;
     }
     return nullptr;
+}
+
+std::string utc_now() {
+    const std::time_t now = std::time(nullptr);
+    std::tm parts{};
+#if defined(_WIN32)
+    gmtime_s(&parts, &now);
+#else
+    gmtime_r(&now, &parts);
+#endif
+    char text[32];
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &parts);
+    return text;
+}
+
+// The least a model takes to say a character of the sentence it is prepared with, in
+// milliseconds of audio. Under it the sentence was cut.
+constexpr double kLeastSpeechMsPerCharacter = 8.0;
+
+// What a model says when it is prepared: a sentence of its own language, so that a model of one
+// language is not asked for another. English for the languages that have none here.
+const char * sentence_for(const std::string & language) {
+    static const std::pair<const char *, const char *> sentences[] = {
+        {"en", "This is a short sentence to check that the voice works."},
+        {"es", "Esta es una frase corta para comprobar que la voz funciona."},
+        {"fr", "Ceci est une courte phrase pour vérifier que la voix fonctionne."},
+        {"de", "Dies ist ein kurzer Satz, um zu prüfen, ob die Stimme funktioniert."},
+        {"it", "Questa è una breve frase per verificare che la voce funzioni."},
+        {"pt", "Esta é uma frase curta para verificar se a voz funciona."},
+        {"nl", "Dit is een korte zin om te controleren of de stem werkt."},
+        {"pl", "To jest krótkie zdanie, aby sprawdzić, czy głos działa."},
+        {"ru", "Это короткая фраза, чтобы проверить, что голос работает."},
+        {"uk", "Це коротке речення, щоб перевірити, що голос працює."},
+        {"cs", "Toto je krátká věta pro ověření, že hlas funguje."},
+        {"da", "Dette er en kort sætning for at kontrollere, at stemmen virker."},
+        {"sv", "Det här är en kort mening för att kontrollera att rösten fungerar."},
+        {"no", "Dette er en kort setning for å sjekke at stemmen virker."},
+        {"fi", "Tämä on lyhyt lause, jolla tarkistetaan, että ääni toimii."},
+        {"el", "Αυτή είναι μια σύντομη πρόταση για να ελεγχθεί ότι η φωνή λειτουργεί."},
+        {"tr", "Bu, sesin çalıştığını kontrol etmek için kısa bir cümledir."},
+        {"vi", "Đây là một câu ngắn để kiểm tra giọng nói có hoạt động không."},
+        {"id", "Ini adalah kalimat pendek untuk memeriksa apakah suaranya berfungsi."},
+        {"ar", "هذه جملة قصيرة للتأكد من أن الصوت يعمل."},
+        {"hi", "यह एक छोटा वाक्य है जिससे पता चले कि आवाज़ काम करती है।"},
+        {"zh", "这是一个简短的句子，用来检查语音是否正常。"},
+        {"yue", "呢句係一句好短嘅說話，用嚟試下把聲得唔得。"},
+        {"ja", "これは音声が正しく動くか確かめるための短い文です。"},
+        {"ko", "이것은 음성이 잘 작동하는지 확인하기 위한 짧은 문장입니다."},
+    };
+    const std::string primary = lower_ascii(language.substr(0, language.find_first_of("-_")));
+    for (const auto & [tag, text] : sentences) {
+        if (primary == tag) return text;
+    }
+    return sentences[0].second;
+}
+
+bool ends_with_gguf(const std::string & path) {
+    return path.size() > 5 && lower_ascii(path.substr(path.size() - 5)) == ".gguf";
+}
+
+// Audio in which nothing can be heard is not a voice that works.
+bool audible(const EngineAudio & audio) {
+    return std::any_of(audio.samples.begin(), audio.samples.end(), [](float sample) { return std::fabs(sample) > 0.005f; });
 }
 
 // How many times a rejected segment may be halved (2^5 parts at most), and how quickly a failure
@@ -303,6 +368,52 @@ TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog>
     downloader_ = std::make_unique<ModelDownloader>(catalog_, fetcher ? std::move(fetcher) : platform::make_http_fetcher(),
                                                     std::move(download_options));
     link_->service = this;
+    // What the engine library has no code for could only be downloaded, never spoken with.
+    catalog_->keep_families(engine_->families());
+    catalog_->set_reference_voices(read_voice_store(config_.voices_dir, config_.shipped_voices_dir));
+    if (!config_.state_dir.empty()) prepared_ = load_preparations(config_.state_dir / "prepared.json");
+    for (auto it = prepared_.begin(); it != prepared_.end();) {
+        const auto model = catalog_->find_model(it->first);
+        // Found with other files than the catalog names now, or by another engine, or with the
+        // catalog of another version of the program: it says nothing of what is here.
+        if (!model || model->revision != it->second.revision || it->second.engine != engine_->version() ||
+            it->second.program != UTTS_VERSION_STRING) {
+            it = prepared_.erase(it);
+            continue;
+        }
+        catalog_->set_preparation(it->first, it->second);
+        ++it;
+    }
+    if (config_.auto_prepare) {
+        // A model nobody of this project has tried, installed and never prepared: its files came
+        // by other means, or what was known of it is gone.
+        // And, with the service set to a graphics card, any model never tried on it.
+        const std::string backend = config_.backend.empty() ? "cpu" : config_.backend;
+        for (const auto & model : catalog_->models()) {
+            if (!model->installed) continue;
+            const bool unknown = model->derived_voices && model->preparation.state == Preparation::State::None;
+            if (unknown || (backend != "cpu" && model->preparation.asked_backend != backend)) {
+                prepare_queue_.push_back(model->id);
+                Preparation pending;
+                pending.state = Preparation::State::Pending;
+                catalog_->set_preparation(model->id, pending);
+            }
+        }
+        // Through the link: a download may end while the service is being taken down.
+        // A model this project tried is as its catalog entry says, on the processor: it is
+        // ready the moment its files are. On a graphics card it is tried like any other.
+        downloader_->on_installed([link = link_](const std::string & id) {
+            std::lock_guard lock(link->mutex);
+            if (!link->service) return;
+            const auto model = link->service->catalog_->find_model(id);
+            bool on_processor = false;
+            {
+                std::lock_guard settings(link->service->mutex_);
+                on_processor = link->service->config_.backend.empty() || link->service->config_.backend == "cpu";
+            }
+            if (model && (model->derived_voices || !on_processor)) link->service->queue_preparation(id);
+        });
+    }
     if (!config_.default_model.empty()) {
         try {
             catalog_->set_default_model(config_.default_model);
@@ -374,6 +485,13 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
 
     ResolvedVoice resolved = catalog_->resolve(request.model, request.voice);
     const ModelInfo & model = *resolved.model;
+    if (model.voices.empty()) {
+        // Only an entry taken from audio.cpp's specs can be without a voice.
+        throw Error(ErrorCode::NotFound,
+                    model.preparation.state == Preparation::State::Failed
+                        ? "model '" + model.id + "' could not be prepared: " + model.preparation.error
+                        : "model '" + model.id + "' speaks with the voice of a recording, and the voice store has none it can use");
+    }
     if (request.voice.empty() && !request.language.empty()) {
         // Only a language was given: use the model's first voice for it rather than reading, say,
         // Spanish text with the default English voice.
@@ -524,6 +642,40 @@ void TtsService::load_model(const std::string & model_id) {
     });
 }
 
+void TtsService::queue_preparation(const std::string & model_id) {
+    {
+        std::lock_guard lock(mutex_);
+        if (stopping_) return;
+        if (std::find(prepare_queue_.begin(), prepare_queue_.end(), model_id) != prepare_queue_.end()) return;
+        prepare_queue_.push_back(model_id);
+    }
+    Preparation pending;
+    pending.state = Preparation::State::Pending;
+    catalog_->set_preparation(model_id, pending);
+    wake_.notify_all();
+}
+
+void TtsService::prepare_model(const std::string & model_id) {
+    const auto info = catalog_->named_model(model_id);
+    if (!info->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + info->id + "' is not installed");
+    if (info->preparation.state == Preparation::State::Pending || info->preparation.state == Preparation::State::Running) return;
+    queue_preparation(info->id);
+}
+
+size_t TtsService::refresh_voices() {
+    std::filesystem::path users;
+    std::filesystem::path shipped;
+    {
+        std::lock_guard lock(mutex_);
+        users = config_.voices_dir;
+        shipped = config_.shipped_voices_dir;
+    }
+    std::vector<ReferenceVoice> voices = read_voice_store(users, shipped);
+    const size_t count = voices.size();
+    catalog_->set_reference_voices(std::move(voices));
+    return count;
+}
+
 ServiceConfig TtsService::config() const {
     std::lock_guard lock(mutex_);
     return config_;
@@ -629,6 +781,13 @@ ServiceConfig TtsService::change_settings(const SettingsChange & change, Relocat
         if (change.default_model) catalog_->set_default_model(*change.default_model);
         if (reload) {
             while (!loaded_.empty()) unload_now(loaded_.begin()->first);
+            // On a graphics card the first run of a model is the slow one, and some models do not
+            // run there at all: better found now than in the middle of a text.
+            if (config_.auto_prepare && change.backend && config_.backend != "cpu") {
+                for (const auto & model : catalog_->models()) {
+                    if (model->installed && model->preparation.asked_backend != config_.backend) queue_preparation(model->id);
+                }
+            }
         } else if (limit > 0) {
             while (loaded_.size() > limit && evict_least_recent({})) {}
         }
@@ -649,7 +808,24 @@ uint64_t TtsService::remove_model(const std::string & name) {
         if (model_has_jobs_locked(id)) throw Error(ErrorCode::Busy, "'" + id + "' is in use; cancel what is being read first");
     }
     unload_model(id);  // the engine keeps the file open while the model is loaded
-    return downloader_->remove(id);
+    const uint64_t freed = downloader_->remove(id);
+    // What was found of it was found of those files.
+    run_on_worker([this, &id] {
+        std::filesystem::path file;
+        {
+            std::lock_guard lock(mutex_);
+            if (!config_.state_dir.empty()) file = config_.state_dir / "prepared.json";
+            std::erase(prepare_queue_, id);
+        }
+        catalog_->set_preparation(id, Preparation{});
+        if (prepared_.erase(id) == 0 || file.empty()) return;
+        try {
+            save_preparations(file, prepared_);
+        } catch (const Error & e) {
+            log::warn("what preparing the models found is not kept: ", e.what());
+        }
+    });
+    return freed;
 }
 
 size_t TtsService::unload_all() {
@@ -847,28 +1023,9 @@ TtsService::LoadedModel & TtsService::ensure_loaded(const std::shared_ptr<const 
     load_ms = 0;
     if (const auto it = loaded_.find(info->id); it != loaded_.end()) return it->second;
 
-    if (config_.max_loaded_models > 0) {
-        while (loaded_.size() >= static_cast<size_t>(config_.max_loaded_models)) {
-            if (!evict_least_recent(info->id)) break;
-        }
-    }
-    if (config_.min_free_memory_mb > 0) {
-        // Measured resident size when the catalog has one, otherwise a guess from the file sizes.
-        const uint64_t estimate =
-            info->ram_mb > 0 ? info->ram_mb * 1024ull * 1024ull : info->download_bytes + info->download_bytes / 4;
-        const uint64_t headroom = static_cast<uint64_t>(config_.min_free_memory_mb) * 1024ull * 1024ull;
-        platform::MemoryInfo memory = platform::system_memory();
-        while (memory.total_bytes > 0 && memory.available_bytes < estimate + headroom) {
-            if (!evict_least_recent(info->id)) break;
-            memory = platform::system_memory();
-        }
-        if (memory.total_bytes > 0 && memory.available_bytes < estimate + headroom) {
-            throw Error(ErrorCode::OutOfMemory,
-                        "not enough free memory to load '" + info->id + "': about " +
-                            std::to_string((estimate + headroom) >> 20) + " MiB needed, " +
-                            std::to_string(memory.available_bytes >> 20) + " MiB available");
-        }
-    }
+    make_room(*info);
+    const Preparation & prepared = info->preparation;
+    const bool known = prepared.state == Preparation::State::Ready;
 
     const platform::ProcessMemory before = platform::process_memory();
     const auto started = Clock::now();
@@ -887,6 +1044,12 @@ TtsService::LoadedModel & TtsService::ensure_loaded(const std::shared_ptr<const 
         if (session_spec.backend != "cpu" && session_spec.backend != "best" && !info->backends.empty() &&
             std::find(info->backends.begin(), info->backends.end(), session_spec.backend) == info->backends.end()) {
             log::warn("model ", info->id, " does not list backend ", session_spec.backend, "; using cpu");
+            session_spec.backend = "cpu";
+        }
+        // What preparing the model found: the task it speaks under, and that the backend the
+        // service is set to does not run it.
+        if (known && !prepared.task.empty()) session_spec.task = prepared.task;
+        if (known && prepared.asked_backend == session_spec.backend && prepared.backend == "cpu" && session_spec.backend != "cpu") {
             session_spec.backend = "cpu";
         }
         session_spec.device = config_.device;
@@ -931,6 +1094,420 @@ TtsService::LoadedModel & TtsService::ensure_loaded(const std::shared_ptr<const 
     return it->second;
 }
 
+void TtsService::make_room(const ModelInfo & info) {
+    if (config_.max_loaded_models > 0) {
+        while (loaded_.size() >= static_cast<size_t>(config_.max_loaded_models)) {
+            if (!evict_least_recent(info.id)) break;
+        }
+    }
+    if (config_.min_free_memory_mb > 0) {
+        // Measured resident size when the catalog has one, otherwise a guess from the file sizes.
+        const uint64_t estimate = info.ram_mb > 0 ? info.ram_mb * 1024ull * 1024ull : info.download_bytes + info.download_bytes / 4;
+        const uint64_t headroom = static_cast<uint64_t>(config_.min_free_memory_mb) * 1024ull * 1024ull;
+        platform::MemoryInfo memory = platform::system_memory();
+        while (memory.total_bytes > 0 && memory.available_bytes < estimate + headroom) {
+            if (!evict_least_recent(info.id)) break;
+            memory = platform::system_memory();
+        }
+        if (memory.total_bytes > 0 && memory.available_bytes < estimate + headroom) {
+            throw Error(ErrorCode::OutOfMemory,
+                        "not enough free memory to load '" + info.id + "': about " +
+                            std::to_string((estimate + headroom) >> 20) + " MiB needed, " +
+                            std::to_string(memory.available_bytes >> 20) + " MiB available");
+        }
+    }
+}
+
+std::shared_ptr<const EngineAudio> TtsService::recording(const std::filesystem::path & path) {
+    std::error_code ec;
+    const auto written = std::filesystem::last_write_time(path, ec);
+    if (ec) throw Error(ErrorCode::NotFound, "the recording of the voice is gone: " + platform::utf8_from_path(path));
+    if (const auto it = recordings_.find(path); it != recordings_.end() && it->second.written == written) return it->second.audio;
+    audio::WavAudio wav = audio::read_wav_file(path, 120.0);
+    auto audio = std::make_shared<EngineAudio>();
+    audio->samples = std::move(wav.samples);
+    audio->sample_rate = wav.sample_rate;
+    audio->channels = wav.channels;
+    // A handful of voices are in use at a time; the rest need not stay in memory.
+    if (recordings_.size() >= 8) recordings_.clear();
+    recordings_[path] = Recording{written, audio};
+    return audio;
+}
+
+Preparation TtsService::probe_or_say_why(const std::shared_ptr<const ModelInfo> & info) {
+    Preparation result;
+    try {
+        result = probe(info);
+    } catch (const Error & e) {
+        result.error = e.what();
+    } catch (const std::bad_alloc &) {
+        result.error = "out of memory";
+    } catch (const std::exception & e) {
+        result.error = e.what();
+    }
+    if (result.state != Preparation::State::Ready) {
+        result.state = Preparation::State::Failed;
+        if (result.error.empty()) result.error = "the model did not speak";
+    }
+    return result;
+}
+
+Preparation TtsService::prepare_here(const std::string & model_id) {
+    const auto info = catalog_->named_model(model_id);
+    if (!info->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + info->id + "' is not installed");
+    Preparation result;
+    run_on_worker([&] { result = probe_or_say_why(info); });
+    return result;
+}
+
+void TtsService::prepare_now(const std::string & model_id) {
+    const auto info = catalog_->find_model(model_id);
+    if (!info) return;
+    std::filesystem::path file;
+    PrepareJob job;
+    std::function<PrepareOutcome(const PrepareJob &)> elsewhere;
+    {
+        std::lock_guard lock(mutex_);
+        if (!config_.state_dir.empty()) file = config_.state_dir / "prepared.json";
+        job.backend = config_.backend.empty() ? "cpu" : config_.backend;
+        job.device = config_.device;
+        job.threads = config_.effective_threads();
+        elsewhere = config_.prepare_elsewhere;
+    }
+    const std::string backend = job.backend;
+    Preparation result;
+    if (!info->installed) {
+        // Deleted while it waited. Nothing is known of a model that is not there.
+        prepared_.erase(model_id);
+        catalog_->set_preparation(model_id, result);
+    } else {
+        Preparation running;
+        running.state = Preparation::State::Running;
+        catalog_->set_preparation(model_id, running);
+        log::info("preparing model ", model_id);
+        if (elsewhere) {
+            // The other process needs the memory this one holds for the model, and more.
+            unload_now(info->id);
+            make_room(*info);
+            platform::trim_process_memory();
+            job.model = info->id;
+            job.model_dirs = catalog_->model_roots();
+            job.cancelled = [this] {
+                std::lock_guard lock(mutex_);
+                return stopping_;
+            };
+            PrepareOutcome outcome = elsewhere(job);
+            if (!outcome.ended && !job.cancelled() && job.backend != "cpu") {
+                // The engine stopped the program, or never came back. The processor is what
+                // every family is written for first.
+                log::warn("preparing model ", model_id, " on ", job.backend, " did not end (", outcome.problem,
+                          "); trying it on the processor");
+                job.backend = "cpu";
+                outcome = elsewhere(job);
+            }
+            if (job.cancelled()) {
+                // The service is being taken down: nothing was found out, and nothing is said.
+                Preparation waiting;
+                waiting.state = Preparation::State::Pending;
+                catalog_->set_preparation(model_id, waiting);
+                return;
+            }
+            if (outcome.ended) {
+                result = outcome.found;
+                if (result.state != Preparation::State::Ready) {
+                    result.state = Preparation::State::Failed;
+                    if (result.error.empty()) result.error = "the model did not speak";
+                }
+            } else {
+                result.state = Preparation::State::Failed;
+                result.error = "the engine did not get through a sentence with this model: " + outcome.problem;
+            }
+        } else {
+            result = probe_or_say_why(info);
+        }
+        result.asked_backend = backend;
+        result.engine = engine_->version();
+        result.program = UTTS_VERSION_STRING;
+        result.revision = info->revision;
+        result.at = utc_now();
+        platform::trim_process_memory();
+        if (result.state == Preparation::State::Ready) {
+            log::info("model ", model_id, " is prepared: ", result.backend, ", ", result.sample_rate, " Hz, ",
+                      static_cast<long long>(result.load_ms), " ms to load, ", static_cast<long long>(result.synth_ms), " ms for ",
+                      static_cast<long long>(result.audio_ms), " ms of speech", result.cut_short ? ", which is too little for the sentence" : "");
+        } else {
+            log::warn("model ", model_id, " could not be prepared: ", result.error);
+        }
+        prepared_[model_id] = result;
+        catalog_->set_preparation(model_id, result);
+    }
+    if (!file.empty()) {
+        try {
+            save_preparations(file, prepared_);
+        } catch (const Error & e) {
+            log::warn("what preparing the models found is not kept: ", e.what());
+        }
+    }
+}
+
+Preparation TtsService::probe(const std::shared_ptr<const ModelInfo> & info) {
+    // A loaded copy was opened with what was known before.
+    unload_now(info->id);
+    make_room(*info);
+
+    std::filesystem::path root;
+    for (const auto & candidate : catalog_->model_roots()) {
+        std::error_code ec;
+        if (std::filesystem::exists(candidate / platform::path_from_utf8(info->entry), ec)) {
+            root = candidate;
+            break;
+        }
+    }
+    if (root.empty()) throw Error(ErrorCode::ModelNotInstalled, "model '" + info->id + "' is not installed");
+
+    // The file the engine is given: the one the catalog names, which for the entries taken from
+    // audio.cpp's specs is the first of the package. A few families open another of their files,
+    // and nothing outside the engine says which.
+    std::vector<std::string> entries{info->entry};
+    if (info->derived_voices) {
+        for (const ModelFile & file : info->files) {
+            if (entries.size() >= 8) break;
+            if (ends_with_gguf(file.path) && file.path != info->entry) entries.push_back(file.path);
+        }
+    }
+
+    std::string configured;
+    int device = 0;
+    int threads = 1;
+    {
+        std::lock_guard lock(mutex_);
+        configured = config_.backend.empty() ? "cpu" : config_.backend;
+        device = config_.device;
+        threads = config_.effective_threads();
+    }
+    std::vector<std::string> backends{configured};
+    if (configured != "cpu" && configured != "best" && !info->backends.empty() &&
+        std::find(info->backends.begin(), info->backends.end(), configured) == info->backends.end()) {
+        backends = {"cpu"};
+    } else if (configured != "cpu") {
+        backends.push_back("cpu");
+    }
+
+    // The language it is asked to speak, and the voice of the catalog when the entry lists them.
+    const VoiceInfo * listed = info->derived_voices ? nullptr : info->find_voice(info->default_voice);
+    std::string language;
+    std::string engine_language;
+    if (listed) {
+        language = listed->language;
+        engine_language = listed->engine_language;
+    } else if (!info->languages.empty()) {
+        language = info->languages.front();
+        for (const std::string & spoken : info->languages) {
+            if (language_matches(spoken, "en")) {
+                language = spoken;
+                break;
+            }
+        }
+        if (const auto code = info->language_codes.find(language); code != info->language_codes.end()) engine_language = code->second;
+    }
+    const std::string text = sentence_for(language);
+
+    // A recording to clone, for the models that do: one in that language when there is one.
+    const std::vector<ReferenceVoice> references = catalog_->reference_voices();
+    const ReferenceVoice * recorded = nullptr;
+    for (const ReferenceVoice & reference : references) {
+        if (info->reference_text == "required" && reference.text.empty()) continue;
+        const bool fits = !language.empty() && language_matches(reference.language, language);
+        if (!recorded || (fits && !language_matches(recorded->language, language))) recorded = &reference;
+    }
+
+    Preparation result;
+    std::string first_error;
+    // Most of what is tried here is expected not to work: a model has voices of its own or it
+    // clones one, and saying which is what this is for. The first refusal is the one about what
+    // the specs point at, so it is the one to tell when nothing works.
+    const auto failed = [&](const std::string & what) {
+        log::debug("preparing ", info->id, ": ", what);
+        if (first_error.empty()) first_error = what;
+    };
+
+    for (const std::string & entry : entries) {
+        std::unique_ptr<IEngineModel> model;
+        const auto load_started = Clock::now();
+        try {
+            EngineModelSpec spec;
+            spec.path = root / platform::path_from_utf8(entry);
+            spec.family = info->family;
+            spec.load_options = info->load_options;
+            model = engine_->load_model(spec);
+        } catch (const Error & e) {
+            if (e.code() == ErrorCode::OutOfMemory) throw;
+            failed(e.what());
+            continue;
+        }
+        const double load_ms = ms_between(load_started, Clock::now());
+
+        for (const std::string & backend : backends) {
+            // Whether the engine takes a language with this model is known once it has spoken.
+            std::optional<bool> takes_language;
+            bool measured = false;
+            const auto say = [&](IEngineSession & session, const std::string & voice,
+                                 const std::shared_ptr<const EngineAudio> & voice_audio, const std::string & words) {
+                std::vector<bool> ways;
+                if (engine_language.empty()) ways = {false};
+                else if (takes_language) ways = {*takes_language};
+                else ways = {true, false};
+                for (const bool with_language : ways) {
+                    EngineRequest request;
+                    request.text = text;
+                    request.voice = voice;
+                    request.voice_audio = voice_audio;
+                    request.options = info->request_options;
+                    if (voice_audio && !words.empty() && !info->reference_text.empty()) request.options["reference_text"] = words;
+                    if (with_language) request.language = engine_language;
+                    try {
+                        const auto started = Clock::now();
+                        const EngineAudio audio = session.synthesize(request);
+                        if (audio.sample_rate <= 0 || audio.channels <= 0 || audio.samples.empty()) {
+                            throw Error(ErrorCode::EngineError, "the engine returned no audio");
+                        }
+                        if (!audible(audio)) throw Error(ErrorCode::EngineError, "the engine returned silence");
+                        if (!engine_language.empty()) takes_language = with_language;
+                        if (!measured) {
+                            measured = true;
+                            result.synth_ms = ms_between(started, Clock::now());
+                            result.sample_rate = audio.sample_rate;
+                            result.channels = audio.channels;
+                            result.audio_ms = audio::frames_to_ms(audio.samples.size() / static_cast<size_t>(audio.channels), audio.sample_rate);
+                            // Speech takes some 60 ms a letter, and more in the scripts of few
+                            // characters. A sixth of that is a sentence that was not said whole.
+                            size_t characters = 0;
+                            for (const char byte : text) characters += (static_cast<unsigned char>(byte) & 0xC0) != 0x80 ? 1 : 0;
+                            result.cut_short = result.audio_ms < kLeastSpeechMsPerCharacter * static_cast<double>(characters);
+                        }
+                        return true;
+                    } catch (const Error & e) {
+                        if (e.code() == ErrorCode::OutOfMemory) throw;
+                        failed(e.what());
+                    }
+                }
+                return false;
+            };
+            const auto open = [&](const std::string & task) -> std::unique_ptr<IEngineSession> {
+                EngineSessionSpec spec;
+                spec.task = task;
+                spec.backend = backend;
+                spec.device = device;
+                spec.threads = threads;
+                spec.session_options = info->session_options;
+                try {
+                    return model->create_session(spec);
+                } catch (const Error & e) {
+                    if (e.code() == ErrorCode::OutOfMemory) throw;
+                    failed(e.what());
+                    return nullptr;
+                }
+            };
+
+            std::string mode;
+            bool reference = false;
+            std::string task = "tts";
+            std::string ran_on;
+            std::unique_ptr<IEngineSession> session = model->supports("tts") ? open("tts") : nullptr;
+            if (session) {
+                ran_on = session->backend();
+                if (listed) {
+                    if (say(*session, listed->engine_voice(), nullptr, {})) mode = "preset";
+                } else {
+                    if (!info->presets.empty() && say(*session, info->presets.front(), nullptr, {})) mode = "preset";
+                    else if (say(*session, {}, nullptr, {})) mode = "default";
+                }
+            }
+            if (!listed && recorded && (info->voice_cloning || model->takes_voice_audio())) {
+                std::shared_ptr<const EngineAudio> voice_audio;
+                try {
+                    voice_audio = recording(recorded->audio);
+                } catch (const Error & e) {
+                    failed(e.what());
+                }
+                if (voice_audio && session && say(*session, {}, voice_audio, recorded->text)) {
+                    reference = true;
+                } else if (voice_audio && mode.empty() && model->supports("clon")) {
+                    // Some families speak with a recorded voice only under the task of cloning.
+                    session.reset();
+                    session = open("clon");
+                    if (session && say(*session, {}, voice_audio, recorded->text)) {
+                        reference = true;
+                        task = "clon";
+                        ran_on = session->backend();
+                    }
+                }
+            }
+            if (mode.empty() && !reference) continue;
+
+            result.state = Preparation::State::Ready;
+            result.entry = entry == info->entry ? std::string() : entry;
+            result.backend = ran_on;
+            result.voice_mode = mode;
+            result.reference = reference;
+            result.task = task;
+            result.takes_language = takes_language.value_or(true);
+            result.load_ms = load_ms;
+
+            // A family names the languages and the voices of all its packages, and this one may
+            // have a part of them: it is asked for a sentence in each, for as long as that is
+            // quick. What it refuses is not listed; what there was no time to try is.
+            if (!listed && !mode.empty() && session && takes_language.value_or(false)) {
+                const std::vector<std::string> voices = mode == "preset" ? info->presets : std::vector<std::string>{std::string()};
+                const std::string spoken_voice = voices.front();
+                const auto deadline = Clock::now() + std::chrono::seconds(15);
+                const auto accepts = [&](const std::string & tag, const std::string & voice) {
+                    const auto code = info->language_codes.find(tag);
+                    if (code == info->language_codes.end()) return true;
+                    EngineRequest request;
+                    request.text = sentence_for(tag);
+                    request.voice = voice;
+                    request.options = info->request_options;
+                    request.language = code->second;
+                    try {
+                        const EngineAudio audio = session->synthesize(request);
+                        return !audio.samples.empty();
+                    } catch (const Error & e) {
+                        if (e.code() == ErrorCode::OutOfMemory) throw;
+                        log::debug("preparing ", info->id, ": '", voice, "' in ", tag, ": ", e.what());
+                        return false;
+                    }
+                };
+                // Every language with the first voice, then the other voices.
+                bool in_time = true;
+                for (size_t pass = 0; pass < 2 && in_time; ++pass) {
+                    for (const std::string & voice : voices) {
+                        if ((pass == 0) != (voice == spoken_voice)) continue;
+                        for (const std::string & tag : info->languages) {
+                            if (pass == 0 && tag == language) continue;
+                            if (Clock::now() >= deadline) {
+                                in_time = false;
+                                break;
+                            }
+                            if (!accepts(tag, voice)) result.refused.push_back(tag + "|" + voice);
+                        }
+                        if (!in_time) break;
+                    }
+                }
+                if (!result.refused.empty()) {
+                    log::info("model ", info->id, " refused ", result.refused.size(), " of the voices and languages its family lists");
+                }
+            }
+            return result;
+        }
+    }
+    if (first_error.empty() && !recorded && info->voice_cloning) {
+        first_error = "the model speaks with the voice of a recording, and the voice store has none it can use";
+    }
+    result.error = first_error;
+    return result;
+}
+
 void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
     if (job->cancelled()) return;
     const size_t index = job->next_segment_;
@@ -958,6 +1535,12 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
         engine_request.speed = native_speed ? request.speed : 1.0f;
         engine_request.seed = request.seed;
         engine_request.options = job->model_->request_options;
+        if (!job->voice_.reference_audio.empty()) {
+            engine_request.voice_audio = recording(job->voice_.reference_audio);
+            if (!job->voice_.reference_text.empty() && !job->model_->reference_text.empty()) {
+                engine_request.options["reference_text"] = job->voice_.reference_text;
+            }
+        }
         for (const auto & [key, value] : request.options) engine_request.options[key] = value;
 
         const auto started = Clock::now();
@@ -1024,9 +1607,10 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
         info.text_length = segment.length;
         info.text = segment.text;
         job->next_segment_ = index + 1;
+        // Before the segment: a client that has seen its request end finds it counted.
+        publish_loaded();
         job->commit_segment(info, std::move(pcm), audio_out.sample_rate, ms_between(started, finished), load_ms,
                             model.backend);
-        publish_loaded();
     } catch (const Error & e) {
         log::error("job ", job->id_, " failed: ", e.what());
         job->fail(e.code(), e.what());
@@ -1060,6 +1644,19 @@ void TtsService::worker_loop() {
         reap_locked();
         std::shared_ptr<SynthesisJob> job = pick_job_locked();
         if (!job) {
+            // Nothing is being read: time to prepare a model that waits for it. A text that is
+            // paused half way counts as being read.
+            const bool reading = std::any_of(jobs_.begin(), jobs_.end(), [](const std::shared_ptr<SynthesisJob> & waiting) {
+                return waiting->run_state() != SynthesisJob::RunState::Done;
+            });
+            if (!prepare_queue_.empty() && !reading) {
+                const std::string id = std::move(prepare_queue_.front());
+                prepare_queue_.pop_front();
+                lock.unlock();
+                prepare_now(id);
+                lock.lock();
+                continue;
+            }
             if (maintenance(lock)) continue;
             // Sleeps until a submit, cancel, unpark or control request notifies, or until the next
             // idle-unload or abandonment deadline. Every notifier takes the mutex first, so no

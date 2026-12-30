@@ -9,6 +9,7 @@
 
 #include "../unit/service_fixture.h"
 #include "utts/api/api.h"
+#include "utts/core/audio/pcm.h"
 #include "utts/ipc/client.h"
 #include "utts/ipc/server.h"
 #include "utts/rest/server.h"
@@ -23,6 +24,27 @@ inline std::string unique_endpoint() {
     return (std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(8)) / "service.sock").string();
 #endif
 }
+
+// A voice folder as a user's would be, with one recording in it: "maria", in Spanish, with what
+// is said in it written down. It is deleted with the object.
+struct VoiceFolder {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("utts-test-voices-" + platform::random_hex(6));
+
+    VoiceFolder() {
+        std::filesystem::create_directories(path);
+        AudioFormat format;
+        format.sample_rate = 16000;
+        std::vector<int16_t> samples(8000);
+        for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<int16_t>((i % 80) * 100);
+        audio::write_wav_file(path / "maria.wav", format, samples);
+        std::ofstream(path / "prompt_text", std::ios::binary) << "maria|Hola a todos.\n";
+        std::ofstream(path / "maria.json", std::ios::binary) << R"({"name": "María", "language": "es-ES", "gender": "female"})";
+    }
+    ~VoiceFolder() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
 
 struct IpcFixture {
     Fixture f;

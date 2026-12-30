@@ -28,14 +28,26 @@ void trim_silence(std::vector<float> & mono, int sample_rate, double keep_lead_m
 std::vector<float> time_stretch(std::span<const float> mono, int sample_rate, float rate);
 
 // 44-byte canonical PCM16 WAV header. `data_bytes` may be UINT32_MAX for a stream of unknown
-// length, which players accept for progressive playback.
-std::vector<uint8_t> make_wav_header(const AudioFormat & format, uint32_t data_bytes);
+// length, which players accept for progressive playback. `trailing_bytes` is the size of the
+// chunks that follow the samples in the file, such as the mark of provenance.h.
+std::vector<uint8_t> make_wav_header(const AudioFormat & format, uint32_t data_bytes, uint32_t trailing_bytes = 0);
 
 // Complete in-memory WAV file.
 std::vector<uint8_t> make_wav(const AudioFormat & format, std::span<const int16_t> samples);
 
 void write_wav_file(const std::filesystem::path & path, const AudioFormat & format,
                     std::span<const int16_t> samples);
+
+// A WAV file as float samples in [-1, 1], interleaved. Reads what recorders and editors write:
+// PCM of 8, 16, 24 or 32 bits and 32-bit float, with any number of channels. Throws
+// Error(IoError) for a file that cannot be read and Error(InvalidArgument) for one that is not
+// such a WAV file, or is longer than `max_seconds`.
+struct WavAudio {
+    std::vector<float> samples;
+    int sample_rate = 0;
+    int channels = 1;
+};
+WavAudio read_wav_file(const std::filesystem::path & path, double max_seconds = 600.0);
 
 double frames_to_ms(uint64_t frames, int sample_rate) noexcept;
 

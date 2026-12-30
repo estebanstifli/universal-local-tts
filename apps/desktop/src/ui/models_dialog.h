@@ -6,6 +6,7 @@
 #include <functional>
 
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
@@ -40,6 +41,12 @@ public:
     static QString stateText(const ModelEntry & model);
     // What the catalog says about using the model commercially, as a line of text.
     static QString commercialUse(const ModelEntry & model);
+    // Whether a model speaks with the voice of a recording, and the words the search box finds
+    // such models by.
+    static bool speaksWithRecordings(const ModelEntry & model);
+    static QString recordedVoicePhrase();
+    // Lists only the models that speak with the voice of a recording.
+    void showRecordedVoiceModels();
 
 private:
     void reload();
@@ -55,6 +62,7 @@ private:
     QString pending_offer_;
     bool offer_pending_ = false;
     QListWidget * list_ = nullptr;
+    QLineEdit * search_ = nullptr;
     QLabel * title_ = nullptr;
     QLabel * details_ = nullptr;
     QLabel * progress_text_ = nullptr;
@@ -64,6 +72,7 @@ private:
     QPushButton * download_ = nullptr;
     QPushButton * cancel_ = nullptr;
     QPushButton * remove_ = nullptr;
+    QPushButton * prepare_ = nullptr;
     QPushButton * refresh_ = nullptr;
     QPushButton * change_folder_ = nullptr;
 };

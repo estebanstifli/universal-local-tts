@@ -108,6 +108,59 @@ TEST_CASE("ipc: control calls reach the management API") {
     CHECK(client->call("metrics")["models"].value("loads", 0) == 1);
 }
 
+TEST_CASE("ipc: a model is prepared on request, and the recordings of the voice store are listed") {
+    VoiceFolder voices;
+    ServiceConfig config;
+    config.voices_dir = voices.path;
+    IpcFixture t({}, config);
+    const auto client = t.connect();
+
+    json answer = client->call("recordings");
+    CHECK(answer.value("folder", "") == platform::utf8_from_path(voices.path));
+    REQUIRE(answer["recordings"].size() == 1);
+    const json & recording = answer["recordings"][0];
+    CHECK(recording.value("id", "") == "maria");
+    CHECK(recording.value("name", "") == "María");
+    CHECK(recording.value("language", "") == "es-ES");
+    CHECK(recording.value("gender", "") == "female");
+    CHECK(recording.value("has_text", false));
+    CHECK_FALSE(recording.value("shipped", true));
+
+    // Nothing is known of a model until it is prepared, and the catalog's word is taken for it.
+    CHECK(client->call("models")["models"][0]["preparation"].value("state", "") == "none");
+    answer = client->call("prepare", {{"model", "alpha"}});
+    CHECK(answer.value("model", "") == "alpha");
+    // It is queued, and done when nothing is being read: the answer does not wait for it.
+    json found;
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    do {
+        found = client->call("models")["models"][0]["preparation"];
+        if (found.value("state", "") == "ready") break;
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    REQUIRE(found.value("state", "") == "ready");
+    CHECK(found.value("backend", "") == "cpu");
+    CHECK(found.value("own_voices", "") == "preset");
+    CHECK_FALSE(found.value("recorded_voices", true));
+    CHECK(found.value("sample_rate", 0) == 16000);
+    CHECK(found.value("channels", 0) == 1);
+    CHECK(found.value("first_sentence_audio_ms", 0.0) > 0);
+    CHECK_FALSE(found.value("at", "").empty());
+    CHECK_FALSE(found.contains("error"));
+
+    // An empty name is the default model, as everywhere else.
+    CHECK(client->call("prepare").value("model", "") == "alpha");
+    CHECK(code_of([&] { client->call("prepare", {{"model", "ghost"}}); }) == ErrorCode::ModelNotInstalled);
+    CHECK(code_of([&] { client->call("prepare", {{"model", "nope"}}); }) == ErrorCode::NotFound);
+
+    // Reading the folders again counts the recordings too.
+    std::filesystem::copy_file(voices.path / "maria.wav", voices.path / "second.wav");
+    answer = client->call("refresh");
+    CHECK(answer.value("installed", 0) == 2);
+    CHECK(answer.value("recordings", 0) == 2);
+    CHECK(client->call("recordings")["recordings"].size() == 2);
+}
+
 TEST_CASE("ipc: a failed call reports the service's error code and leaves the connection usable") {
     IpcFixture t;
     const auto client = t.connect();
@@ -594,7 +647,12 @@ TEST_CASE("ipc: the settings are read, and changed while the service runs") {
         CHECK(settings.value("idle_unload_seconds", 0) == 300);
         CHECK(settings.value("min_free_memory_mb", -1) == 0);
         CHECK(settings["backends"].size() > 1);
-        CHECK(settings["engine_backends"] == json::array({"cpu"}));
+        // What the engine library beside this program was built for: the processor, and the
+        // graphics backend its manifest names when the build has one.
+        REQUIRE(settings["engine_backends"].is_array());
+        REQUIRE_FALSE(settings["engine_backends"].empty());
+        CHECK(settings["engine_backends"].at(0) == "cpu");
+        CHECK(settings["engine_backends"].size() <= 2);
         CHECK(settings.value("file", "") == platform::utf8_from_path(file));
         CHECK_FALSE(std::filesystem::exists(file));  // reading the settings writes nothing
 

@@ -62,7 +62,7 @@ json_value() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" "$BIN
 ENGINE_ARCH="$(json_value cpu_arch)"
 ENGINE_COMMIT="$(json_value commit)"
 if [ "$ENGINE_ARCH" = native ]; then
-    [ "$ALLOW_NATIVE" -eq 1 ] || die "the engine was built with --cpu-arch native, for this machine only. Build it with --cpu-arch avx2, or pass --allow-native-engine for a package that is only for trying."
+    [ "$ALLOW_NATIVE" -eq 1 ] || die "the engine was built with --cpu-arch native, for this machine only. Build it with --cpu-arch portable, or pass --allow-native-engine for a package that is only for trying."
     VERSION="$VERSION~native"
 fi
 NOTICES_COMMIT="$(tr -d ' \r\n' < "$REPO/packaging/licenses/audio.cpp/COMMIT")"
@@ -87,6 +87,29 @@ ENGINE_LIB="$(readelf -d "$BIN/utts-service" | sed -n 's/.*(NEEDED).*\[\(libaudi
 [ -n "$ENGINE_LIB" ] && [ -f "$BIN/$ENGINE_LIB" ] || die "the engine library the service asks for is not in $BIN"
 install -m 644 "$BIN/$ENGINE_LIB" "$APP/$ENGINE_LIB"
 strip --strip-unneeded "$APP/$ENGINE_LIB"
+# An engine built with --cpu-arch portable keeps its processor code and its graphics backend in
+# libraries of their own, which it looks for beside itself when it starts. The ones it is linked
+# with are named in the list of what the package depends on; the graphics backend is not: its
+# driver is recommended, and a machine without one does not load that library.
+ENGINE_PARTS=""
+ENGINE_BACKEND="$(json_value backend)"
+if [ "$(json_value plugins)" = true ]; then
+    for part in "$BIN"/libggml*.so*; do
+        [ -f "$part" ] || continue
+        name="$(basename "$part")"
+        install -m 644 "$part" "$APP/$name"
+        strip --strip-unneeded "$APP/$name"
+        case "$name" in
+            libggml-cpu-*|libggml.so*|libggml-base.so*) ENGINE_PARTS="$ENGINE_PARTS $APP/$name" ;;
+        esac
+    done
+    ls "$APP"/libggml-cpu-*.so* >/dev/null 2>&1 || die "the engine was built with --cpu-arch portable and its processor libraries (libggml-cpu-*.so) are not in $BIN"
+    if [ "$ENGINE_BACKEND" != cpu ]; then
+        ls "$APP/libggml-$ENGINE_BACKEND".so* >/dev/null 2>&1 || die "libggml-$ENGINE_BACKEND.so, the backend the engine was built with, is not in $BIN"
+    fi
+elif [ "$ENGINE_BACKEND" != cpu ]; then
+    die "the engine has the $ENGINE_BACKEND backend built into the library, which then needs its driver on every computer. Build it with --cpu-arch portable, where the backend is a library that is simply not loaded without one."
+fi
 CLIENT_LIB="$(basename "$(readlink -f "$BIN/libutts_client.so")")"
 CLIENT_SONAME="$(readelf -d "$BIN/$CLIENT_LIB" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
 install -m 644 "$BIN/$CLIENT_LIB" "$APP/$CLIENT_SONAME"
@@ -95,6 +118,12 @@ readelf -d "$APP/utts-service" | grep -q 'RUNPATH.*\[\$ORIGIN\]' || die "utts-se
 install -m 644 "$BIN/espeak-ng-data.bin" "$BIN/audiocpp-build.json" "$APP/"
 mkdir -p "$APP/catalog" "$APP/docs"
 install -m 644 "$BIN/catalog/models.json" "$APP/catalog/"
+# The recordings that the models which clone a voice speak with until the user adds their own.
+[ -f "$BIN/voices/prompt_text" ] || die "the voices folder, with its recordings and their words, is not in $BIN"
+mkdir -p "$APP/voices"
+for file in "$BIN"/voices/*.wav "$BIN"/voices/*.json "$BIN/voices/prompt_text"; do
+    install -m 644 "$file" "$APP/voices/"
+done
 install -m 644 "$BIN/docs/openapi.yaml" "$APP/docs/"
 
 ln -s "../lib/$PACKAGE/utts" "$ROOT/usr/bin/utts"
@@ -147,11 +176,14 @@ printf '%s (%s) unstable; urgency=low\n\n  * See https://github.com/estebanstifl
 mkdir -p "$STAGE/work/debian"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: %s\n' "$PACKAGE" "$PACKAGE" "$ARCH" > "$STAGE/work/debian/control"
 DEPENDS="$(cd "$STAGE/work" && dpkg-shlibdeps -O --ignore-missing-info -l"$APP" \
-    "$APP/utts" "$APP/utts-service" "$APP/utts-reader" "$APP/sd_utts" "$APP/$ENGINE_LIB" "$APP/$CLIENT_SONAME" 2>"$STAGE/shlibdeps.log" \
+    "$APP/utts" "$APP/utts-service" "$APP/utts-reader" "$APP/sd_utts" "$APP/$ENGINE_LIB" "$APP/$CLIENT_SONAME" $ENGINE_PARTS 2>"$STAGE/shlibdeps.log" \
     | sed -n 's/^shlibs:Depends=//p')" || { cat "$STAGE/shlibdeps.log" >&2; die "dpkg-shlibdeps failed"; }
 [ -n "$DEPENDS" ] || { cat "$STAGE/shlibdeps.log" >&2; die "dpkg-shlibdeps named no package"; }
 # What no library names: the plugins Qt loads at run time, for X11 windows and for the history.
 DEPENDS="$DEPENDS, qt6-qpa-plugins, libqt6sql6-sqlite"
+RECOMMENDS="speech-dispatcher, wl-clipboard"
+# The Vulkan loader, which the driver of a graphics card plugs into.
+if [ -n "$(ls "$APP"/libggml-vulkan.so* 2>/dev/null)" ]; then RECOMMENDS="$RECOMMENDS, libvulkan1"; fi
 
 SIZE="$(du -sk "$ROOT" | cut -f1)"
 cat > "$ROOT/DEBIAN/control" <<CONTROL
@@ -161,7 +193,7 @@ Architecture: $ARCH
 Maintainer: Universal Local TTS <noreply@users.noreply.github.com>
 Installed-Size: $SIZE
 Depends: $DEPENDS
-Recommends: speech-dispatcher, wl-clipboard
+Recommends: $RECOMMENDS
 Section: sound
 Priority: optional
 Homepage: https://github.com/estebanstifli/universal-local-tts

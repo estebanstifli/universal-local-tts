@@ -50,6 +50,9 @@ QString g_program;
 QString g_endpoint;
 QString g_models;
 QString g_config;
+// Where the private service keeps what it writes for the user: what it learned of the models,
+// and the recorded voices. Never the folder of the person at the keyboard.
+QString g_data;
 
 // The command line of the private service. Never the configuration of the user: a test that
 // changes settings would write into it.
@@ -114,8 +117,17 @@ bool launch(const QString & models, const QStringList & arguments = {}) {
     for (const QString & option : service_arguments(QDir::toNativeSeparators(models), arguments)) {
         command += option.startsWith(QLatin1String("--")) ? L" " + option.toStdWString() : L" \"" + option.toStdWString() + L"\"";
     }
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
-                        nullptr, &startup, &process)) {
+    // The service inherits this program's environment: its data folder is named in it for as
+    // long as the service takes to start, and no longer, because the tests of the settings use
+    // the same variable for the reader.
+    wchar_t previous[1024];
+    const DWORD length = GetEnvironmentVariableW(L"UTTS_DATA_DIR", previous, 1024);
+    const bool had = length > 0 && length < 1024;
+    SetEnvironmentVariableW(L"UTTS_DATA_DIR", QDir::toNativeSeparators(g_data).toStdWString().c_str());
+    const BOOL created = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                        nullptr, nullptr, &startup, &process);
+    SetEnvironmentVariableW(L"UTTS_DATA_DIR", had ? previous : nullptr);
+    if (!created) {
         g_environment.reason = "cannot start the service (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
@@ -147,6 +159,9 @@ bool launch(const QString & models, const QStringList & arguments = {}) {
     g_service->setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
 #endif
     g_service->setProcessChannelMode(QProcess::ForwardedChannels);
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("UTTS_DATA_DIR"), g_data);
+    g_service->setProcessEnvironment(environment);
     g_service->start(g_program, service_arguments(models, arguments));
     if (!g_service->waitForStarted(10000)) {
         g_environment.reason = "cannot start the service (" + g_service->errorString().toStdString() + ")";
@@ -194,6 +209,7 @@ void set_up() {
     const QByteArray models = qgetenv("UTTS_TEST_MODELS_DIR");
     if (service.isEmpty() || models.isEmpty()) {
         g_environment.reason = "UTTS_TEST_SERVICE and UTTS_TEST_MODELS_DIR are not set";
+        g_data = QDir(temp_dir()).filePath(QStringLiteral("data"));
         // Nothing here may reach, or start, the service the user really runs.
         set_environment("UTTS_ENDPOINT", QStringLiteral("utts-desktop-test-none-%1").arg(process_id()));
         return;
@@ -213,6 +229,8 @@ void set_up() {
     }
     config_file.close();
     g_config = QDir::toNativeSeparators(config);
+    g_data = QDir(temp_dir()).filePath(QStringLiteral("data"));
+    QDir().mkpath(g_data);
     g_environment.available = launch(g_models);
 }
 
@@ -270,6 +288,8 @@ bool Foreground::held() const { return true; }
 
 void stop_service() { shut_down(); }
 
+QString service_voices_dir() { return QDir(g_data).filePath(QStringLiteral("voices")); }
+
 bool start_service(const QString & models_dir, const QStringList & options) {
     return launch(models_dir.isEmpty() ? g_models : models_dir, options);
 }
@@ -283,6 +303,13 @@ int main(int argc, char ** argv) {
     QCoreApplication::setApplicationName(QStringLiteral("ReaderTests"));
     QApplication::setStyle(QStringLiteral("Fusion"));
     QApplication::setQuitOnLastWindowClosed(false);
+
+    // Not a test run: pictures of the windows, drawn into files without showing them.
+    if (QCoreApplication::arguments().contains(QStringLiteral("--pictures"))) {
+        const int result = desktoptest::run_pictures(QCoreApplication::arguments());
+        desktoptest::tear_down();
+        return result;
+    }
 
     // Not a test run: a look at how the selection of the program in front is captured.
 #ifdef Q_OS_WIN

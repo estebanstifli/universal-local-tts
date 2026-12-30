@@ -7,6 +7,17 @@
     "tts-1-hd": "",
     "gpt-4o-mini-tts": ""
   },
+  "left_out": [
+    {
+      "family": "f5_tts",
+      "package": "vocos_mel_24khz",
+      "reason": "a vocoder for checkpoints in another format, not a model; tried on 29 December 2026, it cannot speak"
+    },
+    {
+      "family": "auk",
+      "reason": "its model is spread over three packages (the model, a Qwen encoder and a VAE), and one package is one model here"
+    }
+  ],
   "models": [
     {
       "id": "kokoro-82m",
@@ -81,7 +92,8 @@
       },
       "backends": [
         "cpu",
-        "cuda"
+        "cuda",
+        "vulkan"
       ],
       "max_chunk_chars": 240,
       "max_chunk_chars_by_language": {
@@ -128,7 +140,8 @@
       },
       "backends": [
         "cpu",
-        "cuda"
+        "cuda",
+        "vulkan"
       ],
       "max_chunk_chars": 240,
       "memory": {
@@ -212,7 +225,8 @@
       },
       "backends": [
         "cpu",
-        "cuda"
+        "cuda",
+        "vulkan"
       ],
       "max_chunk_chars": 240,
       "memory": {

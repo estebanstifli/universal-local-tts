@@ -43,6 +43,7 @@ add_library(utts_reader_lib STATIC
     src/history.cpp
     src/models.cpp
     src/reader.cpp
+    src/recordings.cpp
     src/sentences.cpp
     src/settings.cpp
     src/text_file.cpp
@@ -55,13 +56,22 @@ add_library(utts_reader_lib STATIC
     src/ui/models_dialog.cpp
     src/ui/player_window.cpp
     src/ui/settings_dialog.cpp
-    src/ui/voice_picker.cpp)
+    src/ui/voice_picker.cpp
+    src/ui/voices_dialog.cpp
+    src/ui/waveform_view.cpp)
 target_include_directories(utts_reader_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(utts_reader_lib
     PUBLIC Qt6::Widgets Qt6::Sql utts_client_static utts_sdk_cpp utts_audio_out utts_core
     PRIVATE utts_mp3 utts_build_flags ${UTTS_READER_PLATFORM_LIBRARIES})
 
-qt_add_resources(utts_reader_lib "utts_reader_images" PREFIX "/" BASE assets FILES assets/mascot.png)
+# The pictures: the mascot, and the icons of the menus, the toolbar and the buttons, which were
+# drawn in its manner (128 pixels each; the program scales them).
+set(UTTS_READER_PICTURES
+    ai check clipboard consent download folder history import mascot-mic models open pause play record
+    save-audio selection settings speaker stop trash voices)
+list(TRANSFORM UTTS_READER_PICTURES PREPEND "assets/icons/")
+list(TRANSFORM UTTS_READER_PICTURES APPEND ".png")
+qt_add_resources(utts_reader_lib "utts_reader_images" PREFIX "/" BASE assets FILES assets/mascot.png ${UTTS_READER_PICTURES})
 
 qt_add_executable(utts_reader WIN32 src/main.cpp)
 if(WIN32)

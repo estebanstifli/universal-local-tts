@@ -24,6 +24,7 @@ endif()
 add_executable(utts_desktop_tests
     main.cpp
     model_origin.cpp
+    pictures.cpp
     test_app.cpp
     test_exporter.cpp
     test_files.cpp
@@ -31,6 +32,7 @@ add_executable(utts_desktop_tests
     test_reader.cpp
     test_sentences.cpp
     test_settings.cpp
+    test_voices.cpp
     ${UTTS_DESKTOP_TEST_PLATFORM_SOURCES})
 target_link_libraries(utts_desktop_tests PRIVATE utts_reader_lib utts_httplib utts_doctest utts_build_flags
                       ${UTTS_DESKTOP_TEST_PLATFORM_LIBRARIES})

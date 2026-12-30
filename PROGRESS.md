@@ -12,7 +12,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below) |
+| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below). **For version 0.1.2, not released:** every other model of audio.cpp in the catalog, each prepared on the user's machine after its download, recordings for the models that clone a voice, and graphics cards through Vulkan ([below](#every-model-of-audiocpp-and-vulkan-for-version-012)) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
 | 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
@@ -28,12 +28,23 @@ and their criteria are in [PLAN.md](PLAN.md).
 | `sapi` | The SAPI 5 engine driven through the system's own voice object, built for 64 and for 32 bits | 21 test cases, 169 assertions, each build | — (Windows only) |
 | `packaging` | The Windows installer: two scripts that install it, use what was installed and remove it, one without questions and one through the wizard on a hidden desktop, also with the download skipped and with a download that fails | Both pass, in Windows PowerShell 5.1 and in PowerShell 7.6. What writes outside the test's folders (the two tasks, the installation for all users and its system voices) is run in CI only | — (Windows only) |
 
+**With the work for version 0.1.2 in the tree** (29 December 2026; the engine built `portable`,
+with the Vulkan backend and every family that synthesizes speech; see
+[below](#every-model-of-audiocpp-and-vulkan-for-version-012)), on Windows 10: `unit` 156 test
+cases and 9042 assertions, `api` 99 and 1387 to 1392, `integration` 20 and 1059 with the four
+models on the processor, and of `packaging` the script without questions. **`desktop`, `sapi`
+and the wizard test of `packaging` were not run on Windows with it**, and the figures of the
+table are those of the days it names. With the recorded voices added to it, later that day:
+`unit` 159 and 9139, `api` 99 and 1387, and 18 of the 98 test cases of `desktop`; see
+[below](#recorded-voices-the-mark-of-artificial-speech-and-pictures).
+
 **On Linux the latest run is in a Docker container** (Ubuntu 24.04, g++ 13.3, Qt 6.4.2, on
-28 December 2026), with one command, `scripts/docker/run-linux-tests.sh`: `unit` 131 test cases
-and 3491 assertions (the 12 of the Speech Dispatcher module among them), `api` 97 and 1341,
-`integration` 20 and 425 (with Kokoro alone in the models folder given to it: the tests of the
-other three models leave by themselves), `desktop` 84 and 2357. Then the Debian package is
-built, installed, used and removed by [tests/linux/smoke-package.sh](tests/linux/smoke-package.sh).
+30 December 2026, with that same work), with one command, `scripts/docker/run-linux-tests.sh`:
+`unit` 159 test cases and 9135 assertions (the 12 of the Speech Dispatcher module among them),
+`api` 99 and 1390, `integration` 20 and 1059 with the four models, `desktop` 97 and 3675. Then
+the Debian package is built, installed, used and removed by
+[tests/linux/smoke-package.sh](tests/linux/smoke-package.sh). The container has no graphics
+card: the Vulkan backend is built and packaged there, and never loaded.
 The figures of the WSL2 column are older and were not taken again.
 
 The first three suites also pass on GitHub Actions, on `windows-2022`, `ubuntu-24.04` and
@@ -358,6 +369,79 @@ What came out of it:
   folder of `utts` with that of the service (`utts --own`), on the macOS runner. Until then it
   meant that `utts` could only start the service by itself when run from the folder it is in.
 
+### Every model of audio.cpp, and Vulkan, for version 0.1.2
+
+Done on 29 December 2026 on the author's Windows 10 machine. **None of it is released, and CI
+has not run with it.**
+
+| What | How it was done, and what was checked |
+|---|---|
+| The engine with every family | `build-audiocpp` builds the 68 targets that carry a family with the `tts` task (`scripts/audiocpp_targets.py` reads them from the checkout), with `-CpuArch portable -Backend vulkan`: `audiocpp.dll` and beside it `ggml.dll`, `ggml-base.dll`, nine `ggml-cpu-*.dll` and `ggml-vulkan.dll`. Built on Windows with MSVC, also under PowerShell 7 with the trimmed SDK that `scripts/install-vulkan-sdk.ps1` is meant to leave, and on Ubuntu 24.04 in the container |
+| The catalog | `scripts/gen_catalog.py` adds to the four entries written by hand one for each GGUF package of each of those families: 226 packages of 67 families, 856 GB, with sizes, SHA-256 and a pinned revision from the Hub, the license as audio.cpp states it, and no voices. `fetch_model.py --all` and the installer still take only the four |
+| Preparing | After a download the service loads the model and has it say a sentence, in a program of its own, and keeps what it found: [ARCHITECTURE.md](ARCHITECTURE.md#preparing-a-model). `unit` suite: 18 test cases with a test engine whose families behave in the ways real ones were seen to. `api` suite: over IPC and REST, with the token |
+| Recordings for the models that clone | A voice folder of the user and six recordings that come with the program: [ARCHITECTURE.md](ARCHITECTURE.md#the-voice-store). The reader records and adds one: see [below](#recorded-voices-the-mark-of-artificial-speech-and-pictures) |
+| The reader | *Tools > Models* lists every model with a search box, says "being tried" and "does not work here" with the reason, where a model was tried, whether it speaks with a recording and whether it cut its sentence, and has *Try it again*. **Its tests were not run on Windows with these changes**; they were in the container |
+| With real models, on Windows 10 | 14 packages of 14 families besides the four, 11 of them downloaded from the Hub by `utts pull`: all were prepared and spoke, on the processor and with Vulkan chosen, and a speech recognizer transcribed their sentence. Which ones, and what went wrong, is in [COMPATIBILITY.md](COMPATIBILITY.md#models) |
+| Vulkan, on the RTX 3070 | A service set to `vulkan` prepares the 18 installed models again when it starts, in a minute and a half: 16 on the card, Chotu back on the processor by itself, and Inflect v2 on the processor after the engine ended the child that tried it on the card |
+| The Windows package | `package-windows.ps1` stages the new engine (81 files, 156 MB installed against 73 MB of version 0.1.1) and builds an installer of 47.5 MB against 36 MB. The staged copy, run apart from the installed one, spoke with Kokoro on the card and with XTTS-v2 through a shipped recording. An installer built with `-TestFlavor` passed `tests\packaging\install-silently.ps1` under PowerShell 7: installed, a model downloaded from the Hub, the models moved, updated over a running service, removed. The test that goes through the wizard was run the day after, with the recorded voices in: see below |
+| The Linux package | Built in the container with the engine's libraries and the recordings; see the figures above |
+
+What came out of it:
+
+- **The engine can end the process, and it took the service with it.** With the service set to
+  Vulkan, loading Inflect v2 hit an assertion inside ggml's Vulkan backend
+  (`ggml-vulkan.cpp:6843`, a misaligned buffer) and the service was gone, and would have gone
+  again at every start. Preparing was moved to a child process for that.
+- **A family lists more than a package has.** sanoTTS lists 14 languages and the one package
+  tried speaks English only; the service now asks for a sentence in each language and with
+  each voice, for as long as that is quick, and does not list what is refused.
+- **Not everything with the `tts` task is a model one reads with**: `vocos-mel-24khz` is a
+  vocoder and Auk is one model in three packages. Both are named in `left_out` of
+  `catalog/sources.json`, and others like them may be in the list unnoticed.
+- **A model can be prepared and still be poor.** Pocket TTS Spanish stops after a third of a
+  second on many sentences, on the processor and on the card, at random; preparing notes a
+  first sentence that short and the reader says so, and that is all it can tell.
+- **Two models can now have a voice of the same name**, which the Speech Dispatcher module did
+  not expect: it lists the second as `model/voice` and speaks with the model it listed.
+- **ggml's Vulkan backend needs the SPIR-V headers**, which Ubuntu keeps in a package of their
+  own: the container's first build stopped there.
+
+### Recorded voices, the mark of artificial speech, and pictures
+
+Done on 29 December 2026 on the same machine, for version 0.1.2. **Not released, and CI has not
+run with it**, so nothing of it has been built or run on macOS.
+
+| What | How it was done, and what was checked |
+|---|---|
+| A window for the recordings | *Tools > Recorded voices* in the reader lists the voice store with the installed models that read with each recording, plays one, reads a sentence with it and deletes it. Another window records up to thirty seconds at the microphone, or takes a WAV file, trims its silence, makes a quiet one louder, refuses one that is silent or shorter than two seconds, and saves it only with a name and with the box ticked that says the voice may be copied; the date of that goes into the recording's `.json`. `desktop` suite: 7 test cases, with a microphone of the test's own, and one of them adds, lists and deletes a recording through a real service; the three windows are in the test that asks every control for a name a screen reader can say and for a place in the round of the Tab key |
+| The part that is kept | The sound of a recording is drawn as a wave with a box around the part that is kept: the program puts it around the voice, and its edges are dragged, or moved with the arrow keys, to leave out noise or silence; of a file longer than thirty seconds, the thirty that the box is moved over. *Listen* plays what is in the box, with a line where the sound is. While the microphone records, what it hears is drawn as it comes. `desktop` suite: 3 test cases more, which move the box with the pointer and the keys as the system would give them, on a window that is not shown. Asked for by the author on 30 December 2026, after trying the window with a microphone: **the box itself has been dragged by no hand yet** |
+| The microphone | miniaudio, which already plays the sound: no new dependency. The author tried the window on 29 December 2026, on the machine it was written on, and reported that it works well; what was recorded, and with which microphone, was not written down. No test records from one: the tests feed the window samples of their own, and one records miniaudio's null device, which gives silence at the pace of a clock |
+| With a real model | From the command line, against a service run apart: MOSS-TTS-Nano read a sentence with one of the shipped recordings, addressed as the reader addresses it (`model/voice`), with Vulkan. Which models the author read with after recording was not written down either |
+| The mark in saved files | A WAV or MP3 file saved by the reader or by `utts speak -o` says in its metadata that a machine made the speech, in words and with IPTC's `trainedAlgorithmicMedia`: [ARCHITECTURE.md](ARCHITECTURE.md#the-mark-of-artificial-speech). `unit` suite: 3 test cases; the reader's export tests read it back; `ffprobe` lists the comment, the source type and the XMP packet of an MP3 file made by the command line, and Python's `wave` reads the WAV file. It is metadata: any program that writes the file again may drop it, and nothing is hidden in the sound. Audio that goes out through the API, SAPI, Speech Dispatcher or the macOS voices carries no mark |
+| The law | [LICENSES.md](LICENSES.md#artificial-speech-copied-voices-and-the-european-ai-act) says what the project is under the European AI Act, what Article 50 asks and of whom, and what the program does about it; the README, the reader (*Help > Artificial voices and the law*) and the notices of the three packages say the short of it. **No lawyer has read it** |
+| Pictures | 21 PNG pictures in the style of the mascot, generated with an AI image model and said to be so in LICENSES.md: a toolbar in the main window and icons on the buttons of every window. `desktop` suite: 2 test cases. Each window was drawn to a file without being shown, light and dark, and looked at |
+| macOS | The application asks for the microphone (`NSMicrophoneUsageDescription`, and the `audio-input` entitlement when it is signed with a Developer ID), and the package test checks both. **Written without a Mac and never run** |
+
+With it, on Windows 10, on 30 December 2026: `unit` 159 test cases and 9139 assertions, `api`
+99 and 1387, and of `desktop` the 18 test cases that open no window on the screen (those of
+the recordings, the pictures, the export and the names for screen readers), 1842 assertions.
+An installer built with `-TestFlavor` from the release tree passed both tests of `packaging`
+under PowerShell 7: the one without questions and the one through the wizard, on a hidden
+desktop. **The other 80 of `desktop`, `integration` and `sapi` were not run on Windows with
+it.**
+
+In the container, all of it: `unit` 159 and 9135, `api` 99 and 1390, `integration` 20 and 1059,
+`desktop` 97 and 3675, and the Debian package built, installed, used and removed. The first run
+of `desktop` there found two things the part run on Windows had not: the buttons of the new
+toolbar were outside the round of the Tab key, and a test pressed *More about this...*, which
+opened the program's own window and waited for a Close button nobody was there to press.
+
+Two things were found while the release was put together, and would have broken it: the six
+recordings that come with the program were hidden from the repository by the rule that ignores
+WAV files, so that a build from the repository shipped none; and a build folder that was given
+another engine went on linking and packaging the first one, because CMake remembered where it
+had found the library.
+
 MP3, as it was checked:
 
 - LAME 3.100 is built from source with the project (its encoder library only), with MSVC, GCC
@@ -669,7 +753,9 @@ program; what the graphics card produces against what the processor does.
   [BENCHMARKS.md](BENCHMARKS.md#ggmls-cuda-graphs-are-turned-off).
 - CUDA has been run on one card (RTX 3070), one driver, one version of CUDA, on Windows. Not on
   Linux, not on another card, and not in CI, which has none.
-- Vulkan and Metal have not been built. This machine has no Vulkan SDK.
+- Vulkan is built and packaged, and has run on the same one card: no card of AMD or Intel,
+  which is what it is for, and not on Linux. The assertion of ggml's Vulkan backend with
+  Inflect v2 has not been reported to audio.cpp. Metal has not been built.
 - Why Kokoro keeps half a second before its first audio on the card has not been looked into.
 - The CUDA libraries are not shipped: whether they may go into an installer is not established.
 
@@ -707,12 +793,19 @@ backend; Intel processors. Linux, later: other distributions and
 ARM, a repository or a Flatpak, and the global shortcuts portal for Wayland, on a machine
 with KDE Plasma or GNOME 48.
 
-**Models.** Pocket TTS, once the license of each of its voices is established; smaller graph
+**Models.** Of the models listed since 0.1.2, the many nobody has loaded: above all the
+large ones, of which none was tried (the largest that was is 1.2 GB, and the list goes to
+34 GB). A way to say in the catalog what was found of a model on other machines. Smaller graph
 arenas for KittenTTS and Phonon, as was done for Kokoro; keeping weights in RAM and uploading
 them to the card on demand, which audio.cpp does not do and remains a proposal.
 
 **Left for a later version, by the author's decision on 28 December 2026**, after an analysis
-that changed no code:
+that changed no code. The first was done on 29 December 2026 in another way than was written
+here, and of the second the part that reads with recordings
+([above](#every-model-of-audiocpp-and-vulkan-for-version-012)); what is left of them: the
+catalog is still a list made when the program is built, so a model published later waits for
+the next version; and a window to record a voice or add one from a file, with the consent of
+the person in it, and to hear it with each model.
 - A second, "not verified" tier of the catalog, generated from audio.cpp's `model_specs/*.json`
   (175 families, 70 of them with a TTS task) for the families the engine library was built
   with, so that a model can be installed without the program knowing it beforehand. What the
@@ -728,17 +821,31 @@ that changed no code:
 
 ## Known limitations
 
-- The catalog has four models. Others that the engine can run are not offered until each has
-  been tried here and its license is clear; Pocket TTS is the next candidate, once the license
-  of each of its voices is established.
-- With several models installed, `utts-sapi register` adds every voice of all of them: 368 with
-  the four. `--language` and `--voice` choose.
+- Four models of the catalog were tried by this project. The others, more than two hundred
+  since version 0.1.2, are listed as audio.cpp describes them, with a license nobody here
+  reviewed: whether one works is found on the user's machine when it is installed, and how well
+  it reads is not found at all.
+- A family that takes no language is listed in every language its documentation names, in
+  which one package may read badly: Gradium Phonon multilingual did, in French.
+- A model that reads with recordings gets one voice for each recording and language: 119 for
+  XTTS-v2 with the six that ship. With several models installed, `utts-sapi register` adds
+  every voice of all of them: 368 with the four that were tried. `--language` and `--voice`
+  choose.
+- With a graphics card chosen, the first sentence of a model waits for its shaders, up to 14 s
+  on the one card tried; and `engine_backends` names Vulkan wherever its library is present,
+  even on a machine whose driver has none, where models then run on the processor.
 - A client that uses OpenAI's voice names (`alloy`, `nova`...) gets Kokoro, the only model that
   has them.
 - Downloads come from Hugging Face, one file at a time, and only for models of the catalog that
   ships with the program. On Linux and macOS they need the system's libcurl.
-- MP3 is the only compressed format: constant bit rate, no tags. `opus`, `aac` and `flac` are
-  answered as WAV.
+- MP3 is the only compressed format: constant bit rate, and no tags but the one that says a
+  machine made the speech, in the files the reader and the command line save. `opus`, `aac` and
+  `flac` are answered as WAV.
+- That mark is metadata, which is lost when a file is converted or uploaded to most services;
+  the sound itself carries no watermark. What the API, SAPI, Speech Dispatcher and the macOS
+  voices deliver is not marked at all.
+- A recording is added from the reader only, as a WAV file or from the microphone; no model
+  checks whose voice it is, and the confirmation is a box its user ticks.
 - The reader exists for Windows, for Linux and for macOS; on macOS it has only run on a CI
   runner. On Linux under Wayland it cannot
   take a system-wide shortcut: the desktop's keyboard settings run `utts-reader

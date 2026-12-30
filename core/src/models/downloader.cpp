@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <set>
 
 #include "utts/core/log.h"
 #include "utts/core/models/sha256.h"
@@ -214,6 +215,11 @@ std::string ModelDownloader::url_of(const ModelInfo & model, const ModelFile & f
            encode_path(file.repo_path);
 }
 
+void ModelDownloader::on_installed(std::function<void(const std::string &)> callback) {
+    std::lock_guard lock(mutex_);
+    installed_ = std::move(callback);
+}
+
 DownloadStatus ModelDownloader::start(const std::string & name) {
     const std::shared_ptr<const ModelInfo> model = catalog_->named_model(name);
     if (model->repo.empty() || model->revision.empty() || model->files.empty()) {
@@ -307,7 +313,12 @@ uint64_t ModelDownloader::remove(const std::string & name) {
     const std::shared_ptr<const ModelInfo> current = catalog_->named_model(model->id);
     std::error_code ec;
     if (current->installed) {
-        const std::filesystem::path expected = root / platform::path_from_utf8(current->entry);
+        // The file the engine opens may be another of the model's, found when it was prepared:
+        // what says where the model is installed is the folder that file is under.
+        const std::string & opened = current->preparation.state == Preparation::State::Ready && !current->preparation.entry.empty()
+                                         ? current->preparation.entry
+                                         : current->entry;
+        const std::filesystem::path expected = root / platform::path_from_utf8(opened);
         if (!std::filesystem::equivalent(current->entry_path, expected, ec) || ec) {
             throw Error(ErrorCode::Unsupported, "'" + model->id + "' is installed in " + platform::utf8_from_path(current->entry_path) +
                                                     ", outside the folder this service installs into; delete it there");
@@ -319,9 +330,17 @@ uint64_t ModelDownloader::remove(const std::string & name) {
     for (const ModelFile & file : model->files) relative.push_back(file.path);
     if (relative.empty()) relative.push_back(model->entry);
 
+    // Some packages of a family share files, a tokenizer for one: what another installed model
+    // needs stays.
+    std::set<std::string> shared;
+    for (const auto & other : catalog_->models()) {
+        if (other->id == model->id || !other->installed) continue;
+        for (const ModelFile & file : other->files) shared.insert(file.path);
+    }
+
     uint64_t freed = 0;
     for (const std::string & name_in_root : relative) {
-        if (!stays_inside(name_in_root)) continue;
+        if (!stays_inside(name_in_root) || shared.count(name_in_root) > 0) continue;
         const std::filesystem::path path = root / platform::path_from_utf8(name_in_root);
         // The file, what a download had of it, and what a move to this folder left half done.
         for (const std::filesystem::path & target : {path, part_of(path), moving_of(path)}) {
@@ -542,11 +561,21 @@ void ModelDownloader::run(const std::shared_ptr<Job> & job) {
             done += file.size;
         }
         catalog_->refresh();
-        std::lock_guard lock(mutex_);
-        job->status.state = DownloadStatus::State::Done;
-        job->status.bytes_done = job->status.bytes_total;
-        job->status.bytes_per_second = 0;
+        std::function<void(const std::string &)> installed;
+        {
+            std::lock_guard lock(mutex_);
+            installed = installed_;
+        }
         log::info("model '", id, "' is installed");
+        // Before the download is said to be done: whoever waits for that then finds the model
+        // already waiting to be prepared, never a moment in which nothing is known of it.
+        if (installed) installed(model->id);
+        {
+            std::lock_guard lock(mutex_);
+            job->status.state = DownloadStatus::State::Done;
+            job->status.bytes_done = job->status.bytes_total;
+            job->status.bytes_per_second = 0;
+        }
     } catch (const std::exception & e) {
         const auto * const error = dynamic_cast<const Error *>(&e);
         const ErrorCode code = error ? error->code() : ErrorCode::Internal;

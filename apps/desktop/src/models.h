@@ -38,7 +38,18 @@ struct ModelEntry {
     bool installed = false;
     bool loaded = false;
     bool is_default = false;
-    bool verified = false;
+    bool verified = false;  // somebody of this project synthesized speech with it
+    bool clones = false;    // the catalog says it speaks with the voice of a recording
+
+    // What the service found when it prepared the model, which it does by itself after a
+    // download: "none" (nothing known, the catalog's word is taken), "pending", "running",
+    // "ready" or "failed".
+    QString prepared;
+    QString prepare_error;
+    QString prepare_backend;       // what it ran on, of a model that is ready
+    bool cut_short = false;        // its first sentence was not said whole
+    bool own_voices = true;        // of a model that is ready: it has voices of its own
+    bool recorded_voices = false;  // and it speaks with the voice of a recording
 
     // Its download since the service started, when there was one: "queued", "downloading",
     // "verifying", "done", "failed" or "cancelled".
@@ -52,6 +63,10 @@ struct ModelEntry {
         return download == QLatin1String("queued") || download == QLatin1String("downloading") ||
                download == QLatin1String("verifying");
     }
+    bool preparing() const {
+        return installed && (prepared == QLatin1String("pending") || prepared == QLatin1String("running"));
+    }
+    bool unusable() const { return installed && prepared == QLatin1String("failed"); }
 };
 
 // The settings of the service that can change while it runs, and the computer it runs on. They
@@ -113,6 +128,9 @@ public:
     void download(const QString & id);
     void cancel(const QString & id);
     void remove(const QString & id);
+    // Has the service try an installed model again: load it, have it say a sentence, and write
+    // down what worked.
+    void prepare(const QString & id);
     // Changes settings of the service: the keys of its `set_config` call. changed() follows,
     // after settingsRefused() when the service said no.
     void changeSettings(const QJsonObject & changes);
@@ -134,10 +152,13 @@ public:
     // Where the service installs what it downloads.
     const QString & folder() const { return folder_; }
     bool downloading() const;
+    // A model that was downloaded is being tried by the service.
+    bool preparing() const;
 
 signals:
     void changed();
-    // A model was installed or removed: the service has other voices to offer now.
+    // A model was installed or removed, or the service found out which voices one has: it has
+    // other voices to offer now.
     void installedChanged();
     // A download that was running ended; `error` is empty when the model is installed.
     void downloadEnded(const QString & id, const QString & name, bool installed, const QString & error);

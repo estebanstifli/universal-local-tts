@@ -10,6 +10,7 @@
 
 #include "mp3_decoder.h"
 #include "utts/core/audio/mp3.h"
+#include "utts/core/audio/provenance.h"
 #include "utts/core/error.h"
 
 using namespace utts;
@@ -119,6 +120,49 @@ TEST_CASE("mp3: speech-rate mono audio becomes MPEG-2 Layer III frames that anot
     const size_t to = decoded.samples.size() * 3 / 4;
     CHECK(frequency(decoded.samples, rate, from, to) == doctest::Approx(440.0).epsilon(0.01));
     CHECK(rms(decoded.samples, from, to) == doctest::Approx(rms(input, input.size() / 4, input.size() * 3 / 4)).epsilon(0.05));
+}
+
+TEST_CASE("mp3: the tag that says a machine made the speech is skipped by a player and read by a program") {
+    const int rate = 24000;
+    const std::vector<int16_t> input = tone(rate, 1.0, 440.0);
+    const std::vector<uint8_t> sound = audio::make_mp3(rate, 1, input.data(), input.size());
+    audio::SyntheticMark mark;
+    mark.software = "Universal Local TTS 9.9";
+    mark.model = "kokoro-82m";
+    const std::vector<uint8_t> tag = audio::mp3_synthetic_tag(mark);
+
+    // An ID3v2.3 tag: its ten bytes, then frames that fill exactly the size it says.
+    REQUIRE(tag.size() > 10);
+    CHECK(std::string(tag.begin(), tag.begin() + 3) == "ID3");
+    CHECK(tag[3] == 3);
+    const size_t said = (static_cast<size_t>(tag[6]) << 21) | (static_cast<size_t>(tag[7]) << 14) | (static_cast<size_t>(tag[8]) << 7) | tag[9];
+    CHECK(said == tag.size() - 10);
+    for (int i = 6; i < 10; ++i) CHECK(tag[static_cast<size_t>(i)] < 0x80);
+    std::vector<std::string> names;
+    std::string comment;
+    for (size_t at = 10; at + 10 <= tag.size();) {
+        const std::string name(tag.begin() + static_cast<std::ptrdiff_t>(at), tag.begin() + static_cast<std::ptrdiff_t>(at + 4));
+        const size_t size = (static_cast<size_t>(tag[at + 4]) << 24) | (static_cast<size_t>(tag[at + 5]) << 16) |
+                            (static_cast<size_t>(tag[at + 6]) << 8) | tag[at + 7];
+        REQUIRE(at + 10 + size <= tag.size());
+        if (name == "COMM") comment.assign(tag.begin() + static_cast<std::ptrdiff_t>(at + 10 + 5), tag.begin() + static_cast<std::ptrdiff_t>(at + 10 + size));
+        names.push_back(name);
+        at += 10 + size;
+    }
+    CHECK(names == std::vector<std::string>{"COMM", "TXXX", "TSSE", "PRIV"});
+    CHECK(comment == "AI-generated: synthetic speech made by a text-to-speech model (kokoro-82m)");
+    CHECK(audio::has_synthetic_mark(tag));
+    CHECK_FALSE(audio::has_synthetic_mark(sound));
+
+    // In front of the sound, it changes nothing of what a player plays.
+    std::vector<uint8_t> file = tag;
+    file.insert(file.end(), sound.begin(), sound.end());
+    const DecodedAudio plain = decode_mp3(sound.data(), sound.size());
+    const DecodedAudio marked = decode_mp3(file.data(), file.size());
+    REQUIRE(plain.ok);
+    REQUIRE(marked.ok);
+    CHECK(marked.sample_rate == rate);
+    CHECK(marked.samples == plain.samples);
 }
 
 TEST_CASE("mp3: encoding piece by piece gives the same bytes as encoding at once") {

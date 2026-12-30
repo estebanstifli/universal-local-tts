@@ -10,18 +10,26 @@
         <OutDir>/include/audiocpp.h
         <OutDir>/bin/audiocpp.dll, audiocpp.lib, espeak-ng-data.bin, licenses/...
 
+    With -CpuArch portable the processor code and the graphics backend are libraries of their
+    own beside audiocpp.dll (ggml-cpu-<instruction set>.dll, ggml-vulkan.dll), which the engine
+    looks for when it starts and picks from: one build runs on every processor, and a machine
+    without a usable graphics driver simply does not load the backend.
+
 .PARAMETER Source
     Path to an audio.cpp checkout.
 
 .PARAMETER Backend
-    cpu (default), cuda or vulkan. GPU backends need the matching SDK installed.
+    cpu (default), cuda or vulkan. GPU backends need the matching SDK: for vulkan, the one
+    install-vulkan-sdk.ps1 downloads, the one VULKAN_SDK names, or -VulkanSdk.
 
 .PARAMETER Models
-    Comma separated audio.cpp model targets. The default set is the lightweight TTS families.
+    Comma separated audio.cpp model targets. Without it, every family of the checkout that
+    synthesizes speech (scripts/audiocpp_targets.py works that out, and needs Python).
 
 .PARAMETER CpuArch
-    native (default, fastest on this machine, NOT redistributable) or avx2 / baseline for
-    binaries that must run on other CPUs.
+    native (default, fastest on this machine, NOT redistributable), avx2 or baseline for
+    binaries that must run on other CPUs, or portable: every instruction set, each in a
+    library of its own, the best one the processor has chosen when the engine starts.
 
 .PARAMETER NoStaticEspeak
     Do not build the statically linked eSpeak-ng (GPL-3.0-or-later). Kokoro then needs an
@@ -32,10 +40,11 @@ param(
     [string]$Source = "",
     [ValidateSet("cpu", "cuda", "vulkan")]
     [string]$Backend = "cpu",
-    [string]$Models = "kokoro_tts,pocket_tts,supertonic,kitten_tts,piper_tts",
-    [ValidateSet("native", "avx2", "baseline")]
+    [string]$Models = "",
+    [ValidateSet("native", "avx2", "baseline", "portable")]
     [string]$CpuArch = "native",
     [string]$OutDir = "",
+    [string]$VulkanSdk = "",
     [switch]$NoStaticEspeak,
     [int]$Jobs = 0
 )
@@ -56,6 +65,32 @@ $Source = (Resolve-Path $Source).Path
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "build/audiocpp-$Backend" }
 $BuildDir = Join-Path $OutDir "_build"
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
+
+# --- Which families ---------------------------------------------------------
+if (-not $Models) {
+    $python = @("python", "python3", "py") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+    if (-not $python) { throw "Python is needed to list the speech families of the checkout. Install it or pass -Models." }
+    $listed = & $python (Join-Path $PSScriptRoot "audiocpp_targets.py") --source $Source --task tts
+    if ($LASTEXITCODE -ne 0 -or -not $listed) { throw "scripts/audiocpp_targets.py could not list the speech families of $Source." }
+    $Models = "$(@($listed)[0])".Trim()
+    Write-Host "Building every speech family of the checkout: $($Models.Split(',').Count) targets"
+}
+
+# --- Vulkan SDK -------------------------------------------------------------
+if ($Backend -eq "vulkan") {
+    if (-not $VulkanSdk) { $VulkanSdk = $env:VULKAN_SDK }
+    if (-not $VulkanSdk) {
+        $VulkanSdk = Get-ChildItem (Join-Path $RepoRoot "build/tools/vulkan-sdk") -Directory -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path (Join-Path $_.FullName "Bin/glslc.exe") } |
+            Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $VulkanSdk -or -not (Test-Path (Join-Path $VulkanSdk "Bin/glslc.exe"))) {
+        throw "No Vulkan SDK found. Run scripts/install-vulkan-sdk.ps1, or pass -VulkanSdk <folder>."
+    }
+    $VulkanSdk = (Resolve-Path $VulkanSdk).Path
+    $env:VULKAN_SDK = $VulkanSdk
+    $env:PATH = "$(Join-Path $VulkanSdk 'Bin');$env:PATH"
+}
 
 # --- MSVC environment -------------------------------------------------------
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
@@ -79,6 +114,9 @@ $cmakeArgs = @(
     "-DAUDIOCPP_BUILD_C_API=ON",
     "-DAUDIOCPP_MODEL_SET=custom",
     "-DAUDIOCPP_MODELS=$Models",
+    # The description of every family goes into the library: a model file that does not carry
+    # its own is still understood, wherever the program is installed.
+    "-DAUDIOCPP_DEPLOYMENT_BUILD=ON",
     "-DENGINE_BUILD_TESTS=OFF",
     "-DENGINE_BUILD_EXAMPLES=OFF"
 )
@@ -87,6 +125,7 @@ switch ($CpuArch) {
     "native"   { $cmakeArgs += "-DENGINE_ENABLE_NATIVE_CPU=ON" }
     "avx2"     { $cmakeArgs += @("-DENGINE_ENABLE_NATIVE_CPU=OFF", "-DGGML_AVX=ON", "-DGGML_AVX2=ON", "-DGGML_FMA=ON", "-DGGML_F16C=ON") }
     "baseline" { $cmakeArgs += "-DENGINE_ENABLE_NATIVE_CPU=OFF" }
+    "portable" { $cmakeArgs += @("-DENGINE_ENABLE_NATIVE_CPU=OFF", "-DENGINE_ENABLE_CPU_ALL_VARIANTS=ON") }
 }
 switch ($Backend) {
     "cuda"   { $cmakeArgs += "-DENGINE_ENABLE_CUDA=ON" }
@@ -120,8 +159,9 @@ if (Test-Path (Join-Path $builtBin "licenses")) {
 $commit = (& git -C $Source rev-parse HEAD 2>$null)
 # The manifest ships next to the library so the service can report what the engine was built with.
 # It deliberately omits local paths.
+# `plugins`: the backends are libraries beside this one, and one that is missing is not available.
 $manifest = [ordered]@{
-    commit = "$commit"; backend = $Backend; models = $Models.Split(",")
+    commit = "$commit"; backend = $Backend; plugins = ($CpuArch -eq "portable"); models = $Models.Split(",")
     cpu_arch = $CpuArch; static_espeak = (-not $NoStaticEspeak); built_at = (Get-Date).ToUniversalTime().ToString("o")
 } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $stageBin "audiocpp-build.json"), $manifest, (New-Object Text.UTF8Encoding $false))

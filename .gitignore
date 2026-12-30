@@ -12,6 +12,8 @@ CMakeUserPresets.json
 *.gguf
 *.wav
 !tests/data/*.wav
+# The recordings that come with the program, for the models that clone a voice.
+!/voices/*.wav
 
 # Editors and OS
 .vs/

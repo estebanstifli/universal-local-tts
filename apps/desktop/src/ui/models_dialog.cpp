@@ -5,10 +5,12 @@
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -43,10 +45,25 @@ QString ModelsDialog::commercialUse(const ModelEntry & model) {
     return tr("Commercial use: not stated, see the license");
 }
 
+bool ModelsDialog::speaksWithRecordings(const ModelEntry & model) {
+    // What the service found when it tried the model, and the word of the catalog until then.
+    if (model.installed && model.prepared == QLatin1String("ready")) return model.recorded_voices;
+    return model.clones && !model.unusable();
+}
+
+QString ModelsDialog::recordedVoicePhrase() { return tr("recorded voice"); }
+
+void ModelsDialog::showRecordedVoiceModels() {
+    search_->setText(recordedVoicePhrase());
+    search_->setFocus();
+}
+
 QString ModelsDialog::stateText(const ModelEntry & model) {
     if (model.download == QLatin1String("queued")) return tr("Waiting to download");
     if (model.download == QLatin1String("downloading")) return tr("Downloading, %1 %").arg(percent_of(model));
     if (model.download == QLatin1String("verifying")) return tr("Checking the download");
+    if (model.preparing()) return tr("Installed, being tried");
+    if (model.unusable()) return tr("Installed, does not work here");
     if (model.installed) return model.loaded ? tr("Installed, in use") : tr("Installed");
     if (model.download == QLatin1String("failed")) return tr("Not installed, the download failed");
     if (has_leftovers(model)) return tr("Not installed, download stopped at %1 %").arg(percent_of(model));
@@ -56,7 +73,7 @@ QString ModelsDialog::stateText(const ModelEntry & model) {
 ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(parent), store_(store) {
     setWindowTitle(tr("Models"));
     setWindowIcon(appIcon());
-    resize(780, 460);
+    resize(800, 520);
 
     confirm_ = [this](const QString & title, const QString & text, const QString & action) {
         QMessageBox box(QMessageBox::Question, title, text, QMessageBox::Cancel, this);
@@ -72,6 +89,12 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     list_ = new QListWidget(this);
     list_->setObjectName(QStringLiteral("models_list"));
     list_->setAccessibleName(tr("Models"));
+    // There are a couple of hundred of them: a name, a language or a license finds one.
+    search_ = new QLineEdit(this);
+    search_->setObjectName(QStringLiteral("models_search"));
+    search_->setClearButtonEnabled(true);
+    search_->setPlaceholderText(tr("Search by name, language or license, or \"recorded voice\""));
+    search_->setAccessibleName(tr("Search the models"));
 
     title_ = new QLabel(this);
     QFont heading = title_->font();
@@ -106,6 +129,17 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     cancel_->setObjectName(QStringLiteral("model_cancel"));
     remove_ = new QPushButton(tr("D&elete..."), this);
     remove_->setObjectName(QStringLiteral("model_remove"));
+    prepare_ = new QPushButton(tr("&Try it again"), this);
+    prepare_->setObjectName(QStringLiteral("model_prepare"));
+    prepare_->setToolTip(tr("Load the model and have it say a sentence, to find out again whether and how it works here"));
+    const auto picture = [](QPushButton * button, Picture which) {
+        button->setIcon(pictureIcon(which));
+        button->setIconSize(QSize(20, 20));
+    };
+    picture(download_, Picture::Download);
+    picture(cancel_, Picture::Stop);
+    picture(remove_, Picture::Trash);
+    picture(prepare_, Picture::Play);
     refresh_ = new QPushButton(tr("Check &again"), this);
     refresh_->setObjectName(QStringLiteral("models_refresh"));
     refresh_->setToolTip(tr("Look again at what is installed"));
@@ -117,6 +151,7 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     change_folder_ = new QPushButton(tr("Change &folder..."), this);
     change_folder_->setObjectName(QStringLiteral("models_change_folder"));
     change_folder_->setToolTip(tr("Keep the models in another folder, on any drive. The ones that are installed are moved there."));
+    picture(change_folder_, Picture::Folder);
     auto * const close = new QDialogButtonBox(QDialogButtonBox::Close, this);
     close->addButton(refresh_, QDialogButtonBox::ActionRole);
 
@@ -124,7 +159,16 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     auto * const right_layout = new QVBoxLayout(right);
     right_layout->setContentsMargins(6, 0, 0, 0);
     right_layout->addWidget(title_);
-    right_layout->addWidget(details_, 1);
+    // What is known of a model can be more than the window is tall: it scrolls.
+    auto * const details_area = new QScrollArea(right);
+    details_area->setFrameShape(QFrame::NoFrame);
+    details_area->setWidgetResizable(true);
+    details_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    details_area->setFocusPolicy(Qt::NoFocus);
+    details_area->setWidget(details_);
+    details_area->viewport()->setAutoFillBackground(false);
+    details_->setAutoFillBackground(false);
+    right_layout->addWidget(details_area, 1);
     right_layout->addWidget(problem_);
     right_layout->addWidget(progress_text_);
     right_layout->addWidget(progress_);
@@ -132,11 +176,18 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
     actions->addWidget(download_);
     actions->addWidget(cancel_);
     actions->addWidget(remove_);
+    actions->addWidget(prepare_);
     actions->addStretch(1);
     right_layout->addLayout(actions);
 
+    auto * const left = new QWidget(this);
+    auto * const left_layout = new QVBoxLayout(left);
+    left_layout->setContentsMargins(0, 0, 0, 0);
+    left_layout->addWidget(search_);
+    left_layout->addWidget(list_, 1);
+
     auto * const splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->addWidget(list_);
+    splitter->addWidget(left);
     splitter->addWidget(right);
     splitter->setStretchFactor(0, 2);
     splitter->setStretchFactor(1, 3);
@@ -157,6 +208,10 @@ ModelsDialog::ModelsDialog(ModelStore & store, QWidget * parent) : QDialog(paren
         if (const QString id = selectedId(); !id.isEmpty()) store_.cancel(id);
     });
     connect(remove_, &QPushButton::clicked, this, &ModelsDialog::askRemove);
+    connect(prepare_, &QPushButton::clicked, this, [this] {
+        if (const QString id = selectedId(); !id.isEmpty()) store_.prepare(id);
+    });
+    connect(search_, &QLineEdit::textChanged, this, &ModelsDialog::reload);
     connect(change_folder_, &QPushButton::clicked, this, &ModelsDialog::askFolder);
     connect(refresh_, &QPushButton::clicked, this, [this] {
         problem_->hide();
@@ -212,13 +267,29 @@ void ModelsDialog::offerDownload(const QString & id) {
 void ModelsDialog::reload() {
     // The rows are kept and only rewritten, so that a screen reader is not told about a new
     // list twice a second while a download runs.
-    const QList<ModelEntry> & models = store_.models();
+    // What is on this computer, or on its way, comes first; then the catalog's order, which has
+    // the models this project tried before the ones it only lists.
+    QList<const ModelEntry *> models;
+    const QStringList words = search_->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const auto matches = [&](const ModelEntry & model) {
+        if (words.isEmpty()) return true;
+        QString about = model.name + QLatin1Char(' ') + model.id + QLatin1Char(' ') + model.license;
+        // The models that speak with the voice of a recording are found by saying so.
+        if (speaksWithRecordings(model)) about += QLatin1Char(' ') + recordedVoicePhrase();
+        for (const QString & tag : model.languages) about += QLatin1Char(' ') + tag + QLatin1Char(' ') + languageName(tag);
+        return std::all_of(words.begin(), words.end(), [&](const QString & word) { return about.contains(word, Qt::CaseInsensitive); });
+    };
+    for (const bool here : {true, false}) {
+        for (const ModelEntry & model : store_.models()) {
+            if ((model.installed || model.downloading()) == here && matches(model)) models.append(&model);
+        }
+    }
     const QString keep = selectedId();
     const QSignalBlocker blocker(list_);
     while (list_->count() > models.size()) delete list_->takeItem(list_->count() - 1);
     while (list_->count() < models.size()) new QListWidgetItem(list_);
     for (int row = 0; row < models.size(); ++row) {
-        const ModelEntry & model = models.at(row);
+        const ModelEntry & model = *models.at(row);
         QListWidgetItem * const item = list_->item(row);
         const QString text = tr("%1 - %2").arg(model.name, stateText(model));
         if (item->text() != text) item->setText(text);
@@ -227,7 +298,7 @@ void ModelsDialog::reload() {
     if (!keep.isEmpty()) select(keep);
     if (!list_->currentItem() && list_->count() > 0) {
         const ModelEntry * const first = store_.defaultModel();
-        if (first) select(first->id);
+        if (first && search_->text().isEmpty()) select(first->id);
         if (!list_->currentItem()) list_->setCurrentRow(0);
     }
     folder_->setText(store_.folder().isEmpty() ? QString() : tr("Models are installed in %1").arg(store_.folder()));
@@ -256,11 +327,13 @@ void ModelsDialog::showSelected() {
     const bool moving = store_.moving();
     change_folder_->setEnabled(store_.loaded() && !moving && !store_.downloading());
     if (!model) {
-        title_->setText(store_.loaded() ? tr("The service has no models in its catalog.") : tr("Asking the speech service..."));
+        title_->setText(!store_.loaded()            ? tr("Asking the speech service...")
+                        : store_.models().isEmpty() ? tr("The service has no models in its catalog.")
+                                                    : tr("No model is called that."));
         details_->clear();
         progress_->hide();
         progress_text_->hide();
-        for (QPushButton * const button : {download_, cancel_, remove_}) button->setEnabled(false);
+        for (QPushButton * const button : {download_, cancel_, remove_, prepare_}) button->setEnabled(false);
         return;
     }
     title_->setText(model->name);
@@ -273,13 +346,32 @@ void ModelsDialog::showSelected() {
     lines << tr("State: %1").arg(stateText(*model));
     lines << tr("Size: %1").arg(dataSize(model->bytes));
     lines << tr("Voices: %1").arg(model->voices);
+    // Before the download, when it helps to choose; afterwards the lines below say what was found.
+    if (model->clones && !model->installed) lines << tr("Speaks with a recorded voice: yes (it copies the voice of a recording)");
     if (!languages.isEmpty()) lines << tr("Languages: %1").arg(languages.join(tr(", ")));
     lines << tr("License: %1").arg(model->license.isEmpty() ? tr("not stated") : model->license);
     lines << commercialUse(*model);
     if (!model->license_notes.isEmpty()) lines << model->license_notes;
     if (!model->license_url.isEmpty()) lines << tr("About the model and its license: %1").arg(model->license_url);
     if (!model->source.isEmpty()) lines << tr("Downloaded from: %1").arg(model->source);
-    if (!model->verified) lines << QString() << tr("This model has not been tried with this version of the program.");
+    if (!model->verified) {
+        lines << QString()
+              << tr("Nobody at this project has tried this model: it is listed as the speech engine describes it. "
+                    "After the download it is loaded and asked for a sentence, to find out whether and how it works on this computer.");
+    }
+    if (model->unusable()) {
+        lines << QString() << tr("It does not work here: %1").arg(model->prepare_error);
+    } else if (model->installed && model->prepared == QLatin1String("ready")) {
+        if (model->recorded_voices) {
+            lines << QString()
+                  << (model->own_voices ? tr("It also speaks with the voice of a recording.")
+                                        : tr("It has no voice of its own: it speaks with the voice of a recording."));
+        }
+        if (!model->prepare_backend.isEmpty()) lines << tr("Tried on: %1").arg(model->prepare_backend);
+        if (model->cut_short) {
+            lines << tr("When it was tried it stopped before the end of its sentence: it may cut what it reads.");
+        }
+    }
     if (model->download == QLatin1String("failed") && !model->download_error.isEmpty()) {
         lines << QString() << tr("The download failed: %1").arg(model->download_error);
     }
@@ -310,6 +402,7 @@ void ModelsDialog::showSelected() {
     download_->setText(has_leftovers(*model) ? tr("Continue the &download...") : tr("&Download..."));
     cancel_->setEnabled(downloading);
     remove_->setEnabled(!moving && !downloading && (model->installed || has_leftovers(*model)));
+    prepare_->setEnabled(!moving && model->installed && !model->preparing());
 }
 
 void ModelsDialog::askFolder() {

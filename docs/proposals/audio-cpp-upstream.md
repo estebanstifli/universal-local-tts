@@ -1,6 +1,6 @@
 # Proposals for audio.cpp
 
-Universal Local TTS uses audio.cpp without modifying it. These are the five things that today have
+Universal Local TTS uses audio.cpp without modifying it. These are the seven things that today have
 to be worked around from outside and that it would make sense to propose to the original project.
 None is implemented or submitted; the current design does not depend on their being accepted.
 
@@ -138,3 +138,59 @@ French. The session remains usable after the error.
 **Change.** Have audio.cpp segment by phonemes on that path (the message itself announces it as
 pending), or have it expose the symbol count of a text so that the integrator can chunk exactly
 instead of estimating.
+
+## 6. Saying what a package can do
+
+**Problem.** Since version 0.1.2 the catalog lists every package of every family with the `tts`
+task, generated from `model_specs/*.json` and the documentation. What those say is of a family,
+and a package differs from its family in ways the C API does not tell:
+
+- Which file loads it. A package of several GGUF files is opened through one of them, and it is
+  not always the first.
+- Its voices and its languages. sanoTTS lists 14 languages and the package tried speaks one;
+  the engine says so only when a sentence is asked for (`this sanoTTS voice supports language
+  'en' only`). This is proposal 2 again, and wider.
+- Whether it speaks with a voice of its own, with a recording, or with a recording only under
+  the `clon` task; and whether a request may name a language at all.
+- Whether it is a model one reads with. `vocos-mel-24khz` is listed under `tts` and is a
+  vocoder; Auk is one model in three packages.
+
+**What this project does in the meantime.** It *prepares* each installed model: loads it, asks
+for a sentence with each combination until one speaks, then for a sentence in every language
+and with every voice the family lists, and keeps what was refused
+([ARCHITECTURE.md](../../ARCHITECTURE.md#preparing-a-model)). It takes from seconds to minutes
+for each model, and finds out by error message what the package could say.
+
+**Change.** Calls on a loaded model, or a field of the package's metadata that the conversion
+writes: the voices and languages this package has, whether a speaker reference is taken,
+required or refused, and the task to ask for. And in the specs, the file a package is loaded
+through.
+
+**Isolated test.** For each package of the published catalog, compare what the calls answer
+with what a request for one sentence does: no voice or language that is listed may be refused,
+and none that is refused may be listed.
+
+## 7. The Vulkan backend ends the process with Inflect v2
+
+**Problem, seen once.** On Windows 10 with an RTX 3070, with the library built at commit
+`def3c5f0` with `-DENGINE_ENABLE_VULKAN=ON` and the backends as separate libraries, loading
+`inflect-micro-v2` on the Vulkan backend and asking it for a sentence aborts the process:
+
+```
+ggml-vulkan.cpp:6843: GGML_ASSERT(allow_misalign || misalign_bytes == 0) failed
+```
+
+The same package speaks on the processor. Of 18 packages of 16 families tried on that card, it
+was the only one; Chotu reports that it does not run there and falls back by itself, which is
+what an integrator can handle. An abort cannot be handled: the program that embeds the library
+is gone, and here it was the service that every other program speaks through.
+
+**What this project does in the meantime.** It tries each model on a graphics backend in a
+child process first, and keeps on the processor one whose child did not come back.
+
+**Change.** The fault itself is in ggml or in how the family lays out a buffer, and has not
+been looked into here. Whatever it is, a backend that cannot run a graph should make
+`audiocpp_session_run` return an error, as Chotu's path does.
+
+**Isolated test.** The package, the Vulkan backend, one sentence: an error status or audio,
+and a process that is still there.

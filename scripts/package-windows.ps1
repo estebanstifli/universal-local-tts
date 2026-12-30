@@ -80,8 +80,10 @@ $noticesCommit = (Get-Content (Join-Path $packaging 'licenses\audio.cpp\COMMIT')
 if ($engine.commit -ne $noticesCommit) {
     throw "The engine was built from audio.cpp $($engine.commit), and the license notices in packaging\licenses\audio.cpp are those of $noticesCommit. Bring the notices up to date with the libraries that commit bundles, and its COMMIT file with them."
 }
-if ($engine.backend -ne 'cpu') {
-    throw "The engine in $BinDir is a '$($engine.backend)' build. Only the CPU engine is packaged: the files a graphics card build needs from its vendor are not ours to hand out without their terms."
+# Vulkan is the one graphics backend that is packaged: all of it is built from open source, and
+# what it needs of the card's vendor (vulkan-1.dll) comes with the graphics driver, not with us.
+if ($engine.backend -notin @('cpu', 'vulkan')) {
+    throw "The engine in $BinDir is a '$($engine.backend)' build. Only the CPU and the Vulkan engine are packaged: the files another graphics card build needs from its vendor are not ours to hand out without their terms."
 }
 if (-not $engine.static_espeak) { throw 'The engine was built without eSpeak NG inside: the package would lack its phonemizer.' }
 if ($engine.cpu_arch -eq 'native' -and -not $AllowNativeEngine) {
@@ -166,6 +168,29 @@ foreach ($file in $programs) {
     }
     Copy-Staged $from $file
 }
+
+# An engine built with -CpuArch portable keeps its processor code and its graphics backend in
+# libraries of their own, which it looks for beside audiocpp.dll when it starts.
+$enginePlugins = ($engine.PSObject.Properties.Name -contains 'plugins') -and $engine.plugins
+if ($enginePlugins) {
+    $parts = @(Get-ChildItem $BinDir -File -Filter 'ggml*.dll')
+    foreach ($needed in @('ggml.dll', 'ggml-base.dll', 'ggml-cpu-x64.dll')) {
+        if ($parts.Name -notcontains $needed) { throw "Missing from ${BinDir}: $needed, a part of the engine it was built with (cpu_arch: $($engine.cpu_arch))." }
+    }
+    if ($engine.backend -ne 'cpu' -and $parts.Name -notcontains "ggml-$($engine.backend).dll") {
+        throw "Missing from ${BinDir}: ggml-$($engine.backend).dll, the backend the engine was built with."
+    }
+    foreach ($part in $parts) { Copy-Staged $part.FullName $part.Name }
+} elseif ($engine.backend -ne 'cpu') {
+    throw "The engine in $BinDir has the $($engine.backend) backend built into audiocpp.dll, which then needs its driver on every computer. Build it with scripts\build-audiocpp.ps1 -CpuArch portable, where the backend is a library that is simply not loaded without one."
+}
+
+# The recordings that the models which clone a voice speak with until the user adds their own.
+$voices = Join-Path $BinDir 'voices'
+if (-not (Test-Path (Join-Path $voices 'prompt_text')) -or -not (Get-ChildItem $voices -Filter '*.wav')) {
+    throw "Missing from ${BinDir}: the voices folder, with its recordings and their words (the build copies it from the repository)."
+}
+Copy-Staged $voices 'voices'
 
 # For programs that use the service through its library.
 Copy-Staged (Join-Path $repo 'sdk\c\include\utts.h') 'sdk\include\utts.h'
@@ -287,6 +312,9 @@ foreach ($binary in $binaries) {
             continue
         }
         if ($read.Is64 -and (Test-Path (Join-Path $stage $import))) { continue }
+        # The Vulkan loader belongs to the graphics driver, which installs it. A computer that
+        # has none does not load this one library, and the engine works on the processor.
+        if ($binary.Name -eq 'ggml-vulkan.dll' -and $import -eq 'vulkan-1.dll') { continue }
         $inSystem = Join-Path $systemDir $import
         if (-not (Test-Path $inSystem)) { $problems += "$($binary.Name) needs $import, which is neither in the package nor in Windows." }
         elseif (-not (Test-PartOfWindows $inSystem)) { $problems += "$($binary.Name) needs $import, which is on this machine and is not a part of Windows: it has to go in the package." }
@@ -361,7 +389,9 @@ function ConvertTo-Pascal([string]$Text) { "'" + $Text.Replace("'", "''") + "'" 
 
 $catalog = Get-Content (Join-Path $stage 'catalog\models.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $lines = @('procedure AddCatalogModels();', 'begin')
-foreach ($model in $catalog.models) {
+# The models this project has tried. The others, which the catalog lists as audio.cpp describes
+# them, are for the reader's Models window: there are a couple of hundred, and some do not work.
+foreach ($model in @($catalog.models | Where-Object { $_.verified })) {
     if ($model.id -notmatch '^[a-z0-9][a-z0-9._-]*$') { throw "The model id '$($model.id)' cannot go on a command line as it is." }
     $bytes = ($model.download.files | Measure-Object size -Sum).Sum
     $megabytes = [int][Math]::Round($bytes / 1e6)

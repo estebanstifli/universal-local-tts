@@ -3,7 +3,11 @@
 How to install it in four steps is in the [README](../README.md#install-on-windows). This page has the rest:
 what each page does, installing without questions, and installing for all users.
 
-`UniversalLocalTTS-<version>-windows-x64-setup.exe` holds the programs and no voice model.
+`UniversalLocalTTS-<version>-windows-x64-setup.exe` holds the programs and no voice model. From
+version 0.1.2 the speech engine in it speaks with every model of its project, not only with the
+four of earlier versions, chooses its code for the processor it finds, and can use a graphics
+card through Vulkan where the driver has it; that makes the installer some 12 MB larger, and
+the installed program about 160 MB instead of 75.
 
 What it does:
 
@@ -12,8 +16,9 @@ What it does:
 - It asks, on a page of its own, for **the folder of the voice models**, which is apart from
   the program and can be on any drive. See
   [Where the models are kept](configuration.md#where-the-models-are-kept).
-- It asks **which models to download**: Kokoro is ticked, and the other three of the catalog
-  are listed with their size and license. They are downloaded once the program is in place, by
+- It asks **which models to download**: Kokoro is ticked, and the other three models this
+  project has tried are listed with their size and license. The rest of the catalog is in the
+  reader, under *Tools > Models*. They are downloaded once the program is in place, by
   the service itself, which checks every file against its SHA-256. The download shows how far
   it is and can be skipped; the reader continues it later. A download that fails does not undo
   the installation: the installer says so, and the reader goes on with it.
@@ -35,7 +40,7 @@ by itself and can be deleted by hand.
 Without questions, for scripts:
 
 ```powershell
-.\UniversalLocalTTS-0.1.1-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
+.\UniversalLocalTTS-0.1.2-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /DIR="D:\Programs\Universal Local TTS" /MODELSDIR="E:\Speech\models" /MODELS=kokoro-82m,phonon-31m-en
 ```
 
@@ -43,7 +48,7 @@ Without questions, for scripts:
 |---|---|
 | `/DIR="..."` | The folder of the program |
 | `/MODELSDIR="..."` | The folder of the voice models, as a full path |
-| `/MODELS=a,b` | The models to download, by their names in the catalog; `/MODELS=none` for none. Without it: Kokoro on a first installation, nothing on an update |
+| `/MODELS=a,b` | The models to download, by their names in the catalog, among the four the installer lists; `/MODELS=none` for none. Without it: Kokoro on a first installation, nothing on an update |
 | `/TASKS="desktopicon,autostart"` | The desktop shortcut, and the reader started at sign-in |
 | `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/LOG="file"` | Inno Setup's own: no wizard, no window at all, no message boxes, and a log |
 | `/ALLUSERS` | Install for every user of the computer; see below |

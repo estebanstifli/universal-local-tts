@@ -167,6 +167,12 @@ install -m 644 "$BIN/espeak-ng-data.bin" "$BIN/audiocpp-build.json" "$BIN/utts-r
 mkdir -p "$CONTENTS/Resources/catalog" "$CONTENTS/Resources/docs"
 install -m 644 "$BIN/catalog/models.json" "$CONTENTS/Resources/catalog/"
 install -m 644 "$BIN/docs/openapi.yaml" "$CONTENTS/Resources/docs/"
+# The recordings that the models which clone a voice speak with until the user adds their own.
+[ -f "$BIN/voices/prompt_text" ] || die "the voices folder, with its recordings and their words, is not in $BIN"
+mkdir -p "$CONTENTS/Resources/voices"
+for file in "$BIN"/voices/*.wav "$BIN"/voices/*.json "$BIN/voices/prompt_text"; do
+    install -m 644 "$file" "$CONTENTS/Resources/voices/"
+done
 
 # ---- Qt ----------------------------------------------------------------------------------------
 # The two plugins the reader loads, and every Qt framework that the reader, the plugins or
@@ -266,7 +272,7 @@ ls "$LICENSES/espeak-ng"/*.tar.gz >/dev/null 2>&1 || die "the source of eSpeak N
 find "$LICENSES" -type d -exec chmod 755 {} +
 find "$LICENSES" -type f -exec chmod 644 {} +
 
-for item in espeak-ng-data.bin audiocpp-build.json catalog docs licenses; do
+for item in espeak-ng-data.bin audiocpp-build.json catalog docs licenses voices; do
     ln -s "../Resources/$item" "$CONTENTS/MacOS/$item"
 done
 
@@ -284,6 +290,10 @@ fill_in "$REPO/packaging/macos/voices.entitlements.in" "$STAGE/voices.entitlemen
 # As macOS writes such a list itself, without the comments: what reads it when the extension
 # is started is stricter than what reads it here.
 plutil -convert xml1 "$STAGE/voices.entitlements"
+# What the reader itself is signed with: the microphone, for recording a voice.
+cp "$REPO/packaging/macos/reader.entitlements" "$STAGE/reader.entitlements"
+plutil -lint "$STAGE/reader.entitlements" >/dev/null || die "reader.entitlements is not a valid property list"
+plutil -convert xml1 "$STAGE/reader.entitlements"
 
 # ---- The signature -----------------------------------------------------------------------------
 # From the inside out: the libraries and the helper programs first, the application last,
@@ -301,7 +311,7 @@ sign --identifier "$BUNDLE_ID.service" "$CONTENTS/MacOS/utts-service"
 sign --identifier "$BUNDLE_ID.cli" "$CONTENTS/MacOS/utts"
 sign --identifier "$BUNDLE_ID.voices-relay" "$CONTENTS/MacOS/utts-voices-relay"
 sign --entitlements "$STAGE/voices.entitlements" "$EXTENSION"
-sign "$APP"
+sign --entitlements "$STAGE/reader.entitlements" "$APP"
 codesign --verify --deep --strict "$APP" || die "the signature of the application does not verify"
 
 # ---- The disk image ----------------------------------------------------------------------------

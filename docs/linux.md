@@ -34,11 +34,12 @@ source.
 On Ubuntu 24.04:
 
 ```sh
-sudo apt install build-essential cmake ninja-build pkg-config git libcurl4 \
-    qt6-base-dev libqt6sql6-sqlite libxcb1-dev libxcb-keysyms1-dev libxcb-xtest0-dev dpkg-dev
+sudo apt install build-essential cmake ninja-build pkg-config git python3 libcurl4 \
+    qt6-base-dev libqt6sql6-sqlite libxcb1-dev libxcb-keysyms1-dev libxcb-xtest0-dev dpkg-dev \
+    libvulkan-dev spirv-headers glslc
 
 git clone https://github.com/0xShug0/audio.cpp ../audio.cpp
-sh scripts/build-audiocpp.sh --source ../audio.cpp --cpu-arch avx2   # the engine, once
+sh scripts/build-audiocpp.sh --source ../audio.cpp --cpu-arch portable --backend vulkan   # the engine, once
 sh scripts/build.sh --desktop                                        # the programs
 sh scripts/package-linux.sh --build-dir build/release                # the package
 sudo apt install ./build/release/package/universal-local-tts_*_amd64.deb
@@ -55,6 +56,15 @@ menu. It names the packages it needs from the libraries of the system it was bui
 for Ubuntu 24.04; other distributions have not been tried. `sudo apt remove universal-local-tts`
 ends the programs that are running and removes it; settings, history and models stay in
 `~/.config/universal-tts` and `~/.local/share/universal-tts`.
+
+The engine is built with every family of models that synthesizes speech, which takes a long
+while; `--models kokoro_tts,supertonic,kitten_tts,pocket_tts` builds only what the four models
+this project tried need. `--cpu-arch portable` puts the code for each generation of processor, and
+the Vulkan backend, in libraries of their own beside the engine's, which the package carries;
+the last three packages of the list above are only for that backend, and `--backend cpu`
+does without them. The package recommends `libvulkan1`, and the engine runs on the processor
+where it or a graphics driver with Vulkan is missing. **The Vulkan backend has not been
+loaded on Linux by anybody**: the container it was built and packaged in has no graphics card.
 
 Without the reader and the package, `sh scripts/build.sh` needs only a compiler with C++20,
 CMake 3.21 or later and make or Ninja; the programs are then in `build/release/bin`.

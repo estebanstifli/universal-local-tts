@@ -56,12 +56,14 @@
 #endif
 
 #include "app.h"
+#include "recordings.h"
 #include "support.h"
 #include "ui/history_dialog.h"
 #include "ui/icons.h"
 #include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
+#include "ui/voices_dialog.h"
 #include "utts.hpp"
 
 using namespace utts::reader;
@@ -262,6 +264,11 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
     entries.reload();
     VoicePicker picker(voices, QString());
     ModelsDialog models(store);
+    Recordings recordings;
+    VoicesDialog recorded(recordings, voices);
+    const QStringList languages{QStringLiteral("en-US"), QStringLiteral("es-ES")};
+    AddVoiceDialog record(AddVoiceDialog::Source::Microphone, languages);
+    AddVoiceDialog add(AddVoiceDialog::Source::File, languages);
 
     struct Window {
         const char * name;
@@ -273,7 +280,10 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
                               {"settings", &settings, true},
                               {"history", &entries, true},
                               {"voice picker", &picker, true},
-                              {"models", &models, true}};
+                              {"models", &models, true},
+                              {"recorded voices", &recorded, true},
+                              {"record a voice", &record, true},
+                              {"add a recording", &add, true}};
     int checked = 0;
     for (const Window & window : windows) {
         const QList<QWidget *> found = controls(window.widget);
@@ -296,7 +306,7 @@ TEST_CASE("app: every control has a name for screen readers, and the windows wor
         for (const QAction * const action : menu->actions()) menu_actions.append(action->text().remove(QLatin1Char('&')));
     }
     for (const std::string wanted : {"Pause", "Stop", "Previous sentence", "Next sentence", "Settings...", "History...", "Models...",
-                                     "Read this text", "Save as audio..."}) {
+                                     "Recorded voices...", "Read this text", "Save as audio..."}) {
         CAPTURE(wanted);
         CHECK(menu_actions.contains(QString::fromStdString(wanted)));
     }

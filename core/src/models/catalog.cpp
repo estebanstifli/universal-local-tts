@@ -13,6 +13,17 @@ namespace utts {
 
 using nlohmann::json;
 
+const char * to_string(Preparation::State state) noexcept {
+    switch (state) {
+        case Preparation::State::None: return "none";
+        case Preparation::State::Pending: return "pending";
+        case Preparation::State::Running: return "running";
+        case Preparation::State::Ready: return "ready";
+        case Preparation::State::Failed: return "failed";
+    }
+    return "none";
+}
+
 const VoiceInfo * ModelInfo::find_voice(std::string_view voice_id) const {
     for (const VoiceInfo & voice : voices) {
         if (voice.id == voice_id) return &voice;
@@ -50,6 +61,7 @@ ModelInfo parse_model(const json & node) {
     model.tier = node.value("tier", "light");
     model.precision = node.value("precision", "");
     model.verified = node.value("verified", false);
+    model.status = node.value("status", "");
     if (const auto it = node.find("license"); it != node.end() && it->is_object()) {
         model.license.spdx = it->value("spdx", "");
         model.license.url = it->value("url", "");
@@ -62,6 +74,7 @@ ModelInfo parse_model(const json & node) {
     if (const auto it = node.find("capabilities"); it != node.end() && it->is_object()) {
         model.streaming = it->value("streaming", false);
         model.voice_cloning = it->value("voice_cloning", false);
+        model.reference_text = it->value("reference_text", "");
     }
     model.max_chunk_chars = node.value("max_chunk_chars", 240);
     if (const auto it = node.find("max_chunk_chars_by_language"); it != node.end() && it->is_object()) {
@@ -98,12 +111,116 @@ ModelInfo parse_model(const json & node) {
         info.gender = voice.value("gender", "");
         model.voices.push_back(std::move(info));
     }
+    model.derived_voices = model.voices.empty();
+    model.presets = string_list(node.value("presets", json::array()));
+    model.language_codes = string_map(node.value("language_codes", json::object()));
     model.voice_aliases = string_map(node.value("voice_aliases", json::object()));
     model.load_options = string_map(node.value("load_options", json::object()));
     model.session_options = string_map(node.value("session_options", json::object()));
     model.request_options = string_map(node.value("request_options", json::object()));
     if (model.default_voice.empty() && !model.voices.empty()) model.default_voice = model.voices.front().id;
     return model;
+}
+
+bool starts_with_language(const std::string & tag, std::string_view primary) {
+    return tag.size() >= primary.size() && tag.compare(0, primary.size(), primary) == 0 &&
+           (tag.size() == primary.size() || tag[primary.size()] == '-');
+}
+
+// The voices of an entry that lists none. Only an installed model has them: what there is to
+// choose from is known for certain once it has been prepared, and until then it is what the
+// specs of its family suggest.
+}  // namespace
+
+bool Preparation::refuses(const std::string & language, const std::string & voice) const {
+    return !refused.empty() && std::find(refused.begin(), refused.end(), language + "|" + voice) != refused.end();
+}
+
+namespace {
+
+void derive_voices(ModelInfo & model, const std::vector<ReferenceVoice> & references) {
+    model.voices.clear();
+    model.default_voice.clear();
+    if (!model.installed) return;
+    const Preparation & found = model.preparation;
+    // Tried, and it did not speak: there is nothing to read with.
+    if (found.state == Preparation::State::Failed) return;
+    const bool known = found.state == Preparation::State::Ready;
+    // Until it is prepared: the voices its family names, or the one of a model that names none
+    // and takes no recording; and recordings, when the family takes them.
+    const std::string mode = known ? found.voice_mode : !model.presets.empty() ? "preset" : model.voice_cloning ? "" : "default";
+    const bool recordings = known ? found.reference : model.voice_cloning;
+    const bool with_language = !known || found.takes_language;
+
+    std::vector<std::string> languages = model.languages;
+    if (languages.empty()) languages.emplace_back();
+    // A voice that speaks several languages is listed once for each, as "es-Vivian".
+    const bool prefixed = languages.size() > 1;
+    for (const std::string & language : languages) {
+        const auto code = model.language_codes.find(language);
+        const std::string engine_language = with_language && code != model.language_codes.end() ? code->second : std::string();
+        const auto add = [&](VoiceInfo voice) {
+            if (prefixed) voice.id = language + "-" + voice.id;
+            if (!language.empty()) voice.language = language;
+            voice.engine_language = engine_language;
+            // A recording called as a voice the model has is not listed: the name is taken.
+            if (!model.find_voice(voice.id)) model.voices.push_back(std::move(voice));
+        };
+        if (mode == "preset") {
+            for (const std::string & preset : model.presets) {
+                if (known && found.refuses(language, preset)) continue;
+                VoiceInfo voice;
+                voice.id = preset;
+                voice.engine_id = preset;
+                voice.name = preset;
+                add(std::move(voice));
+            }
+        } else if (mode == "default" && !(known && found.refuses(language, {}))) {
+            VoiceInfo voice;
+            voice.id = "default";
+            voice.name = model.name;
+            voice.unnamed = true;
+            add(std::move(voice));
+        }
+        if (recordings) {
+            for (const ReferenceVoice & reference : references) {
+                // A model that wants the words of the recording cannot use one that has none.
+                if (model.reference_text == "required" && reference.text.empty()) continue;
+                VoiceInfo voice;
+                voice.id = reference.id;
+                voice.name = reference.name.empty() ? reference.id : reference.name;
+                voice.language = reference.language;
+                voice.gender = reference.gender;
+                voice.unnamed = true;
+                voice.reference_audio = reference.audio;
+                voice.reference_text = reference.text;
+                add(std::move(voice));
+            }
+        }
+    }
+    if (model.voices.empty()) return;
+    // The default: a voice of the model's own before a recording, and English when the model
+    // speaks it, as the curated entries have it. Of the recordings, one that speaks the language
+    // it was made in, which is where a cloned voice is itself; in English when there is such.
+    const auto fitness = [&](const VoiceInfo & voice) {
+        int points = starts_with_language(voice.language, "en") ? 2 : 0;
+        if (voice.reference_audio.empty()) return points + 8;
+        for (const ReferenceVoice & reference : references) {
+            if (reference.audio != voice.reference_audio || reference.language.empty()) continue;
+            const std::string_view primary = std::string_view(reference.language).substr(0, reference.language.find('-'));
+            if (starts_with_language(voice.language, primary)) points += 3;
+        }
+        return points;
+    };
+    const VoiceInfo * chosen = &model.voices.front();
+    int best = fitness(*chosen);
+    for (const VoiceInfo & voice : model.voices) {
+        if (const int points = fitness(voice); points > best) {
+            chosen = &voice;
+            best = points;
+        }
+    }
+    model.default_voice = chosen->id;
 }
 
 bool is_blend_expression(std::string_view voice) {
@@ -173,6 +290,47 @@ std::vector<std::filesystem::path> Catalog::model_roots() const {
 
 void Catalog::refresh() {
     std::lock_guard lock(mutex_);
+    refresh_locked();
+}
+
+void Catalog::keep_families(const std::vector<std::string> & families) {
+    std::lock_guard lock(mutex_);
+    std::vector<std::shared_ptr<const ModelInfo>> kept;
+    for (const auto & model : models_) {
+        if (std::find(families.begin(), families.end(), model->family) != families.end()) kept.push_back(model);
+    }
+    if (kept.empty() || kept.size() == models_.size()) return;
+    models_ = std::move(kept);
+    const auto has = [this](const std::string & id) {
+        return std::any_of(models_.begin(), models_.end(), [&](const auto & model) { return model->id == id; });
+    };
+    if (!has(default_model_)) default_model_ = models_.front()->id;
+}
+
+void Catalog::set_reference_voices(std::vector<ReferenceVoice> voices) {
+    std::lock_guard lock(mutex_);
+    references_ = std::move(voices);
+    refresh_locked();
+}
+
+std::vector<ReferenceVoice> Catalog::reference_voices() const {
+    std::lock_guard lock(mutex_);
+    return references_;
+}
+
+void Catalog::set_preparation(const std::string & id, Preparation preparation) {
+    std::lock_guard lock(mutex_);
+    for (auto & snapshot : models_) {
+        if (snapshot->id != id) continue;
+        ModelInfo model = *snapshot;
+        model.preparation = std::move(preparation);
+        snapshot = std::make_shared<const ModelInfo>(std::move(model));
+        refresh_locked();
+        return;
+    }
+}
+
+void Catalog::refresh_locked() {
     for (auto & snapshot : models_) {
         ModelInfo model = *snapshot;
         model.installed = false;
@@ -194,10 +352,13 @@ void Catalog::refresh() {
             }
             if (complete) {
                 model.installed = true;
-                model.entry_path = candidate;
+                // Preparing the model may have found that the engine opens another of its files.
+                const bool other = model.preparation.state == Preparation::State::Ready && !model.preparation.entry.empty();
+                model.entry_path = other ? root / platform::path_from_utf8(model.preparation.entry) : candidate;
                 break;
             }
         }
+        if (model.derived_voices) derive_voices(model, references_);
         snapshot = std::make_shared<const ModelInfo>(std::move(model));
     }
 }
@@ -278,7 +439,25 @@ ResolvedVoice Catalog::resolve(const std::string & requested_model, const std::s
         if (const auto alias = candidate.voice_aliases.find(voice); alias != candidate.voice_aliases.end()) {
             return candidate.find_voice(alias->second);
         }
-        return nullptr;
+        if (!candidate.derived_voices) return nullptr;
+        // A voice listed once for each language, named without one: a recording in the language
+        // it was made in, and any other voice in English, when the model speaks them.
+        const VoiceInfo * chosen = nullptr;
+        int best = -1;
+        for (const VoiceInfo & listed : candidate.voices) {
+            if (listed.language.empty() || listed.id != listed.language + "-" + voice) continue;
+            int points = starts_with_language(listed.language, "en") ? 1 : 0;
+            for (const ReferenceVoice & reference : references_) {
+                if (reference.audio != listed.reference_audio || reference.language.empty()) continue;
+                const std::string_view primary = std::string_view(reference.language).substr(0, reference.language.find('-'));
+                if (starts_with_language(listed.language, primary)) points += 2;
+            }
+            if (points > best) {
+                best = points;
+                chosen = &listed;
+            }
+        }
+        return chosen;
     };
 
     ResolvedVoice resolved;

@@ -9,6 +9,7 @@ add_executable(utts_unit_tests
     unit/test_mp3.cpp
     unit/mp3_decoder.cpp
     unit/test_service.cpp
+    unit/test_prepare.cpp
     unit/test_speechd.cpp
     unit/test_macvoices.cpp)
 target_link_libraries(utts_unit_tests PRIVATE utts_core utts_mp3 utts_miniaudio utts_json utts_speechd_module utts_macvoices_request

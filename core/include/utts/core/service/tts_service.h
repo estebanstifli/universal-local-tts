@@ -173,6 +173,20 @@ public:
     // Error(Busy): cancel them first. Returns the bytes freed.
     uint64_t remove_model(const std::string & model);
 
+    // Preparing a model (see Preparation): it is loaded, says a sentence with each kind of voice
+    // it may have, and what worked is written down and kept. This queues it and returns; it is
+    // done on the inference thread when nothing is being read, and ModelInfo::preparation says
+    // how it stands. A download that ends does this by itself. Throws Error(NotFound) and
+    // Error(ModelNotInstalled).
+    void prepare_model(const std::string & model);
+    // The same, done now and in this process, and neither kept nor shown in the catalog: what
+    // the process that ServiceConfig::prepare_elsewhere starts is for. The engine may stop the
+    // program in here.
+    Preparation prepare_here(const std::string & model);
+    // Reads the voice store again, after recordings were added to it or taken away. Returns how
+    // many there are.
+    size_t refresh_voices();
+
     std::vector<LoadedModelStatus> loaded_models() const;
     ServiceMetrics metrics();
 
@@ -215,6 +229,14 @@ private:
     bool model_has_jobs_locked(const std::string & model_id) const;
     void run_segment(const std::shared_ptr<SynthesisJob> & job);
     LoadedModel & ensure_loaded(const std::shared_ptr<const ModelInfo> & info, double & load_ms);
+    // Unloads what has to go for a model of this size to fit. Throws Error(OutOfMemory).
+    void make_room(const ModelInfo & info);
+    void queue_preparation(const std::string & model_id);
+    void prepare_now(const std::string & model_id);
+    Preparation probe(const std::shared_ptr<const ModelInfo> & info);
+    Preparation probe_or_say_why(const std::shared_ptr<const ModelInfo> & info);
+    // The audio of a recording of the voice store, read once and kept.
+    std::shared_ptr<const EngineAudio> recording(const std::filesystem::path & path);
     bool unload_now(const std::string & model_id);
     bool evict_least_recent(const std::string & keep);
     void publish_loaded();
@@ -232,6 +254,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<std::shared_ptr<ControlTask>> control_;
+    std::deque<std::string> prepare_queue_;  // models waiting to be prepared
     std::vector<std::shared_ptr<SynthesisJob>> jobs_;
     bool stopping_ = false;
     uint64_t next_job_id_ = 1;
@@ -250,6 +273,13 @@ private:
 
     // Owned by the inference thread.
     std::map<std::string, LoadedModel> loaded_;
+    // What preparing each model found, as it is kept in the state folder.
+    std::map<std::string, Preparation> prepared_;
+    struct Recording {
+        std::filesystem::file_time_type written;
+        std::shared_ptr<const EngineAudio> audio;
+    };
+    std::map<std::filesystem::path, Recording> recordings_;
 
     std::thread worker_;
 };

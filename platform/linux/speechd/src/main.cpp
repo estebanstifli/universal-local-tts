@@ -17,6 +17,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <mutex>
 #include <string>
 
 #include "module.h"
@@ -84,13 +86,25 @@ public:
         std::vector<Voice> result;
         utts_voice_list * list = nullptr;
         if (!lister_ || utts_voices(lister_, nullptr, nullptr, &list) != UTTS_OK || !list) return result;
+        std::map<std::string, std::string> models;
         const size_t count = utts_voice_list_count(list);
         for (size_t i = 0; i < count; ++i) {
             const utts_voice * const voice = utts_voice_list_get(list, i);
             if (!voice || !voice->installed || !voice->id) continue;
-            result.push_back({voice->id, voice->language ? voice->language : "", voice->gender ? voice->gender : ""});
+            // Two models can have a voice of the same name: a recording of the voice store is a
+            // voice of every model that reads with recordings. The first keeps the name, and
+            // the others are listed as "model/voice", which the service takes as it is.
+            const std::string model = voice->model ? voice->model : "";
+            std::string name = voice->id;
+            if (!models.emplace(name, model).second) {
+                name = model + "/" + voice->id;
+                models.emplace(name, model);
+            }
+            result.push_back({name, voice->language ? voice->language : "", voice->gender ? voice->gender : ""});
         }
         utts_voice_list_free(list);
+        const std::lock_guard lock(mutex_);
+        models_ = std::move(models);
         return result;
     }
 
@@ -99,6 +113,10 @@ public:
         utts_speak_options_init(&options);
         options.text = request.text.c_str();
         options.voice = request.voice.empty() ? nullptr : request.voice.c_str();
+        // The model the voice was listed with: without it the service would look for the name
+        // in its default model first, which can have another voice called the same.
+        const std::string model = model_of(request.voice);
+        if (!model.empty() && request.voice.find('/') == std::string::npos) options.model = model.c_str();
         options.language = request.language.empty() ? nullptr : request.language.c_str();
         options.speed = request.speed;
         // The volume is applied by the module, to the samples it passes on.
@@ -128,6 +146,12 @@ public:
     }
 
 private:
+    std::string model_of(const std::string & voice) {
+        const std::lock_guard lock(mutex_);
+        const auto found = models_.find(voice);
+        return found == models_.end() ? std::string() : found->second;
+    }
+
     bool open(utts_client *& client, std::string & error) {
         if (client) return true;
         utts_connect_options options;
@@ -147,6 +171,8 @@ private:
     Configuration configuration_;
     utts_client * speaker_ = nullptr;
     utts_client * lister_ = nullptr;
+    std::mutex mutex_;
+    std::map<std::string, std::string> models_;  // the model of each voice, by the name it was listed with
 };
 
 }  // namespace

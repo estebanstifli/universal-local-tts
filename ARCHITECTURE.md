@@ -15,7 +15,9 @@ status of each piece is in [PROGRESS.md](PROGRESS.md); the verified compatibilit
    macOS extension, REST clients) is a thin client.
 2. **The engine is an unmodified dependency.** audio.cpp is consumed only through its stable C ABI
    (`include/audiocpp.h`, ABI 0.7), as a dynamic library. Switching from CPU to CUDA or Vulkan means
-   swapping a DLL, not rebuilding the project.
+   swapping a DLL, not rebuilding the project. The packaged engine goes further: its code for
+   each generation of processor and its Vulkan backend are libraries beside it (`ggml-cpu-*`,
+   `ggml-vulkan`), and it loads the ones the machine can use when it starts.
 3. **Portable core.** `core/` is standard C++20. Platform-specific code lives behind small
    interfaces in `platform/`.
 4. **Local by default.** The service listens on a named pipe or a Unix socket belonging to the user
@@ -116,7 +118,7 @@ and their tests, is built and tested without the engine (`-DUTTS_BUILD_SERVICE=O
 | `inference/` | `IEngine`, `IEngineModel`, `IEngineSession`. `AudioCppEngine`, in `utts_engine_audiocpp`, is the real implementation on top of the C API. |
 | `text/` | Normalization (whitespace, control characters, Markdown) and segmentation into sentences and chunks with a "speech cost" budget. |
 | `audio/` | float→PCM16 conversion, gain, downmix to mono, WAV, trimming of the padding silence, and speed change without altering the pitch (WSOLA) for models that do not do it natively. MP3 output is a library of its own, `utts_mp3`, the only one that links LAME: the service, the CLI and the reader link it; the SDK and the SAPI engine do not. |
-| `models/` | Catalog of models and voices, aliases, detection of installed models, and `ModelDownloader` (see [Model downloads](#model-downloads)). A voice id is unique in the whole catalog, so it also names its model; a voice of the engine that speaks several languages is one catalog voice for each (`es-F1`, with `engine_id` `F1`), because the reader, SAPI and OpenAI's API all choose a voice and nothing else. |
+| `models/` | Catalog of models and voices, aliases, detection of installed models, and `ModelDownloader` (see [Model downloads](#model-downloads)). A voice id is unique among the models this project tried, so there it also names its model; a voice of the engine that speaks several languages is one catalog voice for each (`es-F1`, with `engine_id` `F1`), because the reader, SAPI and OpenAI's API all choose a voice and nothing else. The other models get their voices when they are prepared (see [The two kinds of catalog entry](#the-two-kinds-of-catalog-entry)), and a recording of the voice store is a voice of every model that reads with recordings, so such an id needs its model: `model/voice`. `voice_store` reads the recordings and keeps what preparing found. |
 | `service/` | `TtsService`: scheduler and residency manager in a single piece. Queue with priorities, cancellation, bounded output queues, on-demand loading, LRU, idle unload, memory guard and metrics. It is the single facade used by IPC and REST. |
 | `platform/` | Per-user paths, system and process memory, visible GPUs, single instance, and the system's HTTP client behind `HttpFetcher`. |
 
@@ -149,6 +151,101 @@ worker thread and a queue, so one file travels at a time.
 - **Deleting.** `remove` deletes a model's files from the directory downloads go to (the first of
   `model_dirs`), and from nowhere else. A model in the middle of a reading is not deleted; one
   that is only loaded is unloaded first.
+
+#### The two kinds of catalog entry
+
+`catalog/models.json` is generated ([scripts/gen_catalog.py](scripts/gen_catalog.py)) and holds
+two kinds of entry.
+
+- **The models this project tried** (`verified`), written by hand in
+  [catalog/sources.json](catalog/sources.json): their voices, with name, language and gender,
+  their sample rate and where they were run. The tests synthesize speech with each of them.
+- **Every other model package audio.cpp can speak with**, taken from its documentation at the
+  pinned commit: each GGUF package of each family that has the `tts` task, with the files, sizes
+  and SHA-256 checksums the Hub gives for a pinned revision. Such an entry has no voices: it
+  says which voice names and languages its *family* lists, and whether the family reads with a
+  recording. Nobody here has loaded most of them. Left out are the packages that need an
+  account at the Hub, the ones in formats the engine library is not built for, and the few
+  named in `left_out` of `sources.json` with the reason (a vocoder that is listed as a model, a
+  model spread over several packages).
+
+The engine library is built with every family that synthesizes speech
+([scripts/audiocpp_targets.py](scripts/audiocpp_targets.py) reads them from the checkout), and
+the service drops from the catalog what its engine has no code for, so the list a user sees is
+of models that can at least be loaded. The catalog is a snapshot: the sizes and checksums are
+those of the day it was generated, and a model published later is in the next version.
+
+#### Preparing a model
+
+What the documentation says of a family is not what one package does: a family lists the
+languages and voices of all its packages, some packages are loaded through another file than
+the first, some speak only under the cloning task, and some do not work on every backend. So
+an installed model of the second kind is *prepared* before it is offered: the service loads it
+and has it say one sentence, and keeps what it found (`Preparation`, in `prepared.json` of the
+user's data folder).
+
+- **What is found out.** The file that loads it; whether it has named voices, one voice of its
+  own or none; whether it reads with a recording, and under which task; whether the engine
+  takes a language with it; its sample rate; where it ran. Then, for as long as it is quick
+  (15 s), a sentence in each other language and with each other voice its family lists: what
+  the model refuses is not listed as a voice. A sentence that comes out several times shorter
+  than it takes to say is noted (`cut_short`): the model is still offered, and the user is
+  told.
+- **When.** After a download; at start, for a model found installed that nothing is known of;
+  and for every installed model, tried or not, when the service is set to a graphics backend
+  the model was never tried on. A tried model on the processor is not prepared: it is as the
+  catalog says the moment its files are there. `POST /api/models/prepare` asks for it again.
+- **In a program of its own.** The engine ends the process on some errors (an assertion of
+  ggml's Vulkan backend with one family did, on the one card this ran on). The service
+  therefore prepares in a child, `utts-service --prepare <model>`, which writes what it found
+  to a file and has twenty minutes. A child that does not come back on a graphics backend is
+  tried once more on the processor, and the record says both: what was asked and what worked.
+  From then on the service loads that model on the processor, whatever `backend` says.
+- **What it is worth.** A record is of one revision of the model's files, one engine and one
+  version of this program, and is dropped when any of them changes. A model that fails has no
+  voices and is shown as not working here, with the reason; it can be tried again.
+  Preparing says that a model loads and makes sound: it does not judge how it sounds.
+
+#### The voice store
+
+A model that clones a voice reads with a recording of somebody speaking, and some need the
+words said in it. The recordings are files in a folder, in the layout of audio.cpp's
+`--voice-dir`: `<name>.wav`, a line `<name>|<words>` in the file `prompt_text`, and optionally
+`<name>.json` with a name to show, the language and the gender. There are two folders: the
+user's (`voices` in the data folder), and one that comes with the program, with six short
+recordings in English, Spanish and French made with this project's own Kokoro voices
+([scripts/make-reference-voices.py](scripts/make-reference-voices.py)), so that a model that
+only clones is not mute when it is installed. The user's recording wins over a shipped one of
+the same name.
+
+Each recording is a voice of every installed model that reads with recordings, once for each
+language of the model (`es-maria`), and without a recording such a model has no voice at all.
+The default voice of a model is one of its own before a recording, and of the recordings one
+in the language it was made in.
+
+The store is written by whoever adds a voice, not by the service: `add_voice` and
+`remove_voice` of `voice_store` write and delete the three kinds of file, each replaced in one
+step so that the service never reads half of one, and the sound last, because a recording is a
+voice from the moment its `.wav` is there. The reader's *Recorded voices* window uses them on
+the folder the service names (`recordings`), and then has the service read its folders again
+(`refresh`, `POST /api/models/refresh`); a file put there by hand is found the same way. The
+window records with `utts::audio_out::Recorder`, the capture side of the same miniaudio the
+programs play with, at the 24 kHz of the shipped recordings, and asks for the confirmation
+that the voice may be copied; the moment of it goes into `<name>.json` as `consent`. The
+service never records, and no recording travels through an interface: on one machine, for one
+user, a folder is the interface.
+
+#### The mark of artificial speech
+
+Every audio file a program saves says that a machine made the speech in it:
+`utts::audio::wav_synthetic_chunks` and `mp3_synthetic_tag` (`core/.../audio/provenance.h`,
+in `utts_common`, so that the command line has them without the core) make an XMP packet with
+IPTC's digital source type `trainedAlgorithmicMedia` and a comment for the file's own tags. A
+WAV file takes them as two chunks after its samples, and an MP3 file as an ID3 tag in front of
+its frames; the reader, which writes an MP3 as the sound arrives and learns the model at the
+end, leaves room in the tag and writes it again. Audio that goes to another program through an
+interface is raw sound and is not marked: what is asked of whom, and why, is in
+[LICENSES.md](LICENSES.md#artificial-speech-copied-voices-and-the-european-ai-act).
 
 #### The models folder
 
@@ -316,6 +413,9 @@ step that fails stops it:
 
 A backend the engine library was not built with is accepted and falls back to the CPU when a
 model is loaded, as it does when it comes from the file; `utts config` and the reader say so.
+The same happens with the packaged engine on a machine whose graphics driver has no Vulkan:
+the backend library is there and is not loaded. A model that was found not to work on the
+configured backend when it was prepared is loaded on the CPU.
 The reader also says what each model in memory really runs on, which is not always what was
 asked for.
 
@@ -462,8 +562,9 @@ the package installs a link to it where Speech Dispatcher looks, and the link is
   STOP and PAUSE are obeyed while audio is still arriving: they cancel the request in the
   service and the message ends with exactly one closing event.
 - **Text.** SSML is reduced to plain text and its marks; a mark is reported when the audio
-  before it has been handed over. A voice is named by its id in the service; without a name,
-  the language chooses one. Speech Dispatcher's rate (−100 to 100) becomes a speed between a
+  before it has been handed over. A voice is named by its id in the service, and the module
+  speaks with the model it listed that voice with; an id that a second model has too is listed
+  as `model/voice`. Without a name, the language chooses one. Speech Dispatcher's rate (−100 to 100) becomes a speed between a
   third and three times, and its volume a gain.
 - The protocol is in a library ([module.cpp](platform/linux/speechd/src/module.cpp)) that reads
   and writes streams and speaks through an interface, which is how the `unit` suite tests it on
@@ -666,6 +767,30 @@ flowchart LR
   only the page that is showing how tall it is, and a page that is not showing tells nobody that
   it changed, so the pages answer for themselves and the window is told
   ([settings_dialog.cpp](apps/desktop/src/ui/settings_dialog.cpp)).
+- **Recorded voices** ([voices_dialog.cpp](apps/desktop/src/ui/voices_dialog.cpp),
+  [recordings.cpp](apps/desktop/src/recordings.cpp)). The window lists the recordings of
+  [the voice store](#the-voice-store) as the service reports them, with the installed models
+  that read with each; another records one at the microphone or takes a WAV file and does not
+  save it until its user confirms that the voice may be copied. The microphone is an interface
+  of that window, so that its tests record what they choose. A voice id that several installed
+  models have, as every recorded voice does once two models clone, is kept by the reader as
+  `model/voice`, which the service takes.
+- **The part of a recording that is kept** ([waveform_view.cpp](apps/desktop/src/ui/waveform_view.cpp)).
+  A recording is examined, not changed: `examineClip` says whether a voice can be heard in it
+  and where, with a breath of room around it, and that is where a box is put over the drawn
+  wave. The person moves the box; what is saved, and what *Listen* plays, is `cutClip` of the
+  recording and the box: those samples, brought in and out over five thousandths of a second
+  so that a cut does not click, and made louder when the voice is quiet. The box is never
+  shorter than two seconds or longer than thirty, the limits of the voice store. While the
+  microphone records there are no samples yet, and the widget draws the level it is told
+  twenty-five times a second.
+- **Pictures** ([icons.cpp](apps/desktop/src/ui/icons.cpp)). The mascot, and the icons of the
+  toolbar, the menus and the buttons, are PNG files of 128 pixels compiled into the program and
+  scaled when asked for; they carry their own colours and read on a light window and on a dark
+  one. PNG is the one format Qt reads without a plugin, and the package ships none. The symbols
+  of the floating player are still drawn in code, in the colour of its text.
+  `utts_desktop_tests --pictures <folder>` draws the windows into files without showing them,
+  to look at what a change did.
 
 **Why Qt Widgets.** It was compared with lightweight C++ alternatives:
 
@@ -747,9 +872,11 @@ its signature, and nothing of it is kept in the repository.
   files into a staging folder, then reads the import tables of every executable and DLL there
   and requires each DLL they load to be in the package or to be a signed part of Windows. A
   program that works on the build machine because of something installed there fails the
-  packaging, not the user. It also refuses an engine built for the local processor only or for
-  a graphics card, an engine from another audio.cpp commit than the license notices are for,
-  and a package with a license missing.
+  packaging, not the user. It also refuses an engine built for the local processor only, one
+  for a graphics card other than the Vulkan backend as a library of its own (the only file of
+  a vendor that one needs, `vulkan-1.dll`, comes with the graphics driver and is not packaged),
+  an engine from another audio.cpp commit than the license notices are for, and a package with
+  a license missing.
 - **Signed where the certificate is.** `package-windows.ps1 -Sign` signs the files built
   here, and has Inno Setup sign the uninstaller and the installer, with a code signing
   certificate of the user's certificate store; files that come signed by their publisher are
@@ -789,9 +916,10 @@ apps/        service/ (utts-service), cli/ (utts), common/ (arguments, signals),
 core/        utts_common (errors, logging), utts_core (inference, text, audio, models, service, platform), utts_mp3 and utts_engine_audiocpp
 api/         common/ (shared management API), ipc/ (protocol, transport, client, server), rest/
 sdk/         c/ (utts.h, utts_client library), cpp/ (utts.hpp), examples/
-platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application), windows/sapi/ (SAPI 5 engine), linux/speechd/ (Speech Dispatcher module), macos/voices/ (speech synthesis provider extension), markup/ (the XML helpers the last two share)
+platform/    audio-out/ (playback with miniaudio, for the CLI and the desktop application, and recording from the microphone, for the reader's recorded voices), windows/sapi/ (SAPI 5 engine), linux/speechd/ (Speech Dispatcher module), macos/voices/ (speech synthesis provider extension), markup/ (the XML helpers the last two share)
 tests/       unit/, api/, integration/, desktop/, sapi/, packaging/, linux/, macos/, benchmarks/
 catalog/     catalog of models and voices
+voices/      the recordings that come with the program, for the models that clone a voice
 packaging/   windows/ (the installer), linux/ (what the Debian package adds), macos/ (what the application bundle adds), licenses/ (notices of what a package carries besides what the build leaves)
 scripts/     engine build, packaging and utilities
 docs/        research, API, proposals

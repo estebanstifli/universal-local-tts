@@ -19,6 +19,7 @@
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTextLayout>
+#include <QToolBar>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -102,6 +103,8 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     model_download_ = new QPushButton(tr("&Download..."), model_note_);
     model_download_->setObjectName(QStringLiteral("model_download"));
     model_download_->setToolTip(tr("Download a voice model; its size and license are shown first"));
+    model_download_->setIcon(pictureIcon(Picture::Download));
+    model_download_->setIconSize(QSize(20, 20));
     model_check_ = new QPushButton(tr("Check &again"), model_note_);
     model_check_->setObjectName(QStringLiteral("model_check"));
     model_check_->setToolTip(tr("Look for an installed model again"));
@@ -145,6 +148,10 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     read_->setDefault(true);
     pause_ = new QPushButton(tr("&Pause"), central);
     stop_ = new QPushButton(tr("S&top"), central);
+    read_->setIcon(pictureIcon(Picture::Play));
+    pause_->setIcon(pictureIcon(Picture::Pause));
+    stop_->setIcon(pictureIcon(Picture::Stop));
+    for (QPushButton * const button : {read_, pause_, stop_}) button->setIconSize(QSize(22, 22));
 
     auto * const controls = new QHBoxLayout;
     controls->addWidget(voice_label);
@@ -183,10 +190,37 @@ MainWindow::MainWindow(const Actions & actions, Settings & settings, VoiceCatalo
     QMenu * const tools = menuBar()->addMenu(tr("&Tools"));
     tools->addAction(actions.history);
     tools->addAction(actions.models);
+    tools->addAction(actions.voices);
     tools->addAction(actions.settings);
     QMenu * const help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(actions.notice);
+    help->addSeparator();
     help->addAction(actions.about);
     help->addAction(actions.about_qt);
+
+    // What is done most, one click away, with the pictures of the menus at a size that shows them.
+    auto * const bar = new QToolBar(tr("Toolbar"), this);
+    bar->setObjectName(QStringLiteral("toolbar"));
+    bar->setMovable(false);
+    bar->setFloatable(false);
+    bar->setContextMenuPolicy(Qt::PreventContextMenu);  // it cannot be hidden: nothing would bring it back
+    bar->setIconSize(QSize(32, 32));
+    bar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    bar->addAction(actions.open_file);
+    bar->addAction(actions.read_clipboard);
+    bar->addAction(actions.read_selection);
+    bar->addAction(actions.export_audio);
+    bar->addSeparator();
+    bar->addAction(actions.voices);
+    bar->addAction(actions.models);
+    bar->addAction(actions.history);
+    bar->addAction(actions.settings);
+    addToolBar(Qt::TopToolBarArea, bar);
+    // Qt leaves the buttons of a toolbar out of the Tab key's round: here they are in it, after
+    // the controls under the text, like every other control of the window.
+    for (QAction * const action : bar->actions()) {
+        if (QWidget * const button = bar->widgetForAction(action)) button->setFocusPolicy(Qt::TabFocus);
+    }
 
     connect(read_, &QPushButton::clicked, actions.read_text, &QAction::trigger);
     connect(pause_, &QPushButton::clicked, actions.pause, &QAction::trigger);

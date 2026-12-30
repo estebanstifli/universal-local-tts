@@ -109,7 +109,10 @@ What installing and removing found, which was fixed:
 ### The Debian package
 
 Built by [scripts/package-linux.sh](scripts/package-linux.sh) on Ubuntu 24.04 with an engine
-library for AVX2 processors. **Not published, and installed in a container only.**
+library for AVX2 processors; from version 0.1.2 with the `portable` one, its libraries for each
+generation of processor and its Vulkan backend beside it (47 MB, 29 December 2026, in the
+container, where the rows below passed again and the Vulkan backend was never loaded).
+**Not published, and installed in a container only.**
 
 | What | Status |
 |---|---|
@@ -142,19 +145,20 @@ with release 0.1.1 as an experimental download; signed ad hoc, or with a Develop
 | Backend | Status |
 |---|---|
 | CPU (x86-64) | ✅ on Windows and on Linux/WSL2, with the engine library built for the local CPU |
-| CPU (x86-64), portable `avx2` build | ✅ in CI, on Windows and on Linux: the real-audio tests pass. Speed from a single run only, in [BENCHMARKS.md](BENCHMARKS.md) |
+| CPU (x86-64), `avx2` build | ✅ in CI until version 0.1.1, on Windows and on Linux: the real-audio tests pass. Speed from a single run only, in [BENCHMARKS.md](BENCHMARKS.md) |
+| CPU (x86-64), `portable` build: the code for each generation of processor in a library of its own, chosen when the engine starts | 🟡 on Windows 10 with a Ryzen 9 3900XT, where the engine loads its `haswell` library: the three suites, and the staged package. In a container of Ubuntu 24.04 on the same machine. A processor without AVX2, which this build is meant to run on, **has not been tried**. It is what CI builds from version 0.1.2 on, and CI has not run with it yet |
 | CPU (arm64), `baseline` build | ✅ in CI, on macOS, without Metal or OpenMP |
 | CPU (x86-64), `baseline` build | ⬜ |
 | CUDA | 🟡 on Windows 10 with an RTX 3070 (8 GB), driver 610.74 and CUDA 13.3: the four models of the catalog, the integration tests, the real service and the benchmark ([BENCHMARKS.md](BENCHMARKS.md#on-a-graphics-card-cuda)). With ggml's CUDA graphs, which the service turns off, the process crashed inside the driver. Not in CI, which has no graphics card; not on Linux; one card only |
-| Vulkan | ⬜ |
+| Vulkan | 🟡 on Windows 10 with an RTX 3070 (8 GB), on 29 December 2026: the four models this project tried and 14 others (see [Models](#models)) were each loaded and asked for a sentence, which a speech recognizer (Canary, in audio.cpp) then transcribed word for word. 16 ran on the card; Chotu falls back to the processor by itself, and Inflect v2 ends the process inside ggml's Vulkan backend, which is why a model is [prepared](ARCHITECTURE.md#preparing-a-model) in a program of its own and then kept on the processor. First sentences take up to 14 s while the shaders are compiled. One card and one driver only; not in CI, which has no graphics card; no AMD or Intel card; not on Linux, where the backend is built and packaged and was never loaded |
 | Metal | ⬜ |
 | HIP/ROCm | ⬜ |
 
-The catalog lists `cuda` for the four models because each one was run on it. For Kokoro it also
-lists `vulkan` and `metal`, which audio.cpp declares and nobody has run here. If a backend is
-requested that the engine library does not have, or that the catalog does not list for the
-model, or on which the model cannot be loaded, the service loads the model on the CPU and logs
-it.
+The catalog lists `cuda` and `vulkan` for the four models this project tried because each one
+was run on both. For Kokoro it also lists `metal`, which audio.cpp declares and nobody has run
+here. For the other models the catalog lists no backend: what one runs on is found when it is
+prepared. If a backend is requested that the engine library does not have, or on which the
+model cannot be loaded, the service loads the model on the CPU and logs it.
 
 ## Models
 
@@ -166,9 +170,10 @@ it.
 | KittenTTS Mini 0.8 | ✅ on Windows 10 and Ubuntu 24.04 (WSL2): its eight voices, the speed setting and the long paragraph |
 | Phonon 31m English q8_0 | ✅ on Windows 10 and Ubuntu 24.04 (WSL2): its voice, the speed setting and the long paragraph |
 | The three above as Windows voices | 🟡 Supertonic (Spanish, 64-bit and 32-bit) and Phonon spoke through SAPI into a file, registered for one user. Not in the automated tests |
-| Piper `en_US-lessac-medium` | ❌ left out: its training data is licensed for research only ([LICENSES.md](LICENSES.md)) |
-| Pocket TTS, KittenTTS 2 Mini | ⬜ the engine is built with those families, but they are not in the catalog and have not been tested |
-| Phonon 40m, Qwen3-TTS, OmniVoice, Drama 3 | ⬜ |
+| Piper `en_US-lessac-medium` | 🟡 listed since 0.1.2 with the other models of audio.cpp, flagged for its license ([LICENSES.md](LICENSES.md)); see the next rows |
+| Every other model of audio.cpp: 226 packages of 67 families, 856 GB in all | 🟡 **listed, and most never loaded by anybody here.** They are in the catalog as audio.cpp's documentation describes them, and what each can do is found when it is installed and [prepared](ARCHITECTURE.md#preparing-a-model). Not listed: packages that need an account at the Hub, `chatterbox-turbo-f16` (a file of it is missing there), the Auk family (one model in three packages) and a vocoder listed as a model |
+| Of those, installed and prepared by the service on Windows 10, 29 December 2026 | 🟡 14 packages of 14 families, 11 of them downloaded from the Hub through the service and 3 already on the disk: Chotu, Gradium Phonon 40M multilingual, Inflect Micro v2, Kale, MOSS-TTS Nano, Piper, Pocket TTS (Spanish), Pocket TTS Small (English), sanoTTS, Soprano, tiny-voca, XTTS-v2, ZipVoice Distill, ZONOS3 Mini. All 14 were prepared on the processor and with the service set to Vulkan. With Vulkan, a speech recognizer (Canary, in audio.cpp) transcribed one sentence of each word for word; on the processor that was done with 10 of them. Known faults: **Pocket TTS Spanish stops after a fraction of a second on many sentences**, on the processor too, which preparing notes; Gradium Phonon multilingual is listed in 15 languages and reads the one tried besides English, French, badly, because its family takes no language. The largest was 1.2 GB: no model of several gigabytes was tried |
+| Models that clone a voice | 🟡 XTTS-v2, ZONOS3 Mini, ZipVoice, Pocket TTS and others of the 14 spoke with the recordings that come with the program, which are themselves synthetic. The reader records one at the microphone or takes a WAV file (for version 0.1.2), tested with samples of the tests' own and with a device that hears nothing, and tried by the author on one machine. Nobody has cloned the recording of a person, and nobody has judged how like the recording a voice is |
 
 "Verified" means here what it means for Kokoro: non-silent audio of plausible duration, without
 clipping. **Nobody has listened to any of these models**, and nobody who speaks them has judged

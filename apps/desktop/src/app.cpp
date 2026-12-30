@@ -25,6 +25,7 @@
 #include "ui/models_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/voice_picker.h"
+#include "ui/voices_dialog.h"
 
 namespace utts::reader {
 
@@ -157,6 +158,13 @@ App::App(const QString & data_dir, const QString & instance, QObject * parent)
                 }
             });
 
+    // A recording that was added or deleted is a voice more or less in every model that clones.
+    connect(&recordings_, &Recordings::changed, &voices_, &VoiceCatalog::refresh);
+    // And a model that was installed or deleted may be one that speaks with recordings.
+    connect(&models_, &ModelStore::installedChanged, this, [this] {
+        if (voices_dialog_) recordings_.refresh();
+    });
+
     connect(&exporter_, &Exporter::progress, this, [this](double fraction) {
         if (export_progress_) export_progress_->setValue(static_cast<int>(fraction * 1000));
     });
@@ -183,6 +191,7 @@ App::~App() {
     delete settings_dialog_.data();
     delete history_dialog_.data();
     delete models_dialog_.data();
+    delete voices_dialog_.data();
 }
 
 void App::createActions() {
@@ -216,11 +225,34 @@ void App::createActions() {
     actions_.history->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     actions_.models->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
 #endif
+    actions_.voices = make(tr("Recorded &voices..."), [this] { showVoices(); });
     actions_.settings = make(tr("&Settings..."), [this] { showSettings(); });
+    actions_.notice = make(tr("Artificial &voices and the law..."), [this] { showNotice(); });
     actions_.about = make(tr("&About Universal TTS Reader"), [this] { showAbout(); });
     actions_.about_qt = make(tr("About &Qt"), [] { QApplication::aboutQt(); });
     actions_.quit = make(tr("&Quit"), [] { QApplication::quit(); });
     actions_.quit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+
+    // The pictures of the menus and of the toolbar, and under each picture of the toolbar a word
+    // or two: the texts of the menus are too long there.
+    const auto dress = [](QAction * action, Picture picture, const QString & word, const QString & tip) {
+        action->setIcon(pictureIcon(picture));
+        action->setIconText(word);
+        action->setToolTip(tip);
+    };
+    dress(actions_.open_file, Picture::Open, tr("Open"), tr("Open a text file and read it"));
+    dress(actions_.read_clipboard, Picture::Clipboard, tr("Clipboard"), tr("Read the text that was copied last"));
+    dress(actions_.read_selection, Picture::Selection, tr("Selection"), tr("Read the text selected in another program"));
+    dress(actions_.export_audio, Picture::SaveAudio, tr("Save audio"), tr("Save this text as an MP3 or WAV file"));
+    dress(actions_.voices, Picture::Voices, tr("Voices"), tr("Record your voice, or add a recording, for the models that copy a voice"));
+    dress(actions_.models, Picture::Models, tr("Models"), tr("Download and delete the models that make the speech"));
+    dress(actions_.history, Picture::History, tr("History"), tr("The texts that were read"));
+    dress(actions_.settings, Picture::Settings, tr("Settings"), tr("Shortcuts, appearance, voice and the speech service"));
+    actions_.read_text->setIcon(pictureIcon(Picture::Play));
+    actions_.pause->setIcon(pictureIcon(Picture::Pause));
+    actions_.stop->setIcon(pictureIcon(Picture::Stop));
+    actions_.notice->setIcon(pictureIcon(Picture::Artificial));
+    actions_.show_window->setIcon(appIcon());
 }
 
 void App::createTray() {
@@ -237,6 +269,7 @@ void App::createTray() {
     tray_menu_.addSeparator();
     tray_menu_.addAction(actions_.history);
     tray_menu_.addAction(actions_.models);
+    tray_menu_.addAction(actions_.voices);
     tray_menu_.addAction(actions_.settings);
     tray_menu_.addAction(actions_.about);
     tray_menu_.addSeparator();
@@ -720,6 +753,56 @@ void App::showModels(bool offer_download) {
     dialog->activateWindow();
 }
 
+VoicesDialog * App::voicesDialog() {
+    if (!voices_dialog_) {
+        voices_dialog_ = new VoicesDialog(recordings_, voices_, window_->isVisible() ? window_.get() : nullptr);
+        voices_dialog_->setAttribute(Qt::WA_DeleteOnClose);
+        connect(voices_dialog_, &VoicesDialog::useRequested, this, &App::useRecordedVoice);
+        connect(voices_dialog_, &VoicesDialog::noticeRequested, this, &App::showNotice);
+        connect(voices_dialog_, &VoicesDialog::modelsRequested, this, [this] {
+            showModels();
+            modelsDialog()->showRecordedVoiceModels();
+        });
+    }
+    return voices_dialog_;
+}
+
+void App::showVoices() {
+    VoicesDialog * const dialog = voicesDialog();
+    recordings_.refresh();
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
+// The reader takes the voice a model made of a recording, and says a sentence in it: what the
+// person who just recorded their voice wants to hear.
+void App::useRecordedVoice(const QString & model, const QString & voice, const QString & language) {
+    const QString id = voices_.idOf(model, voice);
+    setVoice(id);
+    ReadRequest request;
+    request.text = sample_sentence(language);
+    request.voice = id;
+    request.speed = settings_.speed();
+    request.source = QStringLiteral("test");
+    highlight_in_window_ = false;
+    window_->clearHighlight();
+    reader_.read(request);
+    window_->showStatus(tr("The reader reads with %1 now. A model that copies a voice takes a moment before its first sentence.")
+                            .arg(voices_.displayName(id)),
+                        15000);
+}
+
+void App::showNotice() {
+    QWidget * parent = voices_dialog_ && voices_dialog_->isVisible() ? static_cast<QWidget *>(voices_dialog_.data())
+                       : window_->isVisible()                         ? window_.get()
+                                                                      : nullptr;
+    QMessageBox box(QMessageBox::NoIcon, tr("Artificial voices and the law"), artificialSpeechNotice(), QMessageBox::Close, parent);
+    box.setTextFormat(Qt::RichText);
+    box.setIconPixmap(picturePixmap(Picture::Artificial, 64));
+    box.exec();
+}
+
 void App::showAbout() {
     QMessageBox::about(
         window_->isVisible() ? window_.get() : nullptr, tr("About Universal TTS Reader"),
@@ -727,6 +810,8 @@ void App::showAbout() {
            "<p>Reads selected text, the clipboard and text files aloud.</p>"
            "<p>The speech is made on this computer by the Universal Local TTS service, which is built on "
            "audio.cpp. Nothing you read leaves the computer.</p>"
+           "<p>It is artificial speech, generated by text-to-speech models that others made. The audio files saved here "
+           "say so in a mark that programs can read; see <i>Artificial voices and the law</i> in the Help menu.</p>"
            "<p>This application uses Qt under the GNU LGPL version 3, and writes MP3 files with the LAME encoder "
            "under the GNU Library General Public License. The licenses of everything it ships with are in the "
            "<i>licenses</i> folder %2.</p>")

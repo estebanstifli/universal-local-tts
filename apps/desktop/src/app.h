@@ -16,6 +16,7 @@
 #include "platform/native_events.h"
 #include "platform/selection.h"
 #include "reader.h"
+#include "recordings.h"
 #include "settings.h"
 #include "ui/main_window.h"
 #include "ui/player_window.h"
@@ -27,6 +28,7 @@ namespace utts::reader {
 
 class HistoryDialog;
 class ModelsDialog;
+class VoicesDialog;
 class SettingsDialog;
 
 class App : public QObject {
@@ -62,6 +64,12 @@ public:
     ModelsDialog * modelsDialog();
     // Shows it; with `offer_download`, asking at once whether to download the default model.
     void showModels(bool offer_download = false);
+    Recordings & recordings() { return recordings_; }
+    // The window with the recorded voices, made when first asked for and not shown by this.
+    VoicesDialog * voicesDialog();
+    void showVoices();
+    // What the program says about artificial speech and about copying a voice.
+    void showNotice();
     MainWindow & window() { return *window_; }
     PlayerWindow & player() { return *player_; }
     bool trayVisible() const { return tray_.isVisible(); }
@@ -97,12 +105,14 @@ private:
     void showHistory();
     void showAbout();
     void testVoice(const QString & voice, double speed);
+    void useRecordedVoice(const QString & model, const QString & voice, const QString & language);
 
     QString data_dir_;
     Settings settings_;
     std::unique_ptr<History> history_;
     VoiceCatalog voices_;
     ModelStore models_;
+    Recordings recordings_;
     Reader reader_;
     Exporter exporter_;
     NativeEvents events_;
@@ -114,6 +124,7 @@ private:
     QPointer<SettingsDialog> settings_dialog_;
     QPointer<HistoryDialog> history_dialog_;
     QPointer<ModelsDialog> models_dialog_;
+    QPointer<VoicesDialog> voices_dialog_;
     QPointer<QProgressDialog> export_progress_;
     QHash<int, QString> shortcut_problems_;
     bool capturing_ = false;

@@ -728,6 +728,10 @@ begin
                          Format('%d of %d MB, %d.%d MB a second', [Done div 1000, Total div 1000, Speed div 1000, (Speed mod 1000) div 100]));
           Page.SetProgress(Done, Total);
         end;
+        // The service tries a model it has just installed when it was set to a graphics card.
+        if not CancelSent and (State = 'preparing') then
+          Page.SetText(Format('%s (%s of %s)', [ModelName(ValueOf(Status, 'model')), ValueOf(Status, 'index'), ValueOf(Status, 'count')]),
+                       'Trying it: the model is loaded and says a first sentence...');
       end;
       if SkipDownload and not CancelSent then begin
         CancelSent := True;

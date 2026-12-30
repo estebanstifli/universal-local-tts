@@ -6,7 +6,11 @@ catalog/models.json, fetches each file of the model from the pinned Hugging Face
 size and SHA-256, and only then moves it into place.
 
 Usage:
-    python scripts/fetch_model.py [model-id] [--models-dir DIR] [--list]
+    python scripts/fetch_model.py [model-id] [--models-dir DIR] [--list] [--all]
+
+--all fetches the models this project has tried ("verified" in the catalog), which is what the
+tests want. The catalog also lists every other model of audio.cpp, hundreds of gigabytes of them:
+those are fetched one at a time, by name.
 
 Without --models-dir the files go to the service's default models directory:
     Windows  %LOCALAPPDATA%\\UniversalTTS\\models
@@ -69,20 +73,25 @@ def main() -> int:
     parser.add_argument("--models-dir", type=Path, default=None)
     parser.add_argument("--catalog", type=Path, default=REPO_ROOT / "catalog" / "models.json")
     parser.add_argument("--list", action="store_true", help="list the models of the catalog and exit")
-    parser.add_argument("--all", action="store_true", help="fetch every model of the catalog, as the tests in CI want")
+    parser.add_argument("--all", action="store_true",
+                        help="fetch every model of the catalog that this project has tried, as the tests in CI want")
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
     models = {model["id"]: model for model in catalog["models"]}
     if args.list:
+        width = max(len(model_id) for model_id in models)
         for model in models.values():
             total = sum(file["size"] for file in model["download"]["files"])
-            print(f"{model['id']:20s} {total / 1e6:8.1f} MB  {model['license']['spdx']:12s} {model['name']}")
+            tried = "tried" if model.get("verified") else "     "
+            print(f"{model['id']:{width}s} {total / 1e6:9.1f} MB  {tried}  {model['license']['spdx']:22s} {model['name']}")
         return 0
 
     models_dir = args.models_dir or default_models_dir()
     if args.all:
         for model in models.values():
+            if not model.get("verified"):
+                continue
             result = fetch_model(model, models_dir)
             if result != 0:
                 return result

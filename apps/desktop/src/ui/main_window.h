@@ -1,5 +1,6 @@
-// The application's ordinary window: a text box to type or paste into, the reading controls and
-// the menus. Everything the floating player offers is here too, reachable from the keyboard.
+// The application's ordinary window: a toolbar with what is done most, a text box to type or
+// paste into, the reading controls and the menus. Everything the floating player offers is here
+// too, reachable from the keyboard.
 #pragma once
 
 #include <QMainWindow>
@@ -36,7 +37,9 @@ struct Actions {
     QAction * show_window = nullptr;
     QAction * history = nullptr;
     QAction * models = nullptr;
+    QAction * voices = nullptr;  // the recorded voices
     QAction * settings = nullptr;
+    QAction * notice = nullptr;  // what the program says about artificial speech
     QAction * about = nullptr;
     QAction * about_qt = nullptr;
     QAction * quit = nullptr;

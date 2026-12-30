@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Universal Local TTS
-  version: 0.1.1
+  version: 0.1.2
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -434,17 +434,18 @@ paths:
   /api/models/refresh:
     post:
       tags: [Extensions]
-      summary: Look again for installed models on disk
+      summary: Look again for installed models, and for recordings in the voice folders
       security: [{token: []}]
       responses:
         '200':
-          description: How many catalog models are installed.
+          description: How many catalog models are installed, and how many recordings were found.
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   installed: {type: integer}
+                  recordings: {type: integer}
         '401': {$ref: '#/components/responses/Error'}
   /api/models/download:
     post:
@@ -471,6 +472,73 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /api/models/prepare:
+    post:
+      tags: [Extensions]
+      summary: Try an installed model again
+      description: |
+        Preparing a model is loading it and having it say a sentence, to find out what the
+        catalog cannot say of a model nobody of this project has tried: which file loads it,
+        whether it has voices of its own or reads with a recording, which of its languages and
+        voices it takes, its sample rate, and whether it runs on the configured `backend` (a
+        model that does not is used on the processor from then on). What was found is
+        `preparation` in `GET /api/models`, and it decides the voices the model is listed with.
+
+        The service does this by itself: after a download, for a model found installed that it
+        knows nothing of, and for every installed model when `backend` is set to a graphics
+        card it has not been tried on. This call asks for it again, for a model that failed
+        (after a driver update, say) or whose recordings changed. It answers at once, with the
+        model `pending`; one model is prepared at a time, in a program of its own, so that an
+        engine that stops on a model does not take the service with it.
+      security: [{token: []}]
+      requestBody: {$ref: '#/components/requestBodies/ModelRef'}
+      responses:
+        '200':
+          description: The model, waiting to be prepared.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model: {type: string}
+                  preparation: {$ref: '#/components/schemas/Preparation'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/recordings:
+    get:
+      tags: [Extensions]
+      summary: The recordings of the voice store
+      description: |
+        A model that clones a voice reads with a recording of somebody speaking. The recordings
+        are files: `<name>.wav` in the user's voice folder (`folder`), with the words said in
+        it on a line `<name>|<words>` of the file `prompt_text` of the same folder, and
+        optionally `<name>.json` with `name`, `language` and `gender`. That is the layout of
+        audio.cpp's `--voice-dir`. The program ships a few, which a recording of the same name
+        in the user's folder replaces.
+
+        Each recording is a voice of every installed model that reads with recordings
+        (`recorded` in `GET /api/voices`). `POST /api/models/refresh` reads the folders again.
+      responses:
+        '200':
+          description: The recordings, the user's first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  folder: {type: string, description: Where a recording of one's own goes.}
+                  recordings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string, description: The name of the file without `.wav`.}
+                        name: {type: string}
+                        language: {type: string, description: BCP 47 tag of the language spoken in it. Empty when not said.}
+                        gender: {type: string}
+                        has_text: {type: boolean, description: The words said in it are known. Some models need them.}
+                        shipped: {type: boolean, description: It came with the program.}
   /api/models/remove:
     post:
       tags: [Extensions]
@@ -799,7 +867,13 @@ components:
         family: {type: string, description: audio.cpp model family.}
         tier: {type: string}
         precision: {type: string}
-        verified: {type: boolean, description: Synthesis with this model is covered by the project's tests.}
+        verified:
+          type: boolean
+          description: >-
+            Synthesis with this model is covered by the project's tests. The other entries are
+            every model package audio.cpp lists, taken from its documentation: what such a model
+            can do is known once it is installed and prepared (`preparation`).
+        status: {type: string, description: How audio.cpp rates its support of the model. Empty for the models this project tried.}
         installed: {type: boolean}
         loaded: {type: boolean}
         default: {type: boolean}
@@ -810,18 +884,21 @@ components:
             url: {type: string}
             commercial_use: {type: string}
             notes: {type: string}
-        sample_rate: {type: integer}
+        sample_rate: {type: integer, description: 0 for a model that is not `verified` until it is prepared.}
         languages:
           type: array
           items: {type: string}
         backends:
           type: array
           items: {type: string}
+          description: Where this project tried the model. Empty for a model that is not `verified`.
         capabilities:
           type: object
           properties:
             streaming: {type: boolean}
-            voice_cloning: {type: boolean}
+            voice_cloning: {type: boolean, description: The model reads with the recordings of the voice store.}
+            reference_text: {type: string, description: '`required` when the model needs the words said in a recording.'}
+        preparation: {$ref: '#/components/schemas/Preparation'}
         download_bytes: {type: integer}
         source: {type: string, description: Where a download of this model comes from. Empty when the catalog names no source.}
         memory:
@@ -830,7 +907,31 @@ components:
             ram_mb: {type: integer, description: 0 when not measured.}
             vram_mb: {type: integer, description: 0 when not measured.}
         default_voice: {type: string}
-        voice_count: {type: integer}
+        voice_count: {type: integer, description: Of an installed model that is not `verified`, the voices found when it was prepared.}
+    Preparation:
+      type: object
+      description: What the service found when it tried an installed model. See `POST /api/models/prepare`.
+      properties:
+        state:
+          type: string
+          enum: [none, pending, running, ready, failed]
+          description: >-
+            `none`: never tried, which is how a `verified` model on the processor stays.
+            `failed`: it did not load or did not speak; the model has no voices and `error` says why.
+        error: {type: string, description: Only when `state` is `failed`.}
+        backend: {type: string, description: Where the model runs. `cpu` with another `backend` configured means it did not work there.}
+        at: {type: string, format: date-time}
+        own_voices:
+          type: string
+          enum: [preset, default, none]
+          description: The model has named voices, one voice without a name, or none of its own.
+        recorded_voices: {type: boolean, description: It reads with the recordings of the voice store.}
+        sample_rate: {type: integer}
+        channels: {type: integer}
+        load_ms: {type: number}
+        first_sentence_ms: {type: number, description: How long the first sentence took to synthesize.}
+        first_sentence_audio_ms: {type: number, description: How long that sentence lasts.}
+        cut_short: {type: boolean, description: That is several times less than the sentence takes to say. The model stopped before its end and may cut what it reads.}
     Settings:
       type: object
       properties:
@@ -879,12 +980,16 @@ components:
         id:
           type: string
           description: >-
-            What `voice` takes. Unique among all models. A voice that speaks several languages is
-            listed once for each, as `es-F1` and `en-F1`.
+            What `voice` takes. A voice that speaks several languages is listed once for each,
+            as `es-F1` and `en-F1`. Two models can have a voice of the same id, as every model
+            that reads with recordings has one for each recording: `model` tells them apart,
+            or `voice` written as `model/voice`. Without either, the default model is looked in
+            first.
         model: {type: string}
         name: {type: string}
         language: {type: string, description: BCP 47 tag. Only the language when the voice is of no one country.}
         gender: {type: string}
+        recorded: {type: boolean, description: The voice of a recording of the voice store, which the model clones.}
         default: {type: boolean, description: This is the default voice of its model.}
         installed: {type: boolean}
     ErrorEnvelope:

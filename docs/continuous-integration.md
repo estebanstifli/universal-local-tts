@@ -2,8 +2,11 @@
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) builds and tests every change on Windows,
 Linux and macOS: on one hand everything that does not need the engine, and on the other the full
-service, which builds audio.cpp, downloads Kokoro, runs the real-audio tests and finishes with an
-end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, which also work
+service, which builds audio.cpp with every family of models that synthesizes speech (on
+Windows and Linux as the packages carry it: one library for each generation of processor and
+the Vulkan backend, for which the Vulkan SDK is downloaded and checked; on macOS for the
+processor alone), downloads the four models this project tried, runs the real-audio tests and
+finishes with an end-to-end test of the service (`scripts/smoke.ps1` and `scripts/smoke.sh`, which also work
 locally). On Windows it also builds the reader and the SAPI 5 engine, runs their tests, registers
 the voices in the system's list of the runner and speaks through them (`scripts/smoke-sapi.ps1`).
 On Linux it builds the reader, runs its tests in a virtual desktop, builds the Debian package

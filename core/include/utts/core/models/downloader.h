@@ -84,6 +84,10 @@ public:
     ModelDownloader(const ModelDownloader &) = delete;
     ModelDownloader & operator=(const ModelDownloader &) = delete;
 
+    // Told the id of every model whose download ends well, from the thread that downloads, right
+    // after the catalog knows the model is installed. Set it before the first download.
+    void on_installed(std::function<void(const std::string &)> callback);
+
     // Queues a model of the catalog, by id or alias, and answers with where that stands. Asking
     // again for a model that is waiting or downloading changes nothing; for one that is
     // installed the answer is Done. Throws Error(NotFound), and Error(InvalidArgument) when the
@@ -146,6 +150,7 @@ private:
     std::vector<std::shared_ptr<Job>> jobs_;  // one per model, the latest
     std::atomic<bool> stopping_{false};
     bool relocating_ = false;  // the models are on their way to another folder
+    std::function<void(const std::string &)> installed_;
     std::thread worker_;
 };
 

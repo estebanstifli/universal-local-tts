@@ -1,7 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,6 +24,8 @@ std::filesystem::path user_data_dir();
 std::filesystem::path user_config_dir();
 // Directory of the running executable.
 std::filesystem::path executable_dir();
+// The running executable itself. Empty when the system does not say.
+std::filesystem::path executable_path();
 
 std::string utf8_from_path(const std::filesystem::path & path);
 std::filesystem::path path_from_utf8(const std::string & utf8);
@@ -55,6 +59,26 @@ void trim_process_memory();
 unsigned physical_core_count();
 
 uint32_t process_id();
+
+// ---- Other programs --------------------------------------------------------
+
+struct ProgramRun {
+    bool started = false;
+    // False: it was stopped here, at the deadline or because `cancelled` said so.
+    bool ended = false;
+    bool timed_out = false;
+    // Of a program that ended. One that the system stopped has the code the system gives for
+    // that: an NTSTATUS on Windows, 128 plus the number of the signal elsewhere.
+    long long exit_code = -1;
+};
+// Runs a program with no window and waits for it. It gets the environment of this process and
+// none of its open files; it does not outlive this process where the system can see to that
+// (Windows). `cancelled` is asked several times a second.
+ProgramRun run_program(const std::filesystem::path & program, const std::vector<std::string> & arguments,
+                       std::chrono::milliseconds timeout, const std::function<bool()> & cancelled);
+// For a process whose failure is expected and read by the one that started it: the system shows
+// nobody a window about it, and writes no dump.
+void fail_quietly();
 
 struct GpuInfo {
     std::string name;

@@ -13,7 +13,7 @@ Without any configuration it works with conservative values. The file is `config
 | Key | Default | What it is for |
 |---|---|---|
 | `model_dirs` | the user's models directory | Where to look for models, in the audio.cpp layout |
-| `backend` | `cpu` | `cpu`, `cuda`, `vulkan`, `metal` or `best`. `cpu` and `cuda` have been run; `cuda` needs an engine library built for it, see [Build it on Windows](building-windows.md#on-an-nvidia-graphics-card) |
+| `backend` | `cpu` | `cpu`, `cuda`, `vulkan`, `metal` or `best`. `cpu`, `cuda` and `vulkan` have been run. The packaged engine has `vulkan`, for the graphics cards of any maker: when it is chosen, every installed model is tried on the card first, and one that does not work there stays on the processor. `cuda` needs an engine library built for it, see [Build it on Windows](building-windows.md#on-an-nvidia-graphics-card-with-cuda) |
 | `threads` | `0` | Inference threads; 0 = physical cores, 8 at most |
 | `idle_unload_seconds` | `300` | Unload the model after this long without use; 0 = never |
 | `max_loaded_models` | `1` | Models loaded at the same time; the least used one goes out first |
@@ -74,6 +74,37 @@ in the code page of its process, and the service makes that UTF-8, which older v
 Windows do not let a program do; there the service falls back on the system's code page and
 on short file names, and says so when a folder cannot be used. That fallback has not been
 tried on such a version.
+
+## The voice folder
+
+Some models have no voice of their own, or have one and can also imitate another: they speak
+with a recording of somebody talking. The program comes with six short ones, made with its own
+Kokoro voices, so that such a model can be tried the moment it is installed. A recording of
+your own is added in the reader, in [*Tools > Recorded voices*](reader.md#recorded-voices),
+at the microphone or from a WAV file. What the reader writes is a file in the folder `voices`
+next to `config.json`, and a file can be put there by hand just as well:
+
+```
+voices/
+  maria.wav          a few seconds of clean speech, one speaker; WAV, 16-bit or float
+  maria.json         optional: {"name": "María", "language": "es-ES", "gender": "female",
+                                "consent": "2026-12-29T16:20:00Z"}
+  prompt_text        one line for each recording: maria|The words said in maria.wav.
+```
+
+`consent` is written by the reader: the moment its user confirmed that the voice was their own
+or that they had the permission of the person who speaks. Thirty seconds is the longest a
+recording should be; the reader keeps the first thirty of a longer one.
+
+It is the layout of audio.cpp's `--voice-dir`. Some models need the words of the recording and
+do not list a recording that has none. `utts recordings` shows what is there and where the
+folder is; after adding a file, `utts refresh` reads the folder again, and `maria` is then a
+voice of every installed model that reads with recordings: `utts speak "Hola." -m <model> -v maria`.
+A recording of yours with the name of one that came with the program takes its place.
+
+**A recording of a person is that person's voice.** Use one only with their consent, and say
+that speech made with it is artificial when you share it: see
+[Artificial speech, copied voices and the European AI Act](../LICENSES.md#artificial-speech-copied-voices-and-the-european-ai-act).
 
 ## Several copies on one machine
 

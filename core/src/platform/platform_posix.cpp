@@ -3,10 +3,12 @@
 #include "utts/core/platform/platform.h"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -71,21 +73,26 @@ std::filesystem::path user_config_dir() {
 #endif
 }
 
-std::filesystem::path executable_dir() {
+std::filesystem::path executable_path() {
 #if defined(__APPLE__)
     char buffer[4096];
     uint32_t size = sizeof(buffer);
     if (_NSGetExecutablePath(buffer, &size) == 0) {
         std::error_code ec;
         const auto resolved = std::filesystem::canonical(buffer, ec);
-        if (!ec) return resolved.parent_path();
+        if (!ec) return resolved;
     }
-    return std::filesystem::current_path();
+    return {};
 #else
     std::error_code ec;
     const auto resolved = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return ec ? std::filesystem::current_path() : resolved.parent_path();
+    return ec ? std::filesystem::path() : resolved;
 #endif
+}
+
+std::filesystem::path executable_dir() {
+    const std::filesystem::path program = executable_path();
+    return program.empty() ? std::filesystem::current_path() : program.parent_path();
 }
 
 std::string utf8_from_path(const std::filesystem::path & path) { return path.string(); }
@@ -156,6 +163,58 @@ void trim_process_memory() {
 }
 
 uint32_t process_id() { return static_cast<uint32_t>(getpid()); }
+
+ProgramRun run_program(const std::filesystem::path & program, const std::vector<std::string> & arguments,
+                       std::chrono::milliseconds timeout, const std::function<bool()> & cancelled) {
+    ProgramRun run;
+    std::vector<std::string> words{program.string()};
+    words.insert(words.end(), arguments.begin(), arguments.end());
+    std::vector<char *> argv;
+    for (std::string & word : words) argv.push_back(word.data());
+    argv.push_back(nullptr);
+
+    long limit = sysconf(_SC_OPEN_MAX);
+    if (limit < 0 || limit > 65536) limit = 65536;
+    const pid_t child = fork();
+    if (child < 0) return run;
+    if (child == 0) {
+        // Only what a signal handler may call, from here to execv: other threads of this process
+        // held locks that nobody will release in this copy of it. The program gets the three
+        // standard descriptors and no other: not the sockets clients are served on.
+        for (int fd = 3; fd < static_cast<int>(limit); ++fd) close(fd);
+        execv(argv[0], argv.data());
+        _exit(127);
+    }
+    run.started = true;
+
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        int status = 0;
+        const pid_t ended = waitpid(child, &status, WNOHANG);
+        if (ended == child || (ended < 0 && errno != EINTR)) {
+            run.ended = ended == child;
+            if (run.ended) run.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+            // What the copy of this process answers when the program could not be run at all.
+            if (run.ended && run.exit_code == 127) run.started = false;
+            break;
+        }
+        run.timed_out = std::chrono::steady_clock::now() >= deadline;
+        if (run.timed_out || (cancelled && cancelled())) {
+            kill(child, SIGKILL);
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+            }
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return run;
+}
+
+void fail_quietly() {
+    // No core file of a failure that the process which started this one reads and reports.
+    struct rlimit none {};
+    setrlimit(RLIMIT_CORE, &none);
+}
 
 unsigned physical_core_count() {
 #if defined(__APPLE__)

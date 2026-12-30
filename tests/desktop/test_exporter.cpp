@@ -65,12 +65,34 @@ TEST_CASE("export: a text becomes a WAV file that any player can open") {
     CHECK(rate >= 16000);
     CHECK(bytes.mid(36, 4) == "data");
     const quint32 data = u32(bytes, 40);
-    CHECK(data == static_cast<quint32>(bytes.size() - 44));
+    REQUIRE(data <= static_cast<quint32>(bytes.size() - 44));
     const double seconds = static_cast<double>(data) / 2.0 / rate;
     CHECK(seconds > 3.0);
     CHECK(seconds < 30.0);
+
+    // After the samples, the file says in its own tags and in an XMP packet that a machine made
+    // the speech, and which model spoke: two chunks that fill the rest of the file exactly.
+    QList<QByteArray> chunks;
+    QByteArray info, xmp;
+    qsizetype next = 44 + data;
+    while (next + 8 <= bytes.size()) {
+        const QByteArray name = bytes.mid(next, 4);
+        const quint32 size = u32(bytes, next + 4);
+        REQUIRE(next + 8 + size <= bytes.size());
+        if (name == "LIST") info = bytes.mid(next + 8, size);
+        if (name == "_PMX") xmp = bytes.mid(next + 8, size);
+        chunks.append(name);
+        next += 8 + size + (size & 1);
+    }
+    CHECK(next == bytes.size());
+    CHECK(chunks == QList<QByteArray>{"LIST", "_PMX"});
+    CHECK(info.startsWith("INFOICMT"));
+    CHECK(info.contains("AI-generated: synthetic speech made by a text-to-speech model ("));
+    CHECK(info.contains("Universal Local TTS "));
+    CHECK(xmp.contains("Iptc4xmpExt:DigitalSourceType=\"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia\""));
+
     int peak = 0;
-    for (qsizetype at = 44; at + 1 < bytes.size(); at += 2) {
+    for (qsizetype at = 44; at + 1 < 44 + static_cast<qsizetype>(data); at += 2) {
         peak = std::max(peak, std::abs(static_cast<int>(qFromLittleEndian<qint16>(bytes.constData() + at))));
     }
     CHECK(peak > 1000);  // speech, not silence
@@ -102,10 +124,22 @@ TEST_CASE("export: a text becomes an MP3 file, an eighth of the size, that says 
     const QByteArray & wav = files[1];
     REQUIRE(wav.size() > 44);
     const quint32 rate = u32(wav, 24);
-    const double seconds = static_cast<double>(wav.size() - 44) / 2.0 / rate;
+    const double seconds = static_cast<double>(u32(wav, 40)) / 2.0 / rate;
 
-    // MPEG audio frames from the first byte to the last: no header to patch, no tag.
-    qsizetype offset = 0;
+    // The file opens with an ID3 tag that says a machine made the speech, and which model spoke.
+    REQUIRE(mp3.size() > 10);
+    CHECK(mp3.left(3) == "ID3");
+    const auto tag_byte = [&](qsizetype i) { return static_cast<quint32>(static_cast<quint8>(mp3[i])); };
+    const qsizetype tag_size = 10 + ((tag_byte(6) << 21) | (tag_byte(7) << 14) | (tag_byte(8) << 7) | tag_byte(9));
+    REQUIRE(tag_size < mp3.size());
+    const QByteArray tag = mp3.left(tag_size);
+    CHECK(tag.contains("COMM"));
+    CHECK(tag.contains("AI-generated: synthetic speech made by a text-to-speech model ("));
+    CHECK(tag.contains("http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"));
+    CHECK(tag.contains("Universal Local TTS "));
+
+    // After it, MPEG audio frames to the last byte: nothing else to patch.
+    qsizetype offset = tag_size;
     int frames = 0;
     int samples_per_frame = 0;
     while (offset + 4 <= mp3.size()) {
@@ -129,7 +163,7 @@ TEST_CASE("export: a text becomes an MP3 file, an eighth of the size, that says 
     // The same length of speech as the WAV of the same text, give or take the encoder's padding.
     const double mp3_seconds = static_cast<double>(frames) * samples_per_frame / rate;
     CHECK(mp3_seconds == doctest::Approx(seconds).epsilon(0.05));
-    CHECK(mp3.size() * 4 < wav.size());
+    CHECK((mp3.size() - tag_size) * 4 < wav.size());
     MESSAGE("exported " << mp3_seconds << " s as " << mp3.size() << " bytes of MP3; the WAV is " << wav.size() << " bytes");
 }
 

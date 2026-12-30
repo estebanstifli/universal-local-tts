@@ -97,6 +97,11 @@ private:
     QMetaObject::Connection connection_;
 };
 
+// The --pictures tool; see pictures.cpp.
+int run_pictures(const QStringList & arguments);
+// Where the private service keeps the recorded voices of its user: a folder of the tests' own.
+QString service_voices_dir();
+
 // The --probe-selection tool; see probe.cpp.
 int run_probe(const QStringList & arguments);
 

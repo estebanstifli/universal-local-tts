@@ -27,6 +27,8 @@ REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other 
 | `/api/models/load`, `/api/models/unload` | POST | extension | yes |
 | `/api/models/refresh` | POST | extension | yes |
 | `/api/models/download`, `/api/models/remove` | POST | extension | yes |
+| `/api/models/prepare` | POST | extension | yes |
+| `/api/recordings` | GET | extension | no |
 | `/api/downloads` | GET | extension | no |
 | `/api/downloads/cancel` | POST | extension | yes |
 | `/api/config` | GET | extension | no |
@@ -34,6 +36,14 @@ REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other 
 | `/api/cancel` | POST | extension | yes |
 | `/api/shutdown` | POST | extension | yes |
 | `/api/openapi.yaml` | GET | extension | no |
+
+**The catalog** (`GET /api/models`) has the four models this project tried (`verified`) and
+every other model the engine can speak with, more than two hundred, as audio.cpp describes them.
+One of those has no voices until it is installed and *prepared*: the service loads it and has
+it say a sentence, by itself after the download, and `preparation` in `GET /api/models` then
+says whether it works, where it runs, and whether it has voices of its own or speaks with the
+recordings of the voice store (`GET /api/recordings`). `POST /api/models/prepare` asks for that
+again.
 
 **Downloading a model** takes the name of a model of the catalog and nothing else: the address,
 the sizes and the SHA-256 checksums are those of the catalog shipped with the service, so the API
@@ -81,7 +91,7 @@ curl -X POST http://127.0.0.1:7701/api/config --max-time 3600 \
 |---|---|
 | `input` | Same. Without the 4096-character limit: the service chunks the text (configurable maximum, 500 000 by default). |
 | `model` | Optional. Accepts a catalog identifier (`kokoro-82m`, `supertonic-3`, `kitten-mini`, `phonon-31m-en`), the alias `kokoro` and, so that existing clients do not have to be touched, `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts`, which select the default model. A model that is not loaded is loaded for the request, in place of the one that was. |
-| `voice` | Optional. Voice identifier (`ef_dora`, `es-F1`, `Leo`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of Kokoro. Also `{"id": "..."}`. A voice identifier is unique among all models, so without `model` the voice also chooses its model. Supertonic's ten voices speak 31 languages each and are listed once for every language: `es-F1` is F1 speaking Spanish. |
+| `voice` | Optional. Voice identifier (`ef_dora`, `es-F1`, `Leo`), `model/voice`, or an OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`), which is mapped to a voice of Kokoro. Also `{"id": "..."}`. A voice identifier is unique among the models this project tried, so there the voice also chooses its model without `model`. Among the other models two can have a voice of the same name, as every model that reads with recordings has one for each recording: name the model, or write `model/voice`. Supertonic's ten voices speak 31 languages each and are listed once for every language: `es-F1` is F1 speaking Spanish. |
 | `speed` | Same, from 0.25 to 4. |
 | `response_format` | `mp3` (the default, as with OpenAI), `wav` and `pcm` are actually produced. MP3 is encoded by LAME at the sample rate of the model: 64 kbit/s for mono audio up to 24 kHz, 96 kbit/s above. **`opus`, `aac` and `flac` are answered in WAV** with the `X-UTTS-Format-Fallback: wav` header, because the service has no encoder for them. |
 | `stream_format` | `audio` (default) or `sse`, with the same `speech.audio.delta` and `speech.audio.done` events. |

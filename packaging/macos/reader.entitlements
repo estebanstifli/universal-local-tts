@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What the reader is signed with. An application signed for the hardened runtime, as the
+     notarized one is, hears nothing from a microphone without this; with it, macOS asks the
+     person the first time a voice is recorded, with the words of NSMicrophoneUsageDescription. -->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+</dict>
+</plist>

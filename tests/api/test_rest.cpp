@@ -694,6 +694,52 @@ TEST_CASE("rest: management calls need the API token") {
     CHECK(result->status == 200);
 }
 
+TEST_CASE("rest: preparing a model needs the token; the recordings are read by anybody local") {
+    VoiceFolder voices;
+    ServiceConfig config;
+    config.voices_dir = voices.path;
+    RestFixture t({}, config);
+    Http http(t);
+
+    auto result = http.get("/api/recordings");
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    json body = json::parse(result->body);
+    REQUIRE(body["recordings"].size() == 1);
+    CHECK(body["recordings"][0].value("id", "") == "maria");
+    CHECK(body["recordings"][0].value("has_text", false));
+    CHECK(body.value("folder", "") == platform::utf8_from_path(voices.path));
+
+    result = http.post("/api/models/prepare", {{"model", "alpha"}});
+    REQUIRE(result);
+    CHECK(result->status == 401);
+    result = http.post("/api/models/prepare", {{"model", "alpha"}}, bearer("0000000000000000000000000000000000000000000000000000000000000000"));
+    REQUIRE(result);
+    CHECK(result->status == 401);
+    CHECK(t.f.state->load_count() == 0);
+
+    result = http.post("/api/models/prepare", {{"model", "alpha"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK(json::parse(result->body).value("model", "") == "alpha");
+    json found;
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    do {
+        result = http.get("/api/models");
+        REQUIRE(result);
+        found = json::parse(result->body)["models"][0]["preparation"];
+        if (found.value("state", "") == "ready") break;
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    CHECK(found.value("state", "") == "ready");
+    CHECK(found.value("backend", "") == "cpu");
+
+    result = http.post("/api/models/prepare", {{"model", "ghost"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 404);
+    CHECK(error_of(result).value("code", "") == "model_not_installed");
+}
+
 TEST_CASE("rest: downloading and removing models need the token; watching a download does not") {
     RestFixture t;
     Http http(t);

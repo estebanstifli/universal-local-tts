@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include "../voices.h"
+#include "icons.h"
 
 namespace utts::reader {
 
@@ -58,6 +59,14 @@ HistoryDialog::HistoryDialog(History & history, const VoiceCatalog & voices, QWi
     copy_ = new QPushButton(tr("&Copy text"), this);
     export_ = new QPushButton(tr("Save as &audio..."), this);
     remove_ = new QPushButton(tr("&Delete"), this);
+    const auto picture = [](QPushButton * button, Picture which) {
+        button->setIcon(pictureIcon(which));
+        button->setIconSize(QSize(20, 20));
+    };
+    picture(read_, Picture::Play);
+    picture(copy_, Picture::Clipboard);
+    picture(export_, Picture::SaveAudio);
+    picture(remove_, Picture::Trash);
     auto * const close = new QDialogButtonBox(QDialogButtonBox::Close, this);
 
     auto * const right = new QWidget(this);

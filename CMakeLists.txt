@@ -15,7 +15,7 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED 
 endif()
 
 project(universal_local_tts
-    VERSION 0.1.1
+    VERSION 0.1.2
     DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"
     LANGUAGES C CXX)
 
@@ -187,6 +187,15 @@ if(UTTS_BUILD_SERVICE)
             "-DUTTS_BUILD_SERVICE=OFF.")
     endif()
 
+    # What was found in one engine folder is not what is in another: a build folder that is
+    # given another engine looks for the library again, and does not go on linking and staging
+    # the first one.
+    if(NOT "${UTTS_AUDIOCPP_ROOT}" STREQUAL "${UTTS_AUDIOCPP_FOUND_IN}")
+        unset(UTTS_AUDIOCPP_DLL CACHE)
+        unset(UTTS_AUDIOCPP_IMPLIB CACHE)
+        unset(UTTS_AUDIOCPP_LIB CACHE)
+        set(UTTS_AUDIOCPP_FOUND_IN "${UTTS_AUDIOCPP_ROOT}" CACHE INTERNAL "The engine folder the library was found in")
+    endif()
     add_library(audiocpp SHARED IMPORTED GLOBAL)
     target_include_directories(audiocpp INTERFACE "${UTTS_AUDIOCPP_ROOT}/include")
     if(WIN32)
@@ -277,7 +286,11 @@ if(UTTS_BUILD_SERVICE)
                 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/catalog/models.json"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/api/openapi.yaml"
                 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/docs/openapi.yaml"
-        COMMENT "Staging model catalog and API description")
+        # The recordings that the models which clone a voice speak with until the user has
+        # their own (scripts/make-reference-voices.py makes them).
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/voices"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/voices"
+        COMMENT "Staging model catalog, API description and voice recordings")
 endif()
 
 if(UTTS_BUILD_DESKTOP)

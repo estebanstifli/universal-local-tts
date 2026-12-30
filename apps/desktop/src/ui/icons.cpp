@@ -1,5 +1,6 @@
 #include "icons.h"
 
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QPainterPath>
@@ -101,6 +102,75 @@ QPixmap mascotPixmap(int size) {
     static const QImage mascot(QStringLiteral(":/mascot.png"));
     if (mascot.isNull()) return {};
     return QPixmap::fromImage(mascot.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
+QPixmap mascotAtMicrophonePixmap(int size) {
+    static const QImage picture(QStringLiteral(":/icons/mascot-mic.png"));
+    if (picture.isNull()) return mascotPixmap(size);
+    return QPixmap::fromImage(picture.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
+namespace {
+
+const char * picture_file(Picture which) {
+    switch (which) {
+    case Picture::Open: return "open";
+    case Picture::Clipboard: return "clipboard";
+    case Picture::Selection: return "selection";
+    case Picture::SaveAudio: return "save-audio";
+    case Picture::History: return "history";
+    case Picture::Models: return "models";
+    case Picture::Voices: return "voices";
+    case Picture::Settings: return "settings";
+    case Picture::Play: return "play";
+    case Picture::Pause: return "pause";
+    case Picture::Stop: return "stop";
+    case Picture::Record: return "record";
+    case Picture::Import: return "import";
+    case Picture::Folder: return "folder";
+    case Picture::Speaker: return "speaker";
+    case Picture::Trash: return "trash";
+    case Picture::Artificial: return "ai";
+    case Picture::Consent: return "consent";
+    case Picture::Download: return "download";
+    case Picture::Done: return "check";
+    }
+    return "";
+}
+
+// The files are read once: the same pictures are on many buttons.
+const QImage & picture_image(Picture which) {
+    static QHash<int, QImage> images;
+    const int key = static_cast<int>(which);
+    auto found = images.find(key);
+    if (found == images.end()) {
+        found = images.insert(key, QImage(QStringLiteral(":/icons/%1.png").arg(QLatin1String(picture_file(which)))));
+    }
+    return found.value();
+}
+
+}  // namespace
+
+QPixmap picturePixmap(Picture which, int size) {
+    const QImage & image = picture_image(which);
+    if (image.isNull()) return {};
+    return QPixmap::fromImage(image.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
+QIcon pictureIcon(Picture which) {
+    static QHash<int, QIcon> icons;
+    const int key = static_cast<int>(which);
+    auto found = icons.find(key);
+    if (found == icons.end()) {
+        QIcon built;
+        // Each size is scaled from the whole picture: a small one made from a small one blurs.
+        for (const int size : {16, 20, 24, 32, 40, 48, 64, 96, 128}) {
+            const QPixmap pixmap = picturePixmap(which, size);
+            if (!pixmap.isNull()) built.addPixmap(pixmap);
+        }
+        found = icons.insert(key, built);
+    }
+    return found.value();
 }
 
 QPixmap appIconPixmap(int size) { return draw(size); }

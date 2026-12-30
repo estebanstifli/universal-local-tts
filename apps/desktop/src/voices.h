@@ -10,6 +10,8 @@
 namespace utts::reader {
 
 struct VoiceInfo {
+    // What the service is asked for. The id the model gives the voice, or "model/id" when
+    // another installed model has a voice of that id: the service takes both.
     QString id;
     QString model;
     QString name;
@@ -47,6 +49,9 @@ public:
     // Installed voices, ordered by language and name.
     const QList<VoiceInfo> & voices() const { return voices_; }
     const VoiceInfo * find(const QString & id) const;
+    // What to ask the service for to get the voice a model calls `voice`: the id of that voice
+    // in the list, or "model/voice" for one that is not listed (yet).
+    QString idOf(const QString & model, const QString & voice) const;
     // The voices come from more than one model.
     bool severalModels() const;
     // What to call a voice in the interface: "Dora - Spanish (Spain)", or "Default voice" for "".

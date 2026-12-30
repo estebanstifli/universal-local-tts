@@ -21,6 +21,7 @@ public:
     //   status, models, voices {model?, language?}, languages, devices, memory, metrics,
     //   load {model?}, unload {model?}, cancel {id? | client?}, refresh,
     //   download {model?}, downloads, cancel_download {model?}, remove {model},
+    //   prepare {model?}, recordings,
     //   config, set_config {default_model?, backend?, device?, threads?, max_loaded_models?,
     //                       idle_unload_seconds?, min_free_memory_mb?, models_dir?}
     // Throws Error(NotFound) for an unknown method and whatever the operation itself throws.
@@ -43,6 +44,11 @@ public:
     json downloads();
     json cancel_download(const std::string & model);  // empty: every download
     json remove(const std::string & model);
+    // Preparing a model again (a download that ends does it by itself): it is loaded and says a
+    // sentence, and `models` tells what came of it under `preparation`. Answers at once.
+    json prepare(const std::string & model);  // empty: the default model
+    // The voice store: the recordings that the models which clone a voice speak with.
+    json recordings();
     // The settings that can be changed while the service runs, and changing them. `set_config`
     // answers with what `config` would: the settings as they are afterwards. After a change of
     // `models_dir` the answer also has `models_moved`: which models went to the new folder and
@@ -56,6 +62,9 @@ public:
     void set_status_extension(std::function<json()> extension) { status_extension_ = std::move(extension); }
 
 private:
+    // "cpu", and what else the engine library can run on here.
+    json engine_backends() const;
+
     TtsService & service_;
     json engine_build_;  // audiocpp-build.json, when it ships next to the executable
     std::function<json()> status_extension_;

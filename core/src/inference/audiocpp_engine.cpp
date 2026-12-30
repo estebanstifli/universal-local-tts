@@ -110,6 +110,13 @@ public:
         if (!input.voice.empty()) {
             check(audiocpp_request_set_voice_id(request.get(), input.voice.c_str()), "set voice");
         }
+        if (input.voice_audio && !input.voice_audio->samples.empty()) {
+            const EngineAudio & voice = *input.voice_audio;
+            const int channels = std::max(voice.channels, 1);
+            check(audiocpp_request_set_voice_audio(request.get(), voice.samples.data(), voice.samples.size() / static_cast<size_t>(channels),
+                                                   voice.sample_rate, channels),
+                  "set the recording of the voice");
+        }
         // Mirrors audiocpp_server: a model that declares `speed` takes the option, one that
         // declares `speaking_rate` takes that spelling, and both get the style condition.
         if (supports_native_speed() && input.speed != 1.0f) {
@@ -187,9 +194,16 @@ public:
         return languages;
     }
 
+    bool supports(const std::string & task) const override {
+        return audiocpp_model_supports(model_, task.c_str(), "offline") != 0;
+    }
+
+    bool takes_voice_audio() const override { return audiocpp_model_supports_speaker_reference(model_) != 0; }
+
     std::unique_ptr<IEngineSession> create_session(const EngineSessionSpec & spec) override {
-        if (!audiocpp_model_supports(model_, "tts", "offline")) {
-            throw Error(ErrorCode::Unsupported, "model family '" + family() + "' does not support offline TTS");
+        const std::string task = spec.task.empty() ? "tts" : spec.task;
+        if (!audiocpp_model_supports(model_, task.c_str(), "offline")) {
+            throw Error(ErrorCode::Unsupported, "model family '" + family() + "' does not do '" + task + "' one request at a time");
         }
         audiocpp_backend_config backend{};
         backend.backend = spec.backend.c_str();
@@ -197,7 +211,7 @@ public:
         backend.threads = std::max(spec.threads, 1);
         const auto options = make_options(spec.session_options);
         audiocpp_session * session = nullptr;
-        const audiocpp_status status = audiocpp_session_create(model_, "tts", "offline", &backend, options.get(), &session);
+        const audiocpp_status status = audiocpp_session_create(model_, task.c_str(), "offline", &backend, options.get(), &session);
         if (status != AUDIOCPP_OK) {
             throw_engine(ErrorCode::ModelLoadFailed, "cannot create a '" + spec.backend + "' session", status);
         }

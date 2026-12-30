@@ -7,6 +7,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -17,6 +18,7 @@
 #include "utts/core/inference/engine.h"
 #include "utts/core/log.h"
 #include "utts/core/models/catalog.h"
+#include "utts/core/models/voice_store.h"
 #include "utts/core/platform/platform.h"
 #include "utts/core/service/tts_service.h"
 #include "utts/ipc/server.h"
@@ -62,9 +64,18 @@ struct Options {
     std::string log_level;
     int threads = -1;
     int port = -1;
+    int device = -1;
     bool no_rest = false;
     bool print_config = false;
+    // Not for people: what the service starts a copy of itself with, to prepare a model where
+    // the engine can stop the program without stopping the service.
+    std::string prepare_model;
+    std::filesystem::path prepare_out;
 };
+
+// As long as a model that is read from a slow disk and speaks slowly may take, twice over (the
+// graphics card, then the processor); short enough that one which never ends is given up.
+constexpr auto kPrepareDeadline = std::chrono::minutes(20);
 
 void print_usage() {
     std::puts(
@@ -77,6 +88,7 @@ void print_usage() {
         "  --catalog <file>      Model catalog (default: catalog/models.json next to the executable)\n"
         "  --endpoint <name>     IPC endpoint (default: the per-user endpoint)\n"
         "  --backend <name>      Inference backend: cpu, cuda, vulkan, metal, best\n"
+        "  --device <n>          Which graphics card, counted from 0\n"
         "  --threads <n>         Inference threads (default: physical cores, at most 8)\n"
         "  --profile <name>      low-power or performance\n"
         "  --port <n>            REST port (default 7701)\n"
@@ -96,13 +108,14 @@ log::Level parse_level(const std::string & name) {
 }
 
 // Timestamped lines to stderr and, when given, to a file.
-void install_log_sink(const std::filesystem::path & file) {
+void install_log_sink(const std::filesystem::path & file, bool own_file = true) {
     auto stream = std::make_shared<std::ofstream>();
     if (!file.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(file.parent_path(), ec);
-        // Keep one previous log; never let it grow without bound.
-        if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) > 2u * 1024u * 1024u) {
+        // Keep one previous log; never let it grow without bound. The file of another process,
+        // which this one adds lines to, is left where it is.
+        if (own_file && std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) > 2u * 1024u * 1024u) {
             std::filesystem::rename(file, std::filesystem::path(file).concat(".1"), ec);
         }
         stream->open(file, std::ios::app);
@@ -165,6 +178,9 @@ int main(int argc, char ** argv) {
         else if (arg == "--backend") options.backend = args.value(ok);
         else if (arg == "--profile") options.profile = args.value(ok);
         else if (arg == "--threads") options.threads = std::atoi(args.value(ok).c_str());
+        else if (arg == "--device") options.device = std::atoi(args.value(ok).c_str());
+        else if (arg == "--prepare") options.prepare_model = args.value(ok);
+        else if (arg == "--prepare-out") options.prepare_out = platform::path_from_utf8(args.value(ok));
         else if (arg == "--port") options.port = std::atoi(args.value(ok).c_str());
         else if (arg == "--no-rest") options.no_rest = true;
         else if (arg == "--log-level") options.log_level = args.value(ok);
@@ -188,6 +204,7 @@ int main(int argc, char ** argv) {
         if (!options.profile.empty()) apply_profile(config, options.profile);
         if (!options.backend.empty()) config.backend = options.backend;
         if (options.threads > 0) config.threads = options.threads;
+        if (options.device >= 0) config.device = options.device;
         if (options.port >= 0) config.rest_port = options.port;
         if (options.no_rest) config.rest_enabled = false;
         if (!options.log_level.empty()) config.log_level = options.log_level;
@@ -206,6 +223,11 @@ int main(int argc, char ** argv) {
             dir = (ec ? dir : full).lexically_normal();
         }
         if (config.catalog_path.empty()) config.catalog_path = platform::executable_dir() / "catalog" / "models.json";
+        // What the service learns of the models it prepares, and the recordings that the models
+        // which clone a voice speak with: the user's own, and the ones that came with the program.
+        config.state_dir = platform::user_data_dir();
+        config.voices_dir = platform::user_data_dir() / "voices";
+        config.shipped_voices_dir = platform::executable_dir() / "voices";
 
         if (options.print_config) {
             const auto path = std::filesystem::temp_directory_path() / ("utts-config-" + platform::random_hex(4) + ".json");
@@ -215,6 +237,27 @@ int main(int argc, char ** argv) {
             file.close();
             std::error_code ec;
             std::filesystem::remove(path, ec);
+            return kExitOk;
+        }
+
+        if (!options.prepare_model.empty()) {
+            // A copy of the service that prepares one model and ends. It serves nobody, keeps
+            // nothing, and may be stopped by the engine: the service that started it reads what
+            // it wrote, or that it wrote nothing.
+            platform::fail_quietly();
+            install_log_sink(options.log_file, false);
+            log::set_level(parse_level(config.log_level));
+            config.auto_prepare = false;
+            config.preload_default_model = false;
+            config.state_dir.clear();
+            config.file.clear();
+            auto catalog = Catalog::from_file(config.catalog_path);
+            catalog->set_model_roots(config.model_dirs);
+            TtsService service(make_audiocpp_engine(), catalog, config);
+            const auto model = catalog->named_model(options.prepare_model);
+            std::map<std::string, Preparation> found;
+            found[model->id] = service.prepare_here(model->id);
+            save_preparations(options.prepare_out, found);
             return kExitOk;
         }
 
@@ -251,6 +294,61 @@ int main(int argc, char ** argv) {
         log::info("models: ", installed, " of ", catalog->models().size(), " installed in ",
                   platform::utf8_from_path(config.model_dirs.front()));
         if (installed == 0) log::warn("no model is installed yet; synthesis requests will fail until one is");
+
+        // A model is prepared by a copy of this program: see --prepare above.
+        if (const std::filesystem::path program = platform::executable_path(); !program.empty()) {
+            const std::filesystem::path catalog_file = std::filesystem::absolute(config.catalog_path, ec);
+            config.prepare_elsewhere = [program, catalog_file, options, level = config.log_level](const PrepareJob & job) {
+                PrepareOutcome outcome;
+                const std::filesystem::path out =
+                    platform::user_data_dir() / ("preparing-" + platform::random_hex(4) + ".json");
+                std::vector<std::string> arguments{"--prepare", job.model, "--prepare-out", platform::utf8_from_path(out),
+                                                   "--catalog", platform::utf8_from_path(catalog_file),
+                                                   "--backend", job.backend, "--device", std::to_string(job.device),
+                                                   "--threads", std::to_string(job.threads), "--log-level", level};
+                for (const auto & dir : job.model_dirs) {
+                    arguments.emplace_back("--models-dir");
+                    arguments.push_back(platform::utf8_from_path(dir));
+                }
+                if (!options.config_path.empty()) {
+                    arguments.emplace_back("--config");
+                    arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.config_path)));
+                }
+                if (!options.log_file.empty()) {
+                    arguments.emplace_back("--log-file");
+                    arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.log_file)));
+                }
+                const platform::ProgramRun run = platform::run_program(program, arguments, kPrepareDeadline, job.cancelled);
+                std::error_code gone;
+                if (run.ended && run.exit_code == kExitOk) {
+                    try {
+                        const auto found = load_preparations(out);
+                        if (const auto it = found.find(job.model); it != found.end()) {
+                            outcome.ended = true;
+                            outcome.found = it->second;
+                        }
+                    } catch (const Error &) {
+                    }
+                    if (!outcome.ended) outcome.problem = "it ended without saying what it found";
+                } else if (!run.started) {
+                    outcome.problem = "the program that prepares a model could not be started";
+                } else if (run.timed_out) {
+                    outcome.problem = "it was given up after " + std::to_string(kPrepareDeadline.count()) + " minutes";
+                } else if (!run.ended) {
+                    outcome.problem = "it was stopped";
+                } else {
+                    char code[32];
+                    if (run.exit_code > 0xFFFF) {
+                        std::snprintf(code, sizeof(code), "0x%llX", static_cast<unsigned long long>(run.exit_code));
+                    } else {
+                        std::snprintf(code, sizeof(code), "%lld", run.exit_code);
+                    }
+                    outcome.problem = std::string("the engine stopped the program (") + code + ")";
+                }
+                std::filesystem::remove(out, gone);
+                return outcome;
+            };
+        }
 
         TtsService service(std::move(engine), catalog, config);
         api::Api api(service);

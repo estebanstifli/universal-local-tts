@@ -116,6 +116,10 @@ void ModelStore::remove(const QString & id) {
     post([argument = model_argument(id)](sdk::Client & client, Snapshot &) { client.call("remove", argument); });
 }
 
+void ModelStore::prepare(const QString & id) {
+    post([argument = model_argument(id)](sdk::Client & client, Snapshot &) { client.call("prepare", argument); });
+}
+
 void ModelStore::changeSettings(const QJsonObject & changes) {
     if (changes.isEmpty()) return;
     post([argument = QJsonDocument(changes).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client, Snapshot &) {
@@ -202,6 +206,16 @@ void ModelStore::run() {
                 entry.loaded = model.value(QLatin1String("loaded")).toBool();
                 entry.is_default = model.value(QLatin1String("default")).toBool();
                 entry.verified = model.value(QLatin1String("verified")).toBool();
+                entry.clones = model.value(QLatin1String("capabilities")).toObject().value(QLatin1String("voice_cloning")).toBool();
+                const QJsonObject preparation = model.value(QLatin1String("preparation")).toObject();
+                entry.prepared = preparation.value(QLatin1String("state")).toString();
+                entry.prepare_error = preparation.value(QLatin1String("error")).toString();
+                entry.prepare_backend = preparation.value(QLatin1String("backend")).toString();
+                if (entry.prepared == QLatin1String("ready")) {
+                    entry.own_voices = !preparation.value(QLatin1String("own_voices")).toString().isEmpty();
+                    entry.recorded_voices = preparation.value(QLatin1String("recorded_voices")).toBool();
+                    entry.cut_short = preparation.value(QLatin1String("cut_short")).toBool();
+                }
                 if (const auto download = downloads.constFind(entry.id); download != downloads.constEnd()) {
                     entry.download = download->value(QLatin1String("state")).toString();
                     entry.bytes_done = bytes_of(download->value(QLatin1String("bytes_done")));
@@ -260,13 +274,16 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
         }
     }
 
+    // The models that are installed, with how many voices each has: what a model can speak with
+    // is found out a moment after its download ends.
+    const auto with_voices = [](const ModelEntry & model) { return model.id + QLatin1Char('/') + QString::number(model.voices); };
     QSet<QString> installed_before;
     for (const ModelEntry & model : models_) {
-        if (model.installed) installed_before.insert(model.id);
+        if (model.installed) installed_before.insert(with_voices(model));
     }
     QSet<QString> installed_now;
     for (const ModelEntry & model : snapshot.models) {
-        if (model.installed) installed_now.insert(model.id);
+        if (model.installed) installed_now.insert(with_voices(model));
     }
     const bool was_loaded = loaded_;
     const QString default_before = settings_.default_model;
@@ -282,7 +299,7 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
     }
     loaded_ = true;
 
-    if (downloading()) {
+    if (downloading() || preparing()) {
         if (!poll_.isActive()) poll_.start();
     } else {
         poll_.stop();
@@ -322,6 +339,13 @@ const ModelEntry * ModelStore::defaultModel() const {
 bool ModelStore::downloading() const {
     for (const ModelEntry & model : models_) {
         if (model.downloading()) return true;
+    }
+    return false;
+}
+
+bool ModelStore::preparing() const {
+    for (const ModelEntry & model : models_) {
+        if (model.preparing()) return true;
     }
     return false;
 }
