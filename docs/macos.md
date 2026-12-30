@@ -3,7 +3,7 @@
 **All of this has only been run on a CI runner** (GitHub's `macos-15`: macOS 15.8.3 on an Apple
 processor), by scripts. There is no Mac here: nobody has used it on one, and nothing was heard.
 An application signed with a Developer ID and notarized by Apple has been made and tested in
-CI, on 29 December 2026, and is in release 0.1.1 as an experimental download. It can also be
+CI, on 29 December 2026, and is in each release since 0.1.1 as an experimental download. It can also be
 built, signed ad hoc.
 
 ## What there is

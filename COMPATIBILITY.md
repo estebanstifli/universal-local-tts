@@ -128,7 +128,7 @@ container, where the rows below passed again and the Vulkan backend was never lo
 
 Built by [scripts/package-macos.sh](scripts/package-macos.sh): `Universal TTS Reader.app` in a
 disk image, for Apple processors, macOS 13.3 and later. **Used on a CI runner only**; published
-with release 0.1.1 as an experimental download; signed ad hoc, or with a Developer ID and notarized when a run of CI is asked to.
+with each release since 0.1.1 as an experimental download; signed ad hoc, or with a Developer ID and notarized when a run of CI is asked to.
 
 | What | Status |
 |---|---|

@@ -12,10 +12,10 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 1 Engine MVP: service, CLI, REST, SDK | **Done**, with two caveats (see below) |
 | 2 Universal reader on Windows (Qt) | **Done** on Windows 10, with caveats (see below) |
 | 3 SAPI 5 | **Done**, with caveats (see below) |
-| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below). **For version 0.1.2, not released:** every other model of audio.cpp in the catalog, each prepared on the user's machine after its download, recordings for the models that clone a voice, and graphics cards through Vulkan ([below](#every-model-of-audiocpp-and-vulkan-for-version-012)) |
+| 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below). **Since version 0.1.2,** released on 30 December 2026: every other model of audio.cpp in the catalog, each prepared on the user's machine after its download, recordings for the models that clone a voice, and graphics cards through Vulkan ([below](#every-model-of-audiocpp-and-vulkan-for-version-012)) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0 and 0.1.1 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0, 0.1.1 and 0.1.2 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
 
 **Automated tests, latest run:**
 
@@ -371,8 +371,8 @@ What came out of it:
 
 ### Every model of audio.cpp, and Vulkan, for version 0.1.2
 
-Done on 29 December 2026 on the author's Windows 10 machine. **None of it is released, and CI
-has not run with it.**
+Done on 29 December 2026 on the author's Windows 10 machine, and released as version 0.1.2 on
+30 December 2026. CI ran with it that day, for the first time: see the end of the next section.
 
 | What | How it was done, and what was checked |
 |---|---|
@@ -408,8 +408,7 @@ What came out of it:
 
 ### Recorded voices, the mark of artificial speech, and pictures
 
-Done on 29 December 2026 on the same machine, for version 0.1.2. **Not released, and CI has not
-run with it**, so nothing of it has been built or run on macOS.
+Done on 29 and 30 December 2026 on the same machine, and released with version 0.1.2.
 
 | What | How it was done, and what was checked |
 |---|---|
@@ -441,6 +440,16 @@ recordings that come with the program were hidden from the repository by the rul
 WAV files, so that a build from the repository shipped none; and a build folder that was given
 another engine went on linking and packaging the first one, because CMake remembered where it
 had found the library.
+
+**Released, and CI.** The commit was pushed on 30 December 2026 and a run of CI started by
+hand passed on the three platforms, with the engine built from nothing, every family and the
+Vulkan backend in it: 47 minutes on `windows-2022`, 35 on `ubuntu-24.04` and 18 on `macos-15`,
+where the application was signed with the Developer ID certificate, notarized and used by the
+tests of the package. That is the first time any of this was built or run on macOS; **the
+microphone was not asked for there by anything, and no Mac has recorded a voice**. Release
+0.1.2 has the installer signed on the author's machine (48 MB) and that disk image (55 MB),
+both built from the commit of its tag. The signed installer itself was installed by nobody:
+the tests ran an installer of the test flavour built from the same folder, and CI its own.
 
 MP3, as it was checked:
 
@@ -647,7 +656,7 @@ Caveats of phase 6:
 - The wait before the first sound of a request is the service's: seconds, when the model has
   to be loaded first. It was not measured through the system's speech.
 - The notarized disk image is published with release 0.1.1 as an experimental download, on 29 December 2026. It was built from a commit later
-  than the tag of that release, which the notes of the release say.
+  than the tag of that release, which the notes of the release say. The one of release 0.1.2 is built from the commit of its tag.
 
 ## Phase 7 — Distribution
 
@@ -658,7 +667,7 @@ Caveats of phase 6:
 | Windows installer | **Done**, with caveats: see below |
 | Linux and macOS packages | A Debian package (phase 5) and a macOS disk image (phase 6) are built and tested, in a container and in CI. Neither is published; the macOS one cannot be until it is signed with a Developer ID and notarized |
 | Code signing | **Done** for Windows: `package-windows.ps1 -Sign` |
-| A published release, with its checksum | **Done**, for Windows, on 28 December 2026: 0.1.0, and 0.1.1 with the fix of the installer and the window to choose a voice. Its tag is the commit the installer was built from, which is before phases 5 and 6: the release has nothing of Linux or macOS |
+| A published release, with its checksum | **Done**, for Windows, on 28 December 2026: 0.1.0, and 0.1.1 with the fix of the installer and the window to choose a voice. Its tag is the commit the installer was built from, which is before phases 5 and 6: the release has nothing of Linux, and of macOS a disk image added later. On 30 December 2026: 0.1.2, with the signed installer and the notarized disk image built from the commit of its tag. The Debian package is still not published |
 
 The installer ([packaging/windows/](packaging/windows/installer.iss), built by
 [scripts/package-windows.ps1](scripts/package-windows.ps1) with Inno Setup 6.7.4), as it was
@@ -738,7 +747,7 @@ Written down on 27 December 2026, with the author of the project, so that none o
   shortcut, and try what the scripts did not: no network, signing in again with the autostart
   task ticked, removal with the system voices registered from an account that is not an
   administrator.
-- ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0 and 0.1.1. A release is made
+- ~~Publish the release, with the installer and its SHA-256.~~ Done: 0.1.0, 0.1.1 and 0.1.2. A release is made
   on the author's machine, where the certificate is: the steps are in [docs/building-windows.md](docs/building-windows.md), under
   *Signing, and making a release*.
 
