@@ -1109,7 +1109,10 @@ TEST_CASE("rest: anybody local reads what a check of the computer found; startin
     const json found = json::parse(result->body);
     CHECK(found.value("state", "") == "done");
     CHECK(found["results"].size() == 4);
-    CHECK(found["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", 0}});
+    // The threads are left to the service where the eight that were measured are what it would
+    // take by itself, which depends on the machine the tests run on.
+    const int threads_to_set = ServiceConfig().effective_threads() == 8 ? 0 : 8;
+    CHECK(found["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", threads_to_set}});
     CHECK(found.value("report", "").find("NVIDIA GeForce RTX 3050 Laptop GPU") != std::string::npos);
 
     // Nothing runs any more: stopping it stops nothing, and says so.

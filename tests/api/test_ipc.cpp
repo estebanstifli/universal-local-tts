@@ -889,7 +889,10 @@ TEST_CASE("ipc: the cards of the engine go by their names, and a check of the co
     CHECK(check.value("fastest", -1) == 3);
     CHECK(check.value("verdict", "") == "fast");
     CHECK(check.value("in_use", false));
-    CHECK(check["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", 0}});
+    // The threads are left to the service where the eight that were measured are what it would
+    // take by itself, which depends on the machine the tests run on.
+    const int threads_to_set = ServiceConfig().effective_threads() == 8 ? 0 : 8;
+    CHECK(check["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", threads_to_set}});
     // The report is text to pass on: what was measured, by the names of the parts.
     const std::string report = check.value("report", "");
     CHECK(report.find("NVIDIA GeForce RTX 3050 Laptop GPU") != std::string::npos);

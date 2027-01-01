@@ -190,6 +190,8 @@ TEST_CASE("check: the processor and every card of the engine are tried, each wit
 
 TEST_CASE("check: a card the engine stops the program on, and one it does not use, are told as such") {
     ServiceConfig config;
+    // Named, and not left to the machine: with fewer than four, half of them is not tried.
+    config.threads = 8;
     config.measure_elsewhere = [](const MeasureJob & job) {
         MeasureOutcome outcome;
         if (job.target.backend == "vulkan" && job.target.device == 0) {

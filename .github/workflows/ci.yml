@@ -417,6 +417,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # A program that the system stopped leaves a report of where: the only way to see it on
+      # these runners, which are the only macOS machine.
+      - name: Show what crashed (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 20
+          for report in "$HOME"/Library/Logs/DiagnosticReports/*; do
+            [ -f "$report" ] || continue
+            echo "== $report"
+            head -c 40000 "$report"
+            echo
+          done
+
       # The integration tests report what they measured (load time, first audio, speed, memory).
       # ctest only shows it when a test fails, and these runners are the only macOS machine.
       - name: Show the measurements
