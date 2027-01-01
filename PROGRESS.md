@@ -15,7 +15,7 @@ and their criteria are in [PLAN.md](PLAN.md).
 | 4 Advanced management | **Done**, with caveats: model downloads, MP3, a catalog of four verified models, the service's settings changed from the reader, the command line and the API, a models folder that the user chooses, on any drive, and the four models on an NVIDIA graphics card, on one machine (see below). **Since version 0.1.2,** released on 30 December 2026: every other model of audio.cpp in the catalog, each prepared on the user's machine after its download, recordings for the models that clone a voice, and graphics cards through Vulkan ([below](#every-model-of-audiocpp-and-vulkan-for-version-012)) |
 | 5 Linux | **Done in a container**, with caveats (see below): the reader, a Speech Dispatcher module and a Debian package, on Ubuntu 24.04 with a desktop that draws nowhere. Nobody has used any of it on a real Linux desktop, or heard it |
 | 6 macOS | **Done on a CI runner**, with caveats (see below): the reader, the voices of the service in the system's own voice list, and an application in a disk image, on macOS 15 for Apple processors, signed ad hoc. There is no Mac here: nobody has used any of it, or heard it |
-| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0, 0.1.1 and 0.1.2 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
+| 7 Distribution | **The Windows installer is done**, with caveats (see below), besides CI on the three platforms and the API documentation. The installer is signed with the author's certificate, and versions 0.1.0, 0.1.1, 0.1.2 and 0.1.3 are published. A Debian package is built and tested in a container and in CI; it is not published. A disk image for macOS is built and tested in CI; a run started by hand signs it with a Developer ID and has Apple notarize it (done on 29 December 2026), and that image is published with release 0.1.1 as an experimental download |
 
 **Automated tests, latest run:**
 
@@ -465,8 +465,10 @@ MP3, as it was checked:
 
 ### After the first report from a user: the card, slow computers, a check, the voices of Windows
 
-Done on 31 December 2026 and 1 January 2027 on the author's Windows 10 machine, for version
-0.1.3. The report came from a laptop with 8 cores, 17 GB, the graphics of an Intel
+Done on 31 December 2026 and 1 January 2027 on the author's Windows 10 machine, and released
+as version 0.1.3 on 1 January 2027, with the signed installer for Windows and the notarized
+disk image for macOS, both built from commit `ea00b41`, on which CI passed on the three
+systems. The report came from a laptop with 8 cores, 17 GB, the graphics of an Intel
 processor and an NVIDIA RTX 3050 with 4 GB: the reading came a few words at a time, with long
 waits; the card that was chosen was the Intel one, the slowest of the three things the laptop
 has; and the system's own voices were asked for, for a computer of that size.
@@ -478,7 +480,7 @@ has; and the system's own voices were asked for, for a computer of that size.
 | A check of the computer | `utts check`, `/api/check` and *Settings > Speech engine > Check this computer*: the model on the processor (the threads of the settings, and half), on each card and on what the settings name, each in a program of its own; the fastest, whether it keeps up, a report as text without names or folders, and one step to set the service to it. On the author's machine, Kokoro: processor 2.2 and 1.7 times as fast as it is heard, RTX 3070 through Vulkan 9.2; Phonon: 4.3, 3.8 and 22.3 |
 | The voices of Windows | SAPI 5 and OneCore voices as one more model, `system-voices`, spoken through SAPI into memory and then through the same service as everything else. Always installed, nothing to download, not counted among the models in memory, never used in the place of a model that is not installed. The voices this program registers with Windows are left out. On the author's machine: 5 voices (Zira and Helena of the classic kind; Helena, Laura and Pablo of OneCore), 24 kHz, some fifty times as fast as they are heard through the service. **Nobody has listened to them through the program yet**: the files were measured (duration, level), not heard |
 
-- Suites on Windows with the Vulkan engine: `unit` 178 cases, `api` 103, `integration` 21 on the
+- Suites on Windows with the Vulkan engine: `unit` 179 cases, `api` 103, `integration` 21 on the
   processor and 21 on the RTX 3070; of the reader's suite, the cases that show no window (the
   settings, the check, the voices of Windows). In the Linux container (Ubuntu 24.04, Qt 6.4, no
   graphics card): the four suites, the reader's whole one among them, and the package installed,
