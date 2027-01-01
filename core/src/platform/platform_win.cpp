@@ -241,6 +241,45 @@ void fail_quietly() {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 }
 
+namespace {
+
+std::string registry_text(HKEY root, const wchar_t * key, const wchar_t * value) {
+    wchar_t text[512];
+    DWORD size = sizeof(text);
+    if (RegGetValueW(root, key, value, RRF_RT_REG_SZ, nullptr, text, &size) != ERROR_SUCCESS) return {};
+    std::string out = narrow(text);
+    // Processor names come padded with spaces.
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    size_t start = 0;
+    while (start < out.size() && out[start] == ' ') ++start;
+    return out.substr(start);
+}
+
+}  // namespace
+
+SystemInfo system_info() {
+    SystemInfo info;
+    const wchar_t * const version_key = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    std::string product = registry_text(HKEY_LOCAL_MACHINE, version_key, L"ProductName");
+    const std::string release = registry_text(HKEY_LOCAL_MACHINE, version_key, L"DisplayVersion");
+    const std::string build = registry_text(HKEY_LOCAL_MACHINE, version_key, L"CurrentBuild");
+    // Windows 11 still calls itself Windows 10 there; the build number is what tells them apart.
+    if (std::atoi(build.c_str()) >= 22000 && product.rfind("Windows 10", 0) == 0) product[9] = '1';
+    info.system = product.empty() ? "Windows" : product;
+    if (!release.empty()) info.system += " " + release;
+    if (!build.empty()) info.system += " (build " + build + ")";
+    info.processor = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString");
+    SYSTEM_INFO system{};
+    GetSystemInfo(&system);
+    info.logical_processors = system.dwNumberOfProcessors;
+    SYSTEM_POWER_STATUS power{};
+    // 128: the computer has no battery. An ACLineStatus of 255 is "unknown".
+    if (GetSystemPowerStatus(&power) && !(power.BatteryFlag & 128) && power.BatteryFlag != 255 && power.ACLineStatus <= 1) {
+        info.on_battery = power.ACLineStatus == 0 ? 1 : 0;
+    }
+    return info;
+}
+
 unsigned physical_core_count() {
     DWORD size = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);

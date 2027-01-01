@@ -136,6 +136,11 @@ struct ModelInfo {
     std::map<std::string, std::string> session_options;
     std::map<std::string, std::string> request_options;
 
+    // Not a download: the voices the operating system brings (see system_voices.h). It is always
+    // installed, has no files and is never tried or removed; and it is spoken with when it is
+    // asked for, not in the place of a default model that is not installed.
+    bool built_in = false;
+
     // Resolved against the configured model roots.
     bool installed = false;
     std::filesystem::path entry_path;
@@ -166,6 +171,8 @@ public:
     // Leaves out the models of families the engine library was not built with: nothing could be
     // done with them. A list that would leave no model at all is not applied.
     void keep_families(const std::vector<std::string> & families);
+    // Adds a model that is part of the system, or puts it in the place of the one of that id.
+    void add_built_in(ModelInfo model);
     // The recordings that models which clone voices speak with.
     void set_reference_voices(std::vector<ReferenceVoice> voices);
     std::vector<ReferenceVoice> reference_voices() const;

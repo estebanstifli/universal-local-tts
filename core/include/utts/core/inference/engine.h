@@ -51,6 +51,34 @@ struct EngineRequest {
     std::map<std::string, std::string> options;  // audio.cpp --request-option
 };
 
+// Something the engine can run a model on, as the engine itself counts them: `index` is what
+// EngineSessionSpec::device means with `backend`. The cards the operating system lists
+// (platform::enumerate_gpus) are not these: they come in another order, and a backend may see
+// fewer of them.
+struct EngineDevice {
+    std::string backend;  // "vulkan", "cuda", "hip", "metal"
+    int index = 0;
+    std::string name;     // "NVIDIA GeForce RTX 3050 Laptop GPU"
+    // "gpu": a graphics card with memory of its own. "igpu": graphics that are part of the
+    // processor and share the memory of the computer.
+    std::string kind = "gpu";
+    uint64_t memory_bytes = 0;  // 0: the engine does not say
+};
+
+// Which backend and device a session is opened on, for what the configuration names.
+//
+// `device` below zero is "whichever is best": the graphics card with memory of its own that has
+// the most of it, and the first device of the backend when none has. Backend "best" becomes the
+// backend of such a card, and the processor when there is none: graphics that share the memory
+// of the computer are used when they are named and not otherwise, because through Vulkan they
+// have been slower than the processor they are part of. With an engine that lists no devices,
+// "best" is left for the engine to settle and the device is the first.
+struct EngineTarget {
+    std::string backend = "cpu";
+    int device = 0;
+};
+EngineTarget choose_target(const std::string & backend, int device, const std::vector<EngineDevice> & devices);
+
 class IEngineSession {
 public:
     virtual ~IEngineSession() = default;
@@ -81,6 +109,9 @@ public:
     virtual std::string version() const = 0;
     // Families compiled into this engine build.
     virtual std::vector<std::string> families() const = 0;
+    // What the engine can run on besides the processor. Empty when it has nothing else, and when
+    // it cannot say.
+    virtual std::vector<EngineDevice> devices() const { return {}; }
     virtual std::unique_ptr<IEngineModel> load_model(const EngineModelSpec & spec) = 0;
 };
 

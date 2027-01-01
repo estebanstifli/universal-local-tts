@@ -307,6 +307,20 @@ void Catalog::keep_families(const std::vector<std::string> & families) {
     if (!has(default_model_)) default_model_ = models_.front()->id;
 }
 
+void Catalog::add_built_in(ModelInfo model) {
+    model.built_in = true;
+    model.installed = true;
+    std::lock_guard lock(mutex_);
+    auto snapshot = std::make_shared<const ModelInfo>(std::move(model));
+    for (auto & existing : models_) {
+        if (existing->id == snapshot->id) {
+            existing = std::move(snapshot);
+            return;
+        }
+    }
+    models_.push_back(std::move(snapshot));
+}
+
 void Catalog::set_reference_voices(std::vector<ReferenceVoice> voices) {
     std::lock_guard lock(mutex_);
     references_ = std::move(voices);
@@ -332,6 +346,7 @@ void Catalog::set_preparation(const std::string & id, Preparation preparation) {
 
 void Catalog::refresh_locked() {
     for (auto & snapshot : models_) {
+        if (snapshot->built_in) continue;  // no files to look for
         ModelInfo model = *snapshot;
         model.installed = false;
         model.entry_path.clear();
@@ -427,7 +442,7 @@ ResolvedVoice Catalog::resolve(const std::string & requested_model, const std::s
     if (!model_was_explicit && !model->installed) {
         // Nobody asked for the default model by name, and it is not here: speak with one that is.
         for (const auto & candidate : models_) {
-            if (candidate->installed) {
+            if (candidate->installed && !candidate->built_in) {
                 model = candidate;
                 break;
             }

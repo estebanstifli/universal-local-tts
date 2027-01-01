@@ -21,12 +21,16 @@ add_library(utts_core STATIC
     src/models/downloader.cpp
     src/models/voice_store.cpp
     src/models/sha256.cpp
+    src/inference/target.cpp
+    src/inference/system_voices.cpp
+    src/service/check.cpp
     src/service/tts_service.cpp)
 
 # Model downloads use what the system brings: WinHTTP, or libcurl loaded when first needed.
 if(WIN32)
-    target_sources(utts_core PRIVATE src/platform/platform_win.cpp src/platform/http_win.cpp)
-    target_link_libraries(utts_core PRIVATE dxgi bcrypt psapi advapi32 shell32 ole32 winhttp)
+    target_sources(utts_core PRIVATE src/platform/platform_win.cpp src/platform/http_win.cpp
+        src/inference/system_voices_win.cpp)
+    target_link_libraries(utts_core PRIVATE dxgi bcrypt psapi advapi32 shell32 ole32 shlwapi winhttp)
 else()
     target_sources(utts_core PRIVATE src/platform/platform_posix.cpp src/platform/http_posix.cpp)
     target_link_libraries(utts_core PRIVATE ${CMAKE_DL_LIBS})
@@ -48,7 +52,8 @@ if(UTTS_BUILD_SERVICE)
     add_library(utts_engine_audiocpp STATIC src/inference/audiocpp_engine.cpp)
     target_link_libraries(utts_engine_audiocpp
         PUBLIC utts_core
-        PRIVATE utts_build_flags utts_json audiocpp)
+        PRIVATE utts_build_flags utts_json audiocpp ${CMAKE_DL_LIBS})
+    # ${CMAKE_DL_LIBS}: the devices of the engine are asked of the ggml the engine brings, by name.
     add_dependencies(utts_engine_audiocpp utts_engine_runtime)
     # audio.cpp reads the paths it is given in the code page of the process. Every program that
     # embeds the engine gets a manifest that makes that UTF-8, so that a model kept in a folder

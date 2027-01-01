@@ -36,6 +36,7 @@ struct ModelEntry {
     int voices = 0;
     quint64 bytes = 0;      // size of the download
     bool installed = false;
+    bool built_in = false;  // the voices of the system: nothing to download, to try or to delete
     bool loaded = false;
     bool is_default = false;
     bool verified = false;  // somebody of this project synthesized speech with it
@@ -69,12 +70,22 @@ struct ModelEntry {
     bool unusable() const { return installed && prepared == QLatin1String("failed"); }
 };
 
+// A graphics card as the engine of the service counts them: `index` is what the setting
+// `device` means for `backend`.
+struct EngineCard {
+    QString backend;
+    int index = 0;
+    QString name;
+    bool shares_memory = false;  // the graphics of the processor, without memory of their own
+    quint64 memory_mb = 0;       // 0: not known
+};
+
 // The settings of the service that can change while it runs, and the computer it runs on. They
 // belong to the service: every program that speaks through it shares them.
 struct EngineSettings {
     QString default_model;
     QString backend;              // "cpu", "cuda", ...
-    int device = 0;
+    int device = -1;              // -1: the card with the most memory of its own
     int threads = 0;              // 0: left to the service
     int effective_threads = 0;    // what 0 comes to on this computer
     int max_loaded_models = 0;    // 0: no limit
@@ -82,6 +93,13 @@ struct EngineSettings {
     int min_free_memory_mb = 0;   // 0: not checked
     QStringList backends;         // what `backend` may be
     QStringList engine_backends;  // which of those the engine library was built with
+    // The service says which cards its engine has, and takes "whichever is best" for a device.
+    // One of an older version does neither: a card is then a number.
+    bool lists_cards = false;
+    QList<EngineCard> cards;
+    // The card "whichever is best" comes to for a backend, and for "best" when the backend is
+    // empty: the one with the most memory of its own. Null when there is no such card.
+    const EngineCard * largestCard(const QString & backend) const;
     QString file;                 // where changes are kept; empty: until the service stops
 
     int cores = 0;                // physical processor cores
@@ -99,6 +117,34 @@ struct EngineSettings {
                threads == other.threads && max_loaded_models == other.max_loaded_models &&
                idle_unload_seconds == other.idle_unload_seconds && min_free_memory_mb == other.min_free_memory_mb;
     }
+};
+
+// How the check of the computer stands, or what the last one found: the service's
+// `check_status`. A model is measured on the processor and on each graphics card.
+struct ComputerCheck {
+    struct Row {
+        QString label;    // "the processor, 8 threads", "NVIDIA GeForce RTX 3050 Laptop GPU (vulkan 1)"
+        bool ok = false;
+        QString error;    // why it did not speak
+        double rtf = 0;   // seconds it takes to make a second of speech
+        bool fastest = false;
+        bool current = false;  // what the service was set to when it was checked
+    };
+    // "": the service that answers has no such call. "none": never checked. "running", "done",
+    // "cancelled", "failed".
+    QString state;
+    QString error;
+    QString model;
+    int step = 0;         // while it runs: which of `steps` is being tried, and what it is
+    int steps = 0;
+    QString trying;
+    QList<Row> rows;
+    QJsonObject recommended;  // what to give changeSettings for the fastest; empty: nothing spoke
+    bool in_use = false;      // the service is set to the fastest already
+    QString verdict;          // of the fastest: "fast", "keeps_up", "slow"
+    QString report;           // all of it as text, for somebody to pass on
+
+    bool running() const { return state == QLatin1String("running"); }
 };
 
 // What became of the models when their folder was changed.
@@ -139,6 +185,12 @@ public:
     // that it is under way. folderMoved() follows, or folderRefused(), and then changed().
     void moveFolder(const QString & folder);
     bool moving() const { return moving_; }
+    // Has the service check the computer with the model of a voice of the reader ("model/voice";
+    // empty: the default model), and stop a check. changed() follows as it goes on, after
+    // checkRefused() when the service said no.
+    void checkComputer(const QString & voice);
+    void cancelCheck();
+    const ComputerCheck & check() const { return check_; }
 
     bool loaded() const { return loaded_; }
     // The settings were read. They are not when the service that answers is an older one that
@@ -168,9 +220,10 @@ signals:
     void settingsRefused(const QString & message);
     void folderMoved(const utts::reader::FolderMove & move);
     void folderRefused(const QString & message);
+    void checkRefused(const QString & message);
 
 private:
-    enum class Kind { Refresh, Models, Settings, Folder };
+    enum class Kind { Refresh, Models, Settings, Folder, Check };
     struct Snapshot {
         QList<ModelEntry> models;
         QString folder;
@@ -180,6 +233,7 @@ private:
         Kind kind = Kind::Refresh;
         EngineSettings settings;
         FolderMove move;  // what a change of folder did
+        ComputerCheck check;
     };
     // What is asked of the service; it may write what was answered into the snapshot.
     using Command = std::function<void(sdk::Client &, Snapshot &)>;
@@ -197,6 +251,7 @@ private:
 
     QList<ModelEntry> models_;
     EngineSettings settings_;
+    ComputerCheck check_;
     bool has_settings_ = false;
     bool settings_unsupported_ = false;
     QString folder_;

@@ -367,6 +367,18 @@ void Server::Impl::configure() {
     http.Post("/api/models/prepare", [this](const httplib::Request & request, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.prepare(parse_body(request).value("model", std::string()))); });
     });
+    http.Get("/api/check", [this](const httplib::Request &, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.check_status()); });
+    });
+    http.Post("/api/check", [this](const httplib::Request & request, httplib::Response & response) {
+        guarded(response, [&] {
+            const json body = parse_body(request);
+            set_json(response, api.check(body.value("model", std::string()), body.value("voice", std::string())));
+        });
+    });
+    http.Post("/api/check/cancel", [this](const httplib::Request &, httplib::Response & response) {
+        guarded(response, [&] { set_json(response, api.cancel_check()); });
+    });
     http.Get("/api/recordings", [this](const httplib::Request &, httplib::Response & response) {
         guarded(response, [&] { set_json(response, api.recordings()); });
     });

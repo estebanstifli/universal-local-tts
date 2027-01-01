@@ -155,6 +155,8 @@ std::vector<VoiceSpec> voices_from_service(const Selection & selection) {
     for (size_t i = 0; i < utts_voice_list_count(voice_list); ++i) {
         const utts_voice * voice = utts_voice_list_get(voice_list, i);
         if (!voice->installed) continue;
+        // The voices the service has from Windows itself are in the system's list already.
+        if (std::string(voice->model) == "system-voices") continue;
         if (!wanted_voices.empty() && !wanted_voices.count(voice->id)) continue;
         if (!language_matches(voice->language, selection.languages)) continue;
 

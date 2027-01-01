@@ -314,11 +314,15 @@ paths:
       tags: [Extensions]
       summary: Inference backends and hardware
       description: |
-        audio.cpp cannot enumerate devices. This reports the backends the engine library was
-        built with, the GPUs the operating system sees, and what each loaded model runs on.
+        The backends the engine library was built with; `engine.devices`, the graphics cards as
+        the engine counts them (`backend`, `index`, `name`, `kind`: `gpu` or `igpu`, `memory_mb`),
+        which is what the setting `device` means; `target`, the backend and device the settings
+        come to on this computer (`device: -1` leaves the choice to the service: the card with
+        memory of its own that has the most of it); the GPUs the operating system sees, which
+        come in an order of their own; and what each loaded model runs on.
       responses:
         '200':
-          description: Engine build, configured backend, CPU cores, GPUs and devices in use.
+          description: Engine build and devices, configured backend, target, CPU cores, GPUs and devices in use.
           content:
             application/json:
               schema: {type: object}
@@ -472,6 +476,56 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /api/check:
+    get:
+      tags: [Extensions]
+      summary: How the check of the computer stands, or what the last one found
+      responses:
+        '200':
+          description: The check.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Check'}
+    post:
+      tags: [Extensions]
+      summary: Check this computer
+      description: |
+        Measures a model on the processor (with the threads of the settings and with half of
+        them), on every graphics card the engine lists and on what the settings name: each is
+        loaded in a program of its own and reads a few sentences without sound. It answers at
+        once, with the check `running`; `GET /api/check` follows it. Nothing can be read while
+        it runs, and a text that is asked for stops it. Refused with 429 while a text is being
+        read or another check runs.
+      security: [{token: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model: {type: string, description: The default model when it is not named.}
+                voice: {type: string, description: A voice of the model, or `model/voice`.}
+      responses:
+        '200':
+          description: The check, running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Check'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /api/check/cancel:
+    post:
+      tags: [Extensions]
+      summary: Stop the check of the computer
+      security: [{token: []}]
+      responses:
+        '200':
+          description: The check as it stands, and `cancelled`, whether one was running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Check'}
+        '401': {$ref: '#/components/responses/Error'}
   /api/models/prepare:
     post:
       tags: [Extensions]
@@ -932,12 +986,59 @@ components:
         first_sentence_ms: {type: number, description: How long the first sentence took to synthesize.}
         first_sentence_audio_ms: {type: number, description: How long that sentence lasts.}
         cut_short: {type: boolean, description: That is several times less than the sentence takes to say. The model stopped before its end and may cut what it reads.}
+    Check:
+      type: object
+      description: A check of the computer. See `POST /api/check`.
+      properties:
+        state: {type: string, enum: [none, running, done, cancelled, failed]}
+        error: {type: string}
+        model: {type: string}
+        voice: {type: string}
+        at: {type: string, format: date-time}
+        steps: {type: integer, description: How many things are tried.}
+        step: {type: integer, description: Which of them is being tried, while it runs.}
+        running: {type: object, description: 'What is being tried: `backend`, `device`, `threads`, `name`, `label`.'}
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              backend: {type: string}
+              device: {type: integer}
+              threads: {type: integer}
+              name: {type: string, description: The name of the card.}
+              kind: {type: string}
+              label: {type: string, description: 'In words: "the processor, 8 threads".'}
+              ok: {type: boolean}
+              error: {type: string, description: Why it did not speak.}
+              current: {type: boolean, description: What the service was set to when it was checked.}
+              fastest: {type: boolean}
+              load_ms: {type: number}
+              first_sentence_ms: {type: number}
+              first_sentence_audio_ms: {type: number}
+              synth_ms: {type: number}
+              audio_ms: {type: number}
+              rtf: {type: number, description: Seconds it takes to make a second of speech.}
+              memory_mb: {type: number}
+              verdict: {type: string, enum: [fast, keeps_up, slow]}
+        fastest: {type: integer, description: Index in `results`. Absent when nothing spoke.}
+        verdict: {type: string, enum: [fast, keeps_up, slow], description: Of the fastest.}
+        recommended:
+          type: object
+          description: What to give `POST /api/config` to use the fastest. Absent for the voices of the system, which no setting changes.
+          properties:
+            backend: {type: string}
+            device: {type: integer}
+            threads: {type: integer}
+        in_use: {type: boolean, description: The service is set to the fastest already.}
+        report: {type: string, description: All of it as text, with the parts of the computer and no name of a person or folder.}
+        cancelled: {type: boolean, description: Only in the answer to `POST /api/check/cancel`.}
     Settings:
       type: object
       properties:
         default_model: {type: string, description: The model that speaks when a request names none.}
         backend: {type: string}
-        device: {type: integer}
+        device: {type: integer, description: 'A graphics card as `engine.devices` of `GET /api/devices` counts them. -1 leaves the choice to the service.'}
         threads: {type: integer, description: As configured. 0 leaves the number to the service.}
         effective_threads: {type: integer, description: The number of threads models are loaded with.}
         max_loaded_models: {type: integer}

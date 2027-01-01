@@ -9,6 +9,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "../common/args.h"
@@ -16,6 +17,7 @@
 #include "utts/api/api.h"
 #include "utts/core/config.h"
 #include "utts/core/inference/engine.h"
+#include "utts/core/inference/system_voices.h"
 #include "utts/core/log.h"
 #include "utts/core/models/catalog.h"
 #include "utts/core/models/voice_store.h"
@@ -64,18 +66,40 @@ struct Options {
     std::string log_level;
     int threads = -1;
     int port = -1;
-    int device = -1;
+    std::optional<int> device;  // -1 is a value: whichever card is best
     bool no_rest = false;
+    std::optional<bool> system_voices;
     bool print_config = false;
     // Not for people: what the service starts a copy of itself with, to prepare a model where
     // the engine can stop the program without stopping the service.
     std::string prepare_model;
     std::filesystem::path prepare_out;
+    // And to measure one, for the check of the computer.
+    std::string measure_model;
+    std::string measure_voice;
+    std::filesystem::path measure_out;
 };
 
 // As long as a model that is read from a slow disk and speaks slowly may take, twice over (the
 // graphics card, then the processor); short enough that one which never ends is given up.
 constexpr auto kPrepareDeadline = std::chrono::minutes(20);
+// A model that takes longer than this to load and say four sentences is not one to read with on
+// what it was tried on, and whoever asked for the check is waiting for it.
+constexpr auto kMeasureDeadline = std::chrono::minutes(5);
+
+// How a copy of this program that was started to do one thing ended, when it did not end well.
+std::string what_became_of(const platform::ProgramRun & run, std::chrono::minutes deadline, const char * program) {
+    if (!run.started) return std::string("the program that ") + program + " could not be started";
+    if (run.timed_out) return "it was given up after " + std::to_string(deadline.count()) + " minutes";
+    if (!run.ended) return "it was stopped";
+    char code[32];
+    if (run.exit_code > 0xFFFF) {
+        std::snprintf(code, sizeof(code), "0x%llX", static_cast<unsigned long long>(run.exit_code));
+    } else {
+        std::snprintf(code, sizeof(code), "%lld", run.exit_code);
+    }
+    return std::string("the engine stopped the program (") + code + ")";
+}
 
 void print_usage() {
     std::puts(
@@ -88,11 +112,14 @@ void print_usage() {
         "  --catalog <file>      Model catalog (default: catalog/models.json next to the executable)\n"
         "  --endpoint <name>     IPC endpoint (default: the per-user endpoint)\n"
         "  --backend <name>      Inference backend: cpu, cuda, vulkan, metal, best\n"
-        "  --device <n>          Which graphics card, counted from 0\n"
+        "  --device <n>          Which graphics card, as `utts devices` numbers them; -1, the\n"
+        "                        default, is the one with the most memory of its own\n"
         "  --threads <n>         Inference threads (default: physical cores, at most 8)\n"
         "  --profile <name>      low-power or performance\n"
         "  --port <n>            REST port (default 7701)\n"
         "  --no-rest             Do not start the REST API\n"
+        "  --no-system-voices    Do not offer the voices of the operating system as a model\n"
+        "  --system-voices       Offer them, whatever the configuration file says\n"
         "  --log-level <level>   debug, info, warn, error\n"
         "  --log-file <file>     Also write the log to this file\n"
         "  --print-config        Print the effective configuration and exit\n"
@@ -157,6 +184,21 @@ std::string load_or_create_token(const std::filesystem::path & path) {
     return token;
 }
 
+// The catalog of the program, with the voices the system brings as one more model of it, and
+// the engine that speaks with both.
+std::shared_ptr<Catalog> load_catalog(const ServiceConfig & config) {
+    auto catalog = Catalog::from_file(config.catalog_path);
+    catalog->set_model_roots(config.model_dirs);
+    if (config.system_voices) {
+        if (auto model = system_voices_model(list_system_voices(), system_language())) catalog->add_built_in(std::move(*model));
+    }
+    return catalog;
+}
+
+std::unique_ptr<IEngine> make_engine(const ServiceConfig & config) {
+    return config.system_voices ? with_system_voices(make_audiocpp_engine()) : make_audiocpp_engine();
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -178,11 +220,16 @@ int main(int argc, char ** argv) {
         else if (arg == "--backend") options.backend = args.value(ok);
         else if (arg == "--profile") options.profile = args.value(ok);
         else if (arg == "--threads") options.threads = std::atoi(args.value(ok).c_str());
-        else if (arg == "--device") options.device = std::atoi(args.value(ok).c_str());
+        else if (arg == "--device") options.device = std::max(-1, std::atoi(args.value(ok).c_str()));
         else if (arg == "--prepare") options.prepare_model = args.value(ok);
         else if (arg == "--prepare-out") options.prepare_out = platform::path_from_utf8(args.value(ok));
+        else if (arg == "--measure") options.measure_model = args.value(ok);
+        else if (arg == "--measure-voice") options.measure_voice = args.value(ok);
+        else if (arg == "--measure-out") options.measure_out = platform::path_from_utf8(args.value(ok));
         else if (arg == "--port") options.port = std::atoi(args.value(ok).c_str());
         else if (arg == "--no-rest") options.no_rest = true;
+        else if (arg == "--no-system-voices") options.system_voices = false;
+        else if (arg == "--system-voices") options.system_voices = true;
         else if (arg == "--log-level") options.log_level = args.value(ok);
         else if (arg == "--log-file") options.log_file = platform::path_from_utf8(args.value(ok));
         else if (arg == "--print-config") options.print_config = true;
@@ -204,9 +251,10 @@ int main(int argc, char ** argv) {
         if (!options.profile.empty()) apply_profile(config, options.profile);
         if (!options.backend.empty()) config.backend = options.backend;
         if (options.threads > 0) config.threads = options.threads;
-        if (options.device >= 0) config.device = options.device;
+        if (options.device) config.device = *options.device;
         if (options.port >= 0) config.rest_port = options.port;
         if (options.no_rest) config.rest_enabled = false;
+        if (options.system_voices) config.system_voices = *options.system_voices;
         if (!options.log_level.empty()) config.log_level = options.log_level;
         if (!options.model_dirs.empty()) config.model_dirs = options.model_dirs;
         if (!options.catalog_path.empty()) config.catalog_path = options.catalog_path;
@@ -251,13 +299,28 @@ int main(int argc, char ** argv) {
             config.preload_default_model = false;
             config.state_dir.clear();
             config.file.clear();
-            auto catalog = Catalog::from_file(config.catalog_path);
-            catalog->set_model_roots(config.model_dirs);
-            TtsService service(make_audiocpp_engine(), catalog, config);
+            auto catalog = load_catalog(config);
+            TtsService service(make_engine(config), catalog, config);
             const auto model = catalog->named_model(options.prepare_model);
             std::map<std::string, Preparation> found;
             found[model->id] = service.prepare_here(model->id);
             save_preparations(options.prepare_out, found);
+            return kExitOk;
+        }
+
+        if (!options.measure_model.empty()) {
+            // A copy of the service that measures one model on what its command line names, and
+            // ends. What preparing the model found is read, so that it is run the way the
+            // service runs it; nothing is written but the file that was asked for.
+            platform::fail_quietly();
+            install_log_sink(options.log_file, false);
+            log::set_level(parse_level(config.log_level));
+            config.auto_prepare = false;
+            config.preload_default_model = false;
+            config.file.clear();
+            auto catalog = load_catalog(config);
+            TtsService service(make_engine(config), catalog, config);
+            save_measurement(options.measure_out, service.measure_here(options.measure_model, options.measure_voice));
             return kExitOk;
         }
 
@@ -284,16 +347,22 @@ int main(int argc, char ** argv) {
 
         std::error_code ec;
         std::filesystem::create_directories(config.model_dirs.front(), ec);
-        auto catalog = Catalog::from_file(config.catalog_path);
-        catalog->set_model_roots(config.model_dirs);
+        auto catalog = load_catalog(config);
         size_t installed = 0;
-        for (const auto & model : catalog->models()) installed += model->installed ? 1 : 0;
+        size_t downloadable = 0;
+        for (const auto & model : catalog->models()) {
+            installed += model->installed && !model->built_in ? 1 : 0;
+            downloadable += model->built_in ? 0 : 1;
+        }
 
-        auto engine = make_audiocpp_engine();
+        auto engine = make_engine(config);
         log::info("utts-service ", UTTS_VERSION_STRING, " starting, engine ", engine->name(), " ", engine->version());
-        log::info("models: ", installed, " of ", catalog->models().size(), " installed in ",
+        log::info("models: ", installed, " of ", downloadable, " installed in ",
                   platform::utf8_from_path(config.model_dirs.front()));
         if (installed == 0) log::warn("no model is installed yet; synthesis requests will fail until one is");
+        if (const auto system = catalog->find_model(kSystemVoicesModel)) {
+            log::info("voices of the system: ", system->voices.size(), ", '", system->default_voice, "' when none is named");
+        }
 
         // A model is prepared by a copy of this program: see --prepare above.
         if (const std::filesystem::path program = platform::executable_path(); !program.empty()) {
@@ -314,6 +383,7 @@ int main(int argc, char ** argv) {
                     arguments.emplace_back("--config");
                     arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.config_path)));
                 }
+                if (options.system_voices) arguments.emplace_back(*options.system_voices ? "--system-voices" : "--no-system-voices");
                 if (!options.log_file.empty()) {
                     arguments.emplace_back("--log-file");
                     arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.log_file)));
@@ -330,20 +400,49 @@ int main(int argc, char ** argv) {
                     } catch (const Error &) {
                     }
                     if (!outcome.ended) outcome.problem = "it ended without saying what it found";
-                } else if (!run.started) {
-                    outcome.problem = "the program that prepares a model could not be started";
-                } else if (run.timed_out) {
-                    outcome.problem = "it was given up after " + std::to_string(kPrepareDeadline.count()) + " minutes";
-                } else if (!run.ended) {
-                    outcome.problem = "it was stopped";
                 } else {
-                    char code[32];
-                    if (run.exit_code > 0xFFFF) {
-                        std::snprintf(code, sizeof(code), "0x%llX", static_cast<unsigned long long>(run.exit_code));
-                    } else {
-                        std::snprintf(code, sizeof(code), "%lld", run.exit_code);
+                    outcome.problem = what_became_of(run, kPrepareDeadline, "prepares a model");
+                }
+                std::filesystem::remove(out, gone);
+                return outcome;
+            };
+            // And measured by one, for the check of the computer: see --measure above.
+            config.measure_elsewhere = [program, catalog_file, options, level = config.log_level](const MeasureJob & job) {
+                MeasureOutcome outcome;
+                const std::filesystem::path out =
+                    platform::user_data_dir() / ("measuring-" + platform::random_hex(4) + ".json");
+                std::vector<std::string> arguments{"--measure", job.model, "--measure-out", platform::utf8_from_path(out),
+                                                   "--catalog", platform::utf8_from_path(catalog_file),
+                                                   "--backend", job.target.backend, "--device", std::to_string(job.target.device),
+                                                   "--threads", std::to_string(job.target.threads), "--log-level", level};
+                if (!job.voice.empty()) {
+                    arguments.emplace_back("--measure-voice");
+                    arguments.push_back(job.voice);
+                }
+                for (const auto & dir : job.model_dirs) {
+                    arguments.emplace_back("--models-dir");
+                    arguments.push_back(platform::utf8_from_path(dir));
+                }
+                if (!options.config_path.empty()) {
+                    arguments.emplace_back("--config");
+                    arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.config_path)));
+                }
+                if (options.system_voices) arguments.emplace_back(*options.system_voices ? "--system-voices" : "--no-system-voices");
+                if (!options.log_file.empty()) {
+                    arguments.emplace_back("--log-file");
+                    arguments.push_back(platform::utf8_from_path(std::filesystem::absolute(options.log_file)));
+                }
+                const platform::ProgramRun run = platform::run_program(program, arguments, kMeasureDeadline, job.cancelled);
+                std::error_code gone;
+                if (run.ended && run.exit_code == kExitOk) {
+                    try {
+                        outcome.found = load_measurement(out);
+                        outcome.ended = true;
+                    } catch (const Error &) {
+                        outcome.problem = "it ended without saying what it found";
                     }
-                    outcome.problem = std::string("the engine stopped the program (") + code + ")";
+                } else {
+                    outcome.problem = what_became_of(run, kMeasureDeadline, "measures a model");
                 }
                 std::filesystem::remove(out, gone);
                 return outcome;

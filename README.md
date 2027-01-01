@@ -124,6 +124,13 @@ OpenAI-compatible local speech API, a C/C++ SDK and Windows SAPI 5 system voices
   of any maker can be used through Vulkan, as an option; it has been tried on one NVIDIA card.
   NVIDIA CUDA is available when you
   [build from source](docs/building-windows.md#on-an-nvidia-graphics-card-with-cuda).
+- **Finds what is fastest on your computer.** *Settings > Speech engine > Check this computer*
+  measures the model on the processor and on each graphics card, says which is fastest and
+  whether it keeps up with the playback, and sets the program to it with one click. Its result
+  can be copied as text, to paste where you ask for help. The graphics cards are listed by
+  name, and the one with the most memory of its own is used unless you choose another.
+- **The voices of Windows too.** The voices that come with Windows are in the list next to the
+  models, with nothing to download: they speak at once on a computer where the models are slow.
 - **Starts speaking early.** Audio is streamed: the first sound comes in 1.2 to 1.5 s on a
   Ryzen 9 3900XT, while the rest is still being synthesized.
 - **Native C++, no Python.** The programs and the engine are compiled code. There is no Python,
@@ -182,8 +189,8 @@ also gives the SHA-256 of its installer.
 <br>
 
 To update, run a newer installer: your voices and settings stay. To remove it, use Windows' list of
-installed programs. It asks whether to delete the voices and the settings too, and keeps them
-unless you say so.
+installed programs, or *Uninstall...* in the reader's settings. It asks whether to delete the
+voices and the settings too, and keeps them unless you say so.
 
 </details>
 

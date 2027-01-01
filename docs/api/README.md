@@ -28,6 +28,8 @@ REST exists for whatever already speaks HTTP: OpenAI clients, scripts and other 
 | `/api/models/refresh` | POST | extension | yes |
 | `/api/models/download`, `/api/models/remove` | POST | extension | yes |
 | `/api/models/prepare` | POST | extension | yes |
+| `/api/check` | GET | extension | no |
+| `/api/check`, `/api/check/cancel` | POST | extension | yes |
 | `/api/recordings` | GET | extension | no |
 | `/api/downloads` | GET | extension | no |
 | `/api/downloads/cancel` | POST | extension | yes |
@@ -84,6 +86,29 @@ curl -X POST http://127.0.0.1:7701/api/config --max-time 3600 \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      -d '{"models_dir": "E:\\Speech\\models"}'
 ```
+
+**The graphics cards** are in `GET /api/devices`: `engine.devices` lists them as the engine
+counts them (`backend`, `index`, `name`, `kind` — `gpu` for a card with memory of its own,
+`igpu` for graphics that share the memory of the computer — and `memory_mb`), which is what the
+setting `device` means; `target` is the backend and device the settings come to on this
+computer. `device: -1` leaves the choice to the service.
+
+**A check of the computer** measures a model on the processor and on each card. `POST
+/api/check` (optionally `{"model": ..., "voice": ...}`) starts one and answers at once;
+`GET /api/check` says how it stands (`state`: `none`, `running`, `done`, `cancelled`, `failed`)
+and, when it is done, has `results` (one for each thing tried, with `rtf`, the seconds it takes
+to make a second of speech, and a `verdict`: `fast`, `keeps_up` or `slow`), `fastest`,
+`recommended` (what to give `POST /api/config` to use it), `in_use` and `report`, the same as
+text. It is refused with 429 while a text is being read. See
+[Check this computer](../configuration.md#check-this-computer).
+
+```sh
+curl -X POST http://127.0.0.1:7701/api/check -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}'
+curl http://127.0.0.1:7701/api/check
+```
+
+**The voices of the system** (Windows) are the model `system-voices`, marked `built_in` in
+`GET /api/models`: always installed, with nothing to download, prepare or remove.
 
 ### `POST /v1/audio/speech` compared with OpenAI
 

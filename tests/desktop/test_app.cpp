@@ -19,6 +19,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -56,6 +57,7 @@
 #endif
 
 #include "app.h"
+#include "platform/system.h"
 #include "recordings.h"
 #include "support.h"
 #include "ui/history_dialog.h"
@@ -251,6 +253,41 @@ TEST_CASE("app: light and dark appearance follow the setting") {
 
     app->settings().setTheme(QStringLiteral("system"));
     app->applySettings();
+}
+
+// The uninstaller is the one the Windows installer leaves next to the programs. A copy without
+// one, like the one these tests run, offers nothing; where there is one, the settings window has
+// a button that asks for it, and does nothing else itself.
+TEST_CASE("app: a copy that an installer put there offers to remove itself, and no other does") {
+    TestApp app;
+    CHECK(uninstallerPath().isEmpty());
+    const QString folder = QDir(desktoptest::temp_dir()).filePath(QStringLiteral("installed"));
+    REQUIRE(QDir().mkpath(folder));
+    CHECK(uninstallerPath(folder).isEmpty());
+    QFile program(QDir(folder).filePath(QStringLiteral("unins000.exe")));
+    REQUIRE(program.open(QIODevice::WriteOnly));
+    program.close();
+#ifdef Q_OS_WIN
+    CHECK(QFileInfo(uninstallerPath(folder)) == QFileInfo(program.fileName()));
+#else
+    CHECK(uninstallerPath(folder).isEmpty());
+#endif
+
+    VoiceCatalog voices;
+    ModelStore store;
+    SettingsDialog plain(app->settings(), voices, store);
+    CHECK(plain.findChild<QPushButton *>(QStringLiteral("uninstall")) == nullptr);
+
+    SettingsDialog installed(app->settings(), voices, store);
+    installed.offerUninstall();
+    installed.offerUninstall();  // asked twice, offered once
+    const QList<QPushButton *> buttons = installed.findChildren<QPushButton *>(QStringLiteral("uninstall"));
+    REQUIRE(buttons.size() == 1);
+    CHECK_FALSE(buttons.first()->toolTip().isEmpty());
+    int asked = 0;
+    QObject::connect(&installed, &SettingsDialog::uninstallRequested, &installed, [&asked] { ++asked; });
+    buttons.first()->click();
+    CHECK(asked == 1);
 }
 
 TEST_CASE("app: every control has a name for screen readers, and the windows work from the keyboard") {
@@ -852,7 +889,7 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
     auto * const model = dialog.findChild<QComboBox *>(QStringLiteral("engine_model"));
     auto * const backend = dialog.findChild<QComboBox *>(QStringLiteral("engine_backend"));
     auto * const backend_note = dialog.findChild<QLabel *>(QStringLiteral("engine_backend_note"));
-    auto * const device = dialog.findChild<QSpinBox *>(QStringLiteral("engine_device"));
+    auto * const device = dialog.findChild<QComboBox *>(QStringLiteral("engine_device"));
     auto * const threads = dialog.findChild<QSpinBox *>(QStringLiteral("engine_threads"));
     auto * const max_models = dialog.findChild<QSpinBox *>(QStringLiteral("engine_max_models"));
     auto * const idle = dialog.findChild<QSpinBox *>(QStringLiteral("engine_idle"));
@@ -913,6 +950,10 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
         CHECK_FALSE(backend_note->isHidden());
         CHECK_FALSE(device->isEnabled());
     }
+    // Which card is left to the service until somebody names one.
+    CHECK(store.settings().device == -1);
+    CHECK(device->currentData().toString() == QLatin1String("-1"));
+    CHECK(device->currentText().startsWith(QLatin1String("Automatic")));
     CHECK(service.written().size() == 2);  // looking changes nothing
 
     // Changed here. News from the service in the middle of it takes nothing away.
@@ -1011,6 +1052,212 @@ TEST_CASE("app: the settings window shows the speech service's own settings and 
     }
 }
 
+// The check of the computer, from the page of the service's settings. With models that are only
+// names nothing can speak, which is an answer too, and one that comes at once.
+TEST_CASE("app: the settings window checks the computer, and says so when the model speaks on nothing") {
+    NEEDS_SERVICE();
+    TwoModelService service;
+    REQUIRE(service.started);
+#ifdef Q_OS_WIN
+    ClipboardSnapshot users;
+    REQUIRE(users.capture());
+#endif
+
+    TestApp app;
+    ModelStore & store = app->models();
+    SettingsDialog dialog(app->settings(), app->voices(), store);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    auto * const note = dialog.findChild<QLabel *>(QStringLiteral("check_note"));
+    auto * const run = dialog.findChild<QPushButton *>(QStringLiteral("check_run"));
+    auto * const use = dialog.findChild<QPushButton *>(QStringLiteral("check_use"));
+    auto * const copy = dialog.findChild<QPushButton *>(QStringLiteral("check_copy"));
+    auto * const problem = dialog.findChild<QLabel *>(QStringLiteral("engine_problem"));
+    REQUIRE(note != nullptr);
+    REQUIRE(run != nullptr);
+    REQUIRE(use != nullptr);
+    REQUIRE(copy != nullptr);
+    REQUIRE(problem != nullptr);
+
+    store.refresh();
+    REQUIRE(wait_until([&] { return store.hasSettings(); }, kPatience));
+    // Never checked: what a check is, and the one thing to do about it.
+    CHECK(store.check().state == QLatin1String("none"));
+    CHECK(run->text() == QLatin1String("&Check this computer"));
+    CHECK(note->text().contains(QLatin1String("tells which is the fastest")));
+    CHECK(use->isHidden());
+    CHECK(copy->isHidden());
+
+    run->click();
+    REQUIRE(wait_until([&] { return store.check().state == QLatin1String("done"); }, kPatience));
+    CHECK(problem->isHidden());
+    CHECK(store.check().model == QLatin1String("tiny"));
+    REQUIRE(store.check().rows.size() >= 1);
+    for (const ComputerCheck::Row & row : store.check().rows) {
+        CHECK_FALSE(row.ok);
+        CHECK_FALSE(row.error.isEmpty());
+    }
+    CHECK(store.check().rows.first().label.startsWith(QLatin1String("the processor, 2 threads")));
+    CHECK(store.check().recommended.isEmpty());
+    CHECK(note->text().startsWith(QLatin1String("Tiny test model on this computer:")));
+    CHECK(note->text().contains(QLatin1String("the processor, 2 threads: it did not speak (")));
+    CHECK(note->text().endsWith(QLatin1String("The model spoke on none of them.")));
+    CHECK(run->text() == QLatin1String("&Check again"));
+    // Nothing to change to; what was found can still be passed on.
+    CHECK(use->isHidden());
+    CHECK_FALSE(copy->isHidden());
+    copy->click();
+    const QString report = QGuiApplication::clipboard()->text();
+    CHECK(report == store.check().report);
+    CHECK(report.contains(QLatin1String("Model: tiny, voice tiny-voice")));
+    CHECK(report.contains(QLatin1String("the processor, 2 threads")));
+    // Nothing of whoever uses the computer goes with it.
+    CHECK_FALSE(report.contains(QDir::toNativeSeparators(service.folder)));
+    CHECK_FALSE(report.contains(service.folder));
+    CHECK_FALSE(report.contains(QDir::home().dirName()));
+
+    // A model that is not installed is not checked, and the page says why.
+    {
+        utts::sdk::Client client;
+        CHECK_THROWS_AS(client.call("check", R"({"model": "no-such-model"})"), utts::sdk::Error);
+    }
+    app->settings().setVoice(QStringLiteral("no-such-model/nobody"));
+    SettingsDialog other(app->settings(), app->voices(), store);
+    other.setAttribute(Qt::WA_DontShowOnScreen);
+    desktoptest::Spy<QString> refused(&store, &ModelStore::checkRefused);
+    other.findChild<QPushButton *>(QStringLiteral("check_run"))->click();
+    REQUIRE(wait_until([&] { return refused.count() == 1; }, kPatience));
+    auto * const said = other.findChild<QLabel *>(QStringLiteral("engine_problem"));
+    CHECK_FALSE(said->isHidden());
+    CHECK(said->text().startsWith(QLatin1String("This computer was not checked: ")));
+    // What the last check found is still there.
+    CHECK(store.check().state == QLatin1String("done"));
+    app->settings().setVoice(QString());
+#ifdef Q_OS_WIN
+    users.restore();
+#endif
+}
+
+// With the model the tests read with: it speaks, and what it is fastest on is what the service
+// can be set to from the page.
+TEST_CASE("app: the check of the computer measures the reader's model, and the fastest is one click away") {
+    NEEDS_SERVICE();
+    TestApp app;
+    ModelStore & store = app->models();
+    SettingsDialog dialog(app->settings(), app->voices(), store);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    auto * const note = dialog.findChild<QLabel *>(QStringLiteral("check_note"));
+    auto * const run = dialog.findChild<QPushButton *>(QStringLiteral("check_run"));
+    auto * const use = dialog.findChild<QPushButton *>(QStringLiteral("check_use"));
+    REQUIRE(note != nullptr);
+    REQUIRE(run != nullptr);
+    REQUIRE(use != nullptr);
+
+    utts::sdk::Client client;
+    const QJsonObject before = QJsonDocument::fromJson(QByteArray::fromStdString(client.call("config"))).object();
+    store.refresh();
+    REQUIRE(wait_until([&] { return store.hasSettings() && store.defaultModel() != nullptr; }, kPatience));
+    const QString name = store.defaultModel()->name;
+
+    // While it runs the same button stops it, and the page says how far it is.
+    run->click();
+    REQUIRE(wait_until([&] { return store.check().running(); }, kPatience));
+    CHECK(run->text() == QLatin1String("&Stop the check"));
+    CHECK(note->text().startsWith(QStringLiteral("Checking this computer with %1").arg(name)));
+    CHECK(use->isHidden());
+    run->click();
+    REQUIRE(wait_until([&] { return store.check().state == QLatin1String("cancelled"); }, kPatience));
+    CHECK(note->text().startsWith(QLatin1String("The check was stopped.")));
+    CHECK(run->text() == QLatin1String("&Check this computer"));
+
+    run->click();
+    REQUIRE(wait_until([&] { return store.check().state == QLatin1String("done"); }, 5 * kPatience));
+    const ComputerCheck found = store.check();
+    MESSAGE(found.report.toStdString());
+    REQUIRE(found.rows.size() >= 1);
+    CHECK(found.rows.first().ok);
+    CHECK(found.rows.first().rtf > 0);
+    REQUIRE_FALSE(found.recommended.isEmpty());
+    CHECK(note->text().startsWith(QStringLiteral("%1 on this computer:").arg(name)));
+    CHECK(note->text().contains(QLatin1String(" - the fastest")));
+    CHECK(use->isHidden() == found.in_use);
+    if (!found.in_use) {
+        CHECK(note->text().contains(QLatin1String("The service is not set to the fastest, which is ")));
+        use->click();
+        REQUIRE(wait_until([&] { return store.check().in_use; }, kPatience));
+        CHECK(use->isHidden());
+        CHECK(store.settings().backend == found.recommended.value(QLatin1String("backend")).toString());
+        CHECK(store.settings().threads == found.recommended.value(QLatin1String("threads")).toInt());
+    }
+    CHECK_FALSE(note->text().contains(QLatin1String("The service is not set to the fastest")));
+
+    // Left as it was found, for the tests that follow.
+    const QJsonObject restore{{QStringLiteral("backend"), before.value(QLatin1String("backend"))},
+                              {QStringLiteral("device"), before.value(QLatin1String("device"))},
+                              {QStringLiteral("threads"), before.value(QLatin1String("threads"))}};
+    client.call("set_config", QJsonDocument(restore).toJson(QJsonDocument::Compact).toStdString());
+    client.unload_model();
+}
+
+#ifdef Q_OS_WIN
+// The voices Windows brings, which the service offers as a model of its own when it is not told
+// otherwise (the other tests tell it otherwise: which voices a computer has is not theirs to
+// depend on).
+TEST_CASE("app: the voices of Windows are offered next to the models, with nothing to download or to delete") {
+    NEEDS_SERVICE();
+    struct WithSystemVoices {
+        WithSystemVoices() {
+            desktoptest::stop_service();
+            started = desktoptest::start_service(QString(), {QStringLiteral("--system-voices")});
+        }
+        ~WithSystemVoices() {
+            desktoptest::stop_service();
+            desktoptest::start_service();
+        }
+        bool started = false;
+    } service;
+    REQUIRE(service.started);
+
+    TestApp app;
+    ModelStore & store = app->models();
+    store.refresh();
+    REQUIRE(wait_until([&] { return store.loaded(); }, kPatience));
+    const ModelEntry * const system = store.find(QStringLiteral("system-voices"));
+    if (!system) {
+        MESSAGE("this Windows lists no voice: the service offers no such model");
+        return;
+    }
+    CHECK(system->built_in);
+    CHECK(system->installed);
+    CHECK(system->voices > 0);
+    CHECK(system->name == QLatin1String("Voices of Windows"));
+    CHECK(system->source.isEmpty());
+    CHECK_FALSE(system->preparing());
+    CHECK_FALSE(system->unusable());
+    CHECK(ModelsDialog::stateText(*system) == QLatin1String("Part of the system"));
+
+    // They are voices like the others in the list of the reader, each asked for with its model
+    // or by a name no other model has.
+    app->voices().refresh();
+    REQUIRE(wait_until([&] { return app->voices().loaded(); }, kPatience));
+    int listed = 0;
+    for (const VoiceInfo & voice : app->voices().voices()) {
+        if (voice.model != QLatin1String("system-voices")) continue;
+        ++listed;
+        CHECK_FALSE(voice.name.isEmpty());
+    }
+    CHECK(listed == system->voices);
+    // A model of the reader's own is installed here, so nothing is missing; that the voices of
+    // the system do not count as one is checked where there is none (the unit tests).
+    CHECK_FALSE(app->voices().modelMissing());
+
+    // The service refuses what the window does not offer.
+    utts::sdk::Client client;
+    CHECK_THROWS_AS(client.call("remove", R"({"model": "system-voices"})"), utts::sdk::Error);
+    CHECK_THROWS_AS(client.call("download", R"({"model": "system-voices"})"), utts::sdk::Error);
+    MESSAGE(listed << " voices of Windows in the reader's list");
+}
+#endif
+
 // A page that has never been shown is not laid out by Qt until it is, and a list that was filled
 // after it was made keeps the width of an empty one until then: left at that, the window changed
 // its size the first time such a page was opened. Whichever page the window opens on, the others
@@ -1057,7 +1304,7 @@ TEST_CASE("app: the settings say which model is in memory and what it runs on, a
     dialog.setAttribute(Qt::WA_DontShowOnScreen);
     auto * const backend = dialog.findChild<QComboBox *>(QStringLiteral("engine_backend"));
     auto * const backend_note = dialog.findChild<QLabel *>(QStringLiteral("engine_backend_note"));
-    auto * const device = dialog.findChild<QSpinBox *>(QStringLiteral("engine_device"));
+    auto * const device = dialog.findChild<QComboBox *>(QStringLiteral("engine_device"));
     auto * const computer = dialog.findChild<QLabel *>(QStringLiteral("engine_computer"));
     auto * const buttons = dialog.findChild<QDialogButtonBox *>();
     REQUIRE(backend != nullptr);
@@ -1108,20 +1355,26 @@ TEST_CASE("app: the settings say which model is in memory and what it runs on, a
     CHECK(computer->text().contains(QStringLiteral("In memory: %1 on the NVIDIA graphics card.").arg(name)));
     MESSAGE(computer->text().toStdString());
 
-    // A card that is not there: the service says so in its log and uses the processor, and the
-    // page shows what happened and not what was asked for.
-    device->setValue(63);
-    apply->click();
-    REQUIRE(wait_until([&] { return store.settings().device == 63; }, kPatience));
+    // A card that is not there cannot be chosen here, where the cards go by their names; a
+    // settings file can still name one. The service says so in its log and uses the processor,
+    // and the page shows the number that was asked for and what happened.
+    CHECK(device->currentData().toString() == QLatin1String("-1"));
+    CHECK(device->findData(QStringLiteral("63")) < 0);
+    client.call("set_config", R"({"device": 63})");
+    REQUIRE(refresh());
+    REQUIRE(store.settings().device == 63);
+    CHECK(device->currentData().toString() == QLatin1String("63"));
+    CHECK(device->currentText() == QLatin1String("Card 63"));
     client.load_model(store.defaultModel()->id.toStdString());
     REQUIRE(refresh());
     CHECK(computer->text().contains(QStringLiteral("In memory: %1 on the processor.").arg(name)));
 
-    // Left as it was found, for the tests that follow.
+    // Left as it was found, for the tests that follow: another backend counts its cards its own
+    // way, so the choice of one goes back to the service with it.
     backend->setCurrentIndex(backend->findData(QStringLiteral("cpu")));
-    device->setValue(0);
+    CHECK(device->currentData().toString() == QLatin1String("-1"));
     apply->click();
-    REQUIRE(wait_until([&] { return store.settings().backend == QLatin1String("cpu") && store.settings().device == 0; }, kPatience));
+    REQUIRE(wait_until([&] { return store.settings().backend == QLatin1String("cpu") && store.settings().device == -1; }, kPatience));
     client.unload_model();
 }
 

@@ -59,6 +59,9 @@ QString g_data;
 QStringList service_arguments(const QString & models, const QStringList & arguments) {
     QStringList all = {QStringLiteral("--endpoint"), g_endpoint, QStringLiteral("--no-rest"), QStringLiteral("--models-dir"), models};
     if (!arguments.contains(QStringLiteral("--config"))) all << QStringLiteral("--config") << g_config;
+    // Which voices a computer has of its own is not for these tests to depend on: the service
+    // offers them only to the test that asks.
+    if (!arguments.contains(QStringLiteral("--system-voices"))) all << QStringLiteral("--no-system-voices");
     return all + arguments;
 }
 

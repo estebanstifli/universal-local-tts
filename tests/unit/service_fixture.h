@@ -39,8 +39,12 @@ struct Fixture {
     // auto_prepare: whether a model is prepared when its download ends, as the service does it.
     // Off unless a test is about that: preparing a model loads it and has it speak, which the
     // tests that count loads and requests would have to count too.
+    // devices: what the engine says it can run on besides the processor. The service asks when
+    // it starts, so they are given here.
     explicit Fixture(ServiceConfig config = {}, const std::string & more_models = {},
-                     const std::vector<std::string> & more_files = {}, bool auto_prepare = false) {
+                     const std::vector<std::string> & more_files = {}, bool auto_prepare = false,
+                     std::vector<EngineDevice> devices = {}) {
+        state->devices = std::move(devices);
         root = std::filesystem::temp_directory_path() / ("utts-test-" + platform::random_hex(6));
         std::filesystem::create_directories(root);
         for (const char * name : {"alpha.bin", "beta.bin"}) std::ofstream(root / name) << "weights";
@@ -72,7 +76,8 @@ struct Fixture {
           ]})");
         catalog->set_model_roots({root});
         config.model_dirs = {root};
-        config.first_chunk_chars = 40;
+        // The models here take 40 characters at once; a test may still ask for a smaller opening.
+        if (config.first_chunk_chars == ServiceConfig().first_chunk_chars) config.first_chunk_chars = 40;
         config.min_free_memory_mb = 0;  // the fake models need no memory
         config.download_base_url = "https://models.test";
         config.auto_prepare = auto_prepare;

@@ -15,6 +15,12 @@ bool setAutostart(bool on, QString * error = nullptr, const QString & entry = QS
 // The command the entry runs: this program, starting in the notification area.
 QString autostartCommand();
 
+// The program that takes this copy off the computer, when an installer put it there: the
+// uninstaller that the Windows installer leaves in `folder`, which is the folder of the programs
+// unless a test names another. Empty when there is none: a copy that was built or unpacked is
+// removed by deleting it, and a package manager or the Finder removes the others.
+QString uninstallerPath(const QString & folder = QString());
+
 #ifdef Q_OS_MACOS
 // Calls `callback` when the user asks for the application again while it is running: a click on
 // its icon in the Dock, or opening it once more from the Finder.

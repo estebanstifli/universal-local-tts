@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <cctype>
 #include <future>
 
 #include "support.h"
@@ -640,7 +641,7 @@ TEST_CASE("ipc: the settings are read, and changed while the service runs") {
         json settings = client->call("config");
         CHECK(settings.value("default_model", "") == "alpha");
         CHECK(settings.value("backend", "") == "cpu");
-        CHECK(settings.value("device", -1) == 0);
+        CHECK(settings.value("device", 0) == -1);  // whichever card: the service chooses
         CHECK(settings.value("threads", -1) == 0);  // left to the service
         CHECK(settings.value("effective_threads", 0) >= 1);
         CHECK(settings.value("max_loaded_models", 0) == 1);
@@ -827,4 +828,156 @@ TEST_CASE("ipc: a call times out instead of hanging when the service does not an
     client.reset();
     listener->close();
     silent.join();
+}
+
+TEST_CASE("ipc: the cards of the engine go by their names, and a check of the computer tells which is fastest") {
+    IpcFixture t({}, laptop_config(), laptop_devices());
+    const auto client = t.connect();
+
+    // The cards as the engine counts them, which is what `device` means, and what the settings
+    // come to: "vulkan, whichever card" is the one with memory of its own, not the first.
+    json devices = client->call("devices");
+    const json & cards = devices["engine"]["devices"];
+    REQUIRE(cards.size() == 2);
+    CHECK(cards[0].value("backend", "") == "vulkan");
+    CHECK(cards[0].value("index", -1) == 0);
+    CHECK(cards[0].value("name", "") == "Intel(R) UHD Graphics");
+    CHECK(cards[0].value("kind", "") == "igpu");
+    CHECK(cards[1].value("index", -1) == 1);
+    CHECK(cards[1].value("name", "") == "NVIDIA GeForce RTX 3050 Laptop GPU");
+    CHECK(cards[1].value("kind", "") == "gpu");
+    CHECK(cards[1].value("memory_mb", 0) == 4096);
+    CHECK(client->call("config").value("device", 0) == -1);
+    CHECK(devices["configured"].value("device", 0) == -1);
+    CHECK(devices["target"] == json{{"backend", "vulkan"}, {"device", 1}});
+    // A card that is named is the card that is used, whatever it is.
+    CHECK(client->call("set_config", {{"device", 0}}).value("device", -1) == 0);
+    CHECK(client->call("devices")["target"] == json{{"backend", "vulkan"}, {"device", 0}});
+    CHECK(client->call("set_config", {{"backend", "best"}, {"device", -1}}).value("device", 0) == -1);
+    CHECK(client->call("devices")["target"] == json{{"backend", "vulkan"}, {"device", 1}});
+    CHECK(code_of([&] { client->call("set_config", {{"device", -2}}); }) == ErrorCode::InvalidArgument);
+    client->call("set_config", {{"backend", "vulkan"}});
+
+    // Never checked: said so, and there is nothing to stop.
+    json check = client->call("check_status");
+    CHECK(check.value("state", "") == "none");
+    CHECK_FALSE(check.contains("results"));
+    CHECK_FALSE(client->call("cancel_check").value("cancelled", true));
+    CHECK(code_of([&] { client->call("check", {{"model", "ghost"}}); }) == ErrorCode::ModelNotInstalled);
+    CHECK(code_of([&] { client->call("check", {{"model", "nope"}}); }) == ErrorCode::NotFound);
+
+    check = client->call("check");
+    CHECK(check.value("state", "") == "running");
+    CHECK(check.value("model", "") == "alpha");
+    CHECK(check.value("steps", 0) == 4);
+    REQUIRE(eventually([&] { return client->call("check_status").value("state", "") != "running"; }));
+    check = client->call("check_status");
+    REQUIRE(check.value("state", "") == "done");
+    const json & results = check["results"];
+    REQUIRE(results.size() == 4);
+    CHECK(results[0].value("label", "") == "the processor, 8 threads");
+    CHECK(results[0].value("rtf", 0.0) == doctest::Approx(0.5));
+    CHECK(results[0].value("verdict", "") == "keeps_up");
+    CHECK(results[1].value("label", "") == "the processor, 4 threads");
+    CHECK(results[2].value("label", "") == "Intel(R) UHD Graphics (vulkan 0)");
+    CHECK(results[2].value("verdict", "") == "slow");
+    CHECK(results[3].value("label", "") == "NVIDIA GeForce RTX 3050 Laptop GPU (vulkan 1)");
+    CHECK(results[3].value("verdict", "") == "fast");
+    CHECK(results[3].value("fastest", false));
+    CHECK(results[3].value("current", false));
+    CHECK_FALSE(results[0].value("fastest", true));
+    CHECK(check.value("fastest", -1) == 3);
+    CHECK(check.value("verdict", "") == "fast");
+    CHECK(check.value("in_use", false));
+    CHECK(check["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", 0}});
+    // The report is text to pass on: what was measured, by the names of the parts.
+    const std::string report = check.value("report", "");
+    CHECK(report.find("NVIDIA GeForce RTX 3050 Laptop GPU") != std::string::npos);
+    CHECK(report.find("the processor, 8 threads") != std::string::npos);
+    CHECK(report.find("Fastest:") != std::string::npos);
+    CHECK(t.f.state->load_count() == 0);  // measured in the other process, not in this one
+
+    // Settings that are not the fastest are told as such, and what the check recommends is
+    // what `set_config` takes.
+    client->call("set_config", {{"backend", "cpu"}});
+    check = client->call("check_status");
+    CHECK_FALSE(check.value("in_use", true));
+    client->call("set_config", check["recommended"]);
+    CHECK(client->call("check_status").value("in_use", false));
+    CHECK(client->call("devices")["target"] == json{{"backend", "vulkan"}, {"device", 1}});
+}
+
+TEST_CASE("ipc: the voices of the system are a model told apart from the others, and a check recommends nothing for them") {
+    IpcFixture t({}, laptop_config(), laptop_devices());
+    t.f.catalog->add_built_in(*system_voices_model({{"token-of-anna", "Anna of the System", "en-US", "female"}}, "en-US"));
+    const auto client = t.connect();
+
+    int built_in = 0;
+    const json models = client->call("models");
+    for (const json & model : models["models"]) {
+        const bool system = model.value("id", "") == kSystemVoicesModel;
+        CHECK(model.value("built_in", !system) == system);
+        if (!system) continue;
+        ++built_in;
+        CHECK(model.value("installed", false));
+        CHECK(model.value("family", "") == kSystemVoicesFamily);
+        CHECK(model.value("download_bytes", uint64_t{1}) == 0);
+        CHECK(model.value("source", "x").empty());
+        CHECK(model["preparation"].value("state", "") == "ready");
+        CHECK(model.value("default_voice", "") == "anna-of-the-system");
+    }
+    CHECK(built_in == 1);
+    const json voices = client->call("voices", {{"model", kSystemVoicesModel}})["voices"];
+    REQUIRE(voices.size() == 1);
+    CHECK(voices[0].value("id", "") == "anna-of-the-system");
+    CHECK(voices[0].value("installed", false));
+    CHECK(code_of([&] { client->call("download", {{"model", kSystemVoicesModel}}); }) == ErrorCode::Unsupported);
+    CHECK(code_of([&] { client->call("remove", {{"model", kSystemVoicesModel}}); }) == ErrorCode::Unsupported);
+
+    // The service is set to a card. The voices of the system do not use it, and are no reason
+    // to take the models off it.
+    client->call("check", {{"model", kSystemVoicesModel}});
+    REQUIRE(eventually([&] { return client->call("check_status").value("state", "") != "running"; }));
+    const json check = client->call("check_status");
+    REQUIRE(check.value("state", "") == "done");
+    CHECK(check["results"].size() == 1);
+    CHECK(check.value("fastest", -1) == 0);
+    CHECK(check.value("in_use", false));
+    CHECK_FALSE(check.contains("recommended"));
+    CHECK(client->call("config").value("backend", "") == "vulkan");
+}
+
+TEST_CASE("ipc: the report of a check names no folder, whatever the engine said of the file it could not open") {
+    ServiceConfig config;
+    config.threads = 2;
+    config.measure_elsewhere = [](const MeasureJob & job) {
+        // As a library says it: the whole path of the file, here with the other slash and in
+        // capitals, as some spell what they were given.
+        std::string file = platform::utf8_from_path(job.model_dirs.front() / "alpha.bin");
+        std::string other = file;
+        for (char & c : other) c = c == '\\' ? '/' : c == '/' ? '\\' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        MeasureOutcome outcome;
+        outcome.problem = "cannot open " + file + " (again: " + other + ")";
+        return outcome;
+    };
+    IpcFixture t({}, config);
+    const auto client = t.connect();
+    const std::string root = platform::utf8_from_path(t.f.root);
+
+    client->call("check");
+    REQUIRE(eventually([&] { return client->call("check_status").value("state", "") != "running"; }));
+    const json check = client->call("check_status");
+    REQUIRE(check.value("state", "") == "done");
+    REQUIRE(check["results"].size() == 1);
+    CHECK_FALSE(check["results"][0].value("ok", true));
+    CHECK_FALSE(check.contains("fastest"));
+    // Whoever is at the computer is told where; the text to pass on does not say.
+    CHECK(check["results"][0].value("error", "").find(root) != std::string::npos);
+    const std::string report = check.value("report", "");
+    CHECK(report.find("did not speak: ") != std::string::npos);
+    CHECK(report.find("cannot open <models>") != std::string::npos);
+    CHECK(report.find("(again: <models>") != std::string::npos);
+    CHECK(report.find(root) == std::string::npos);
+    CHECK(report.find(t.f.root.filename().string()) == std::string::npos);
+    CHECK(report.find("The model spoke on none of them.") != std::string::npos);
 }

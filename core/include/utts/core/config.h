@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "utts/core/models/catalog.h"
+#include "utts/core/service/check.h"
 
 namespace utts {
 
@@ -16,7 +17,7 @@ namespace utts {
 struct PrepareJob {
     std::string model;
     std::string backend;
-    int device = 0;
+    int device = -1;
     int threads = 0;
     std::vector<std::filesystem::path> model_dirs;
     std::function<bool()> cancelled;
@@ -25,6 +26,22 @@ struct PrepareOutcome {
     // False: the other process did not live to tell, and `problem` says how it ended.
     bool ended = false;
     Preparation found;
+    std::string problem;
+};
+
+// Measuring a model in a process of its own, for the check of the computer (see check.h): the
+// same precaution, and what is tried there is a card nobody has tried.
+struct MeasureJob {
+    std::string model;
+    std::string voice;
+    CheckTarget target;
+    std::vector<std::filesystem::path> model_dirs;
+    std::function<bool()> cancelled;
+};
+struct MeasureOutcome {
+    // False: the other process did not live to tell, and `problem` says how it ended.
+    bool ended = false;
+    CheckResult found;
     std::string problem;
 };
 
@@ -43,7 +60,9 @@ struct ServiceConfig {
 
     // ---- Inference ---------------------------------------------------------
     std::string backend = "cpu";  // cpu, cuda, vulkan, metal, hip, best
-    int device = 0;
+    // Which device of the backend, as the engine counts them (IEngine::devices). -1: the graphics
+    // card with memory of its own that has the most, see choose_target().
+    int device = -1;
     int threads = 0;  // 0 = automatic: physical cores, at most 8
 
     // ---- Memory ------------------------------------------------------------
@@ -61,6 +80,9 @@ struct ServiceConfig {
     // Models pad each utterance with silence. Trim it where segments meet and leave a pause that
     // fits the kind of break instead.
     bool trim_segment_silence = true;
+    // The voices the operating system brings are offered as one more model (see
+    // system_voices.h). Read when the service starts.
+    bool system_voices = true;
     // A job whose consumer has this much unread audio is parked until it drains to the low mark.
     int output_high_water_ms = 20000;
     int output_low_water_ms = 8000;
@@ -99,6 +121,9 @@ struct ServiceConfig {
     bool auto_prepare = true;
     // How a model is prepared in another process. Not set: in this one.
     std::function<PrepareOutcome(const PrepareJob &)> prepare_elsewhere;
+    // How a model is measured in another process, for the check of the computer. Not set: in
+    // this one, with the settings changed for as long as it takes.
+    std::function<MeasureOutcome(const MeasureJob &)> measure_elsewhere;
 
     int effective_threads() const;
 };

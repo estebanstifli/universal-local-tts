@@ -7,6 +7,7 @@
 
 #include "support.h"
 #include "utts/core/inference/engine.h"
+#include "utts/core/inference/system_voices.h"
 #include "utts/core/log.h"
 
 using namespace utts;
@@ -329,3 +330,71 @@ TEST_CASE("on an NVIDIA card, ggml's CUDA graphs stay off" * doctest::skip(!test
     CHECK(from_engine > 0);
     CHECK(about_graphs == 0);
 }
+
+#ifdef _WIN32
+// The voices Windows brings need no model: this runs wherever a Windows has a voice, which the
+// machines of CI do.
+TEST_CASE("system voices: the voices of Windows are listed, and speak into memory through the service") {
+    const std::vector<SystemVoice> voices = list_system_voices();
+    if (voices.empty()) {
+        MESSAGE("this Windows lists no voice: nothing was spoken");
+        return;
+    }
+    for (const SystemVoice & voice : voices) {
+        MESSAGE(voice.name << " (" << voice.language << ", " << voice.gender << ")");
+        CHECK_FALSE(voice.token.empty());
+        CHECK_FALSE(voice.name.empty());
+        // The voices this program registers with Windows speak through the service: not here.
+        CHECK(voice.name.find("UTTS") == std::string::npos);
+    }
+
+    // The engine by itself: a sentence, another with the same session, and a text with the
+    // signs of a markup language, which are signs and no more.
+    const auto engine = make_system_voices_engine();
+    REQUIRE(engine != nullptr);
+    CHECK(engine->families() == std::vector<std::string>{kSystemVoicesFamily});
+    const auto model = engine->load_model({});
+    const auto session = model->create_session({});
+    CHECK(session->backend() == "cpu");
+    EngineRequest request;
+    request.voice = voices.front().token;
+    request.text = "This is a voice of the system.";
+    const EngineAudio first = session->synthesize(request);
+    CHECK(first.sample_rate == 24000);
+    CHECK(first.channels == 1);
+    CHECK(first.samples.size() > 24000 / 2);
+    CHECK(first.samples.size() < 24000 * 15);
+    float peak = 0;
+    for (const float sample : first.samples) peak = std::max(peak, std::abs(sample));
+    CHECK(peak > 0.05f);
+    request.text = "Two is less than three: 2 < 3, and <this> is not a tag.";
+    request.voice = voices.back().token;
+    CHECK(session->synthesize(request).samples.size() > 24000);
+    request.voice = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\no-such-voice";
+    CHECK_THROWS_AS(session->synthesize(request), Error);
+    // And it speaks again after that.
+    request.voice = voices.front().token;
+    CHECK_FALSE(session->synthesize(request).samples.empty());
+
+    // Through the service, as a model next to the others, at the speed that is asked for.
+    const auto entry = system_voices_model(voices, system_language());
+    REQUIRE(entry.has_value());
+    auto catalog = test::load_catalog();
+    catalog->add_built_in(*entry);
+    TtsService service(with_system_voices(make_audiocpp_engine()), catalog, test_config());
+    REQUIRE(service.catalog().find_model(kSystemVoicesModel) != nullptr);
+    const std::string text = "The voices of the system read this sentence. And then they read this other one, a little longer.";
+    const test::Spoken spoken = say(service, text, std::string(kSystemVoicesModel) + "/" + entry->default_voice);
+    REQUIRE(spoken.finished);
+    CHECK_MESSAGE(spoken.error == ErrorCode::Ok, spoken.message);
+    CHECK(spoken.format.sample_rate == 24000);
+    CHECK(spoken.seconds() > 3.0);
+    CHECK(spoken.seconds() < 20.0);
+    CHECK(spoken.rms() > 0.01);
+    const test::Spoken faster = say(service, text, std::string(kSystemVoicesModel) + "/" + entry->default_voice, 1.5f);
+    CHECK_MESSAGE(faster.error == ErrorCode::Ok, faster.message);
+    CHECK(faster.seconds() < spoken.seconds() * 0.8);
+    CHECK(faster.seconds() > spoken.seconds() * 0.5);
+    MESSAGE(entry->default_voice << ": " << spoken.seconds() << " s, and " << faster.seconds() << " s at 1.5 times the speed");
+}
+#endif

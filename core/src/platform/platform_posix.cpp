@@ -216,6 +216,55 @@ void fail_quietly() {
     setrlimit(RLIMIT_CORE, &none);
 }
 
+SystemInfo system_info() {
+    SystemInfo info;
+    info.logical_processors = std::thread::hardware_concurrency();
+#if defined(__APPLE__)
+    const auto text_of = [](const char * name) {
+        char text[256];
+        size_t length = sizeof(text);
+        return sysctlbyname(name, text, &length, nullptr, 0) == 0 ? std::string(text) : std::string();
+    };
+    const std::string version = text_of("kern.osproductversion");
+    info.system = version.empty() ? "macOS" : "macOS " + version;
+    info.processor = text_of("machdep.cpu.brand_string");
+#else
+    const auto value_after = [](const std::string & line, char separator) {
+        const size_t at = line.find(separator);
+        if (at == std::string::npos) return std::string();
+        std::string value = line.substr(at + 1);
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t' || value.front() == '"')) value.erase(value.begin());
+        while (!value.empty() && (value.back() == ' ' || value.back() == '"' || value.back() == '\r')) value.pop_back();
+        return value;
+    };
+    std::string line;
+    std::ifstream release("/etc/os-release");
+    while (std::getline(release, line)) {
+        if (line.rfind("PRETTY_NAME=", 0) == 0) info.system = value_after(line, '=');
+    }
+    if (info.system.empty()) info.system = "Linux";
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    while (std::getline(cpuinfo, line)) {
+        if (line.rfind("model name", 0) == 0) {
+            info.processor = value_after(line, ':');
+            break;
+        }
+    }
+    // A battery that is being used up says so; one that is charging or full is on the mains.
+    std::error_code ec;
+    for (const auto & supply : std::filesystem::directory_iterator("/sys/class/power_supply", ec)) {
+        std::string type, status;
+        std::ifstream(supply.path() / "type") >> type;
+        if (type != "Battery") continue;
+        std::ifstream(supply.path() / "status") >> status;
+        if (status.empty()) continue;
+        if (status == "Discharging") info.on_battery = 1;
+        else if (info.on_battery < 0) info.on_battery = 0;
+    }
+#endif
+    return info;
+}
+
 unsigned physical_core_count() {
 #if defined(__APPLE__)
     int cores = 0;

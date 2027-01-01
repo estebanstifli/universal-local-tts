@@ -67,6 +67,8 @@ struct Options {
     bool all = false;
     bool installed = false;
     bool verified = false;
+    bool apply = false;
+    bool last = false;
     std::string status_file;
 };
 
@@ -115,6 +117,16 @@ void print_usage() {
         "  rm <model>          Delete an installed model, or what an interrupted download left\n"
         "  rm --all            Delete every model this service installed\n"
         "\n"
+        "This computer\n"
+        "  check [model]       Measure how fast a model is here on the processor and on each\n"
+        "                      graphics card the engine finds, each in a process of its own, and\n"
+        "                      print a report to pass on when asking for help. The model is the\n"
+        "                      default one unless it is named, with -v for one of its voices.\n"
+        "                      It takes a minute or so, and stops if a text is read meanwhile\n"
+        "        --apply           Then set the service to the fastest of them\n"
+        "        --last            Print what the last check found, without making another\n"
+        "  check --cancel      Stop the check that is running\n"
+        "\n"
         "Service control\n"
         "  load [model] | unload [model] | cancel | refresh | start\n"
         "  stop [--own]        Stop the service and wait until it is gone. With --own, only when\n"
@@ -123,7 +135,9 @@ void print_usage() {
         "  config <setting>    Print the value of one of them, and nothing else\n"
         "  config <setting> <value> ...\n"
         "                      Change them, and keep the change for the next start. Settings:\n"
-        "                      default_model, backend, device, threads (0: automatic),\n"
+        "                      default_model, backend, device (as `utts devices` numbers\n"
+        "                      them; auto: the card with the most memory of its own),\n"
+        "                      threads (0: automatic),\n"
         "                      max_loaded_models, idle_unload_seconds, min_free_memory_mb,\n"
         "                      models_dir (the folder models are installed in, on any drive;\n"
         "                      the models that are installed move to it)\n"
@@ -416,6 +430,72 @@ int prepare(const Options & options) {
     return report_preparation(model, !options.as_json) ? kExitOk : kExitFailure;
 }
 
+// utts check: measures the computer and says what it found.
+int check(const Options & options) {
+    auto client = connect(options);
+    if (options.cancel) {
+        const json stopped = client->call("cancel_check");
+        std::puts(stopped.value("cancelled", false) ? "the check was stopped" : "no check was running");
+        return kExitOk;
+    }
+    json found;
+    if (options.last) {
+        found = client->call("check_status");
+        if (found.value("state", "") == "none") {
+            std::fprintf(stderr, "utts check: this computer has not been checked yet\n");
+            return kExitFailure;
+        }
+    } else {
+        json params = json::object();
+        const std::string wanted = !options.positional.empty() ? options.positional.front() : options.model;
+        if (!wanted.empty()) params["model"] = wanted;
+        if (!options.voice.empty()) params["voice"] = options.voice;
+        found = client->call("check", params);
+        std::atomic<bool> interrupted{false};
+        apps::on_interrupt([&] { interrupted.store(true); });
+        std::string shown;
+        while (found.value("state", "") == "running") {
+            const std::string step = found.value("running", json::object()).value("label", "");
+            if (!options.as_json && step != shown) {
+                std::printf("trying %s (%d of %d)...\n", step.c_str(), found.value("step", 0), found.value("steps", 0));
+                std::fflush(stdout);
+                shown = step;
+            }
+            if (interrupted.load()) {
+                client->call("cancel_check");
+                return kExitInterrupted;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            found = client->call("check_status");
+        }
+    }
+    if (options.as_json) {
+        std::puts(found.dump(2).c_str());
+    } else if (found.contains("report")) {
+        std::printf("\n%s", found.value("report", "").c_str());
+    }
+    const std::string state = found.value("state", "");
+    if (state != "done") {
+        std::fprintf(stderr, "utts check: it did not end: %s\n", found.value("error", state).c_str());
+        return kExitFailure;
+    }
+    // Nothing spoke: a failure. Something spoke and nothing is recommended: the voices of the
+    // system, which no setting of the service changes.
+    if (!found.contains("fastest")) return kExitFailure;
+    if (!found.contains("recommended")) return kExitOk;
+    if (options.apply && !found.value("in_use", false)) {
+        const json settings = client->call("set_config", found["recommended"]);
+        if (!options.as_json) {
+            std::printf("\nThe service is now set to it: backend %s, device %d, threads %d.\n", settings.value("backend", "").c_str(),
+                        settings.value("device", 0), settings.value("threads", 0));
+        }
+    } else if (!options.as_json) {
+        std::puts(found.value("in_use", false) ? "\nThe service is set to the fastest of them already."
+                                               : "\nThe service is not set to the fastest of them: `utts check --last --apply` sets it.");
+    }
+    return kExitOk;
+}
+
 void print_languages(const json & result) {
     std::printf("%s%s%s\n", pad("LANGUAGE", 9).c_str(), pad("VOICES", 7).c_str(), "MODELS");
     for (const auto & entry : result["languages"]) {
@@ -473,9 +553,26 @@ void print_devices(const json & devices) {
     std::printf("Engine         %s %s\n", engine.value("name", "").c_str(), engine.value("version", "").c_str());
     std::printf("Backends built %s\n", join(engine["backends"]).c_str());
     std::printf("Model families %s\n", join(engine["families"]).c_str());
-    std::printf("Configured     %s, device %d, %d threads\n", devices["configured"].value("backend", "").c_str(),
-                devices["configured"].value("device", 0), devices["configured"].value("threads", 0));
+    const int device = devices["configured"].value("device", 0);
+    std::printf("Configured     %s, device %s, %d threads\n", devices["configured"].value("backend", "").c_str(),
+                device < 0 ? "automatic" : std::to_string(device).c_str(), devices["configured"].value("threads", 0));
+    // What those settings come to on this computer. A service of an older version does not say.
+    const json target = devices.value("target", json::object());
+    const std::string runs_on = target.value("backend", "");
+    if (runs_on == "cpu") {
+        std::puts("Models run on  the processor");
+    } else if (!runs_on.empty() && runs_on != "best") {
+        std::printf("Models run on  %s, device %d\n", runs_on.c_str(), target.value("device", 0));
+    }
     std::printf("CPU            %d physical cores\n", devices["cpu"].value("physical_cores", 0));
+    // The cards as the engine counts them: these numbers are the ones `device` takes.
+    const json engine_devices = engine.value("devices", json::array());
+    for (const auto & card : engine_devices) {
+        std::string line = card.value("backend", "") + " " + std::to_string(card.value("index", 0)) + ": " + card.value("name", "");
+        if (card.value("kind", "") == "igpu") line += ", shares the memory of the computer";
+        else if (card.value("memory_mb", 0.0) > 0) line += ", " + megabytes(card.value("memory_mb", 0.0));
+        std::printf("Device         %s\n", line.c_str());
+    }
     if (devices["gpus"].empty()) std::puts("GPU            (none reported by the system)");
     for (const auto & gpu : devices["gpus"]) {
         std::printf("GPU            %s, %s dedicated\n", gpu.value("name", "").c_str(),
@@ -785,7 +882,11 @@ void print_config(const json & settings) {
     if (backend != "best" && std::find(engine_backends.begin(), engine_backends.end(), backend) == engine_backends.end()) {
         std::printf("                     this engine library has %s only: models are loaded on the cpu\n", join(engine_backends).c_str());
     }
-    std::printf("device               %d\n", settings.value("device", 0));
+    if (settings.value("device", 0) < 0) {
+        std::puts("device               -1 (automatic: the graphics card with the most memory of its own)");
+    } else {
+        std::printf("device               %d\n", settings.value("device", 0));
+    }
     if (settings.value("threads", 0) == 0) {
         std::printf("threads              0 (automatic: %d)\n", settings.value("effective_threads", 0));
     } else {
@@ -876,6 +977,8 @@ int config(const Options & options) {
             moves_models = true;
         } else if (setting->second == Number) {
             int number = 0;
+            // "-1" at the start of a word reads as an option to some shells and to people.
+            if (value == "auto" || value == "automatic") value = key == "device" ? "-1" : "0";
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
             if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size()) {
                 std::fprintf(stderr, "utts config: %s needs a whole number, not '%s'\n", key.c_str(), value.c_str());
@@ -903,6 +1006,7 @@ int run(const Options & options) {
     if (command == "speak" || command == "say") return speak(options);
     if (command == "pull") return pull(options);
     if (command == "prepare") return prepare(options);
+    if (command == "check") return check(options);
     if (command == "config") return config(options);
 
     if (command == "start") {
@@ -957,6 +1061,7 @@ int run(const Options & options) {
         int deleted = 0;
         for (const json & model : client->call("models").value("models", json::array())) {
             const std::string id = model.value("id", "");
+            if (model.value("built_in", false)) continue;  // the voices of the system are not a file of ours
             try {
                 const double bytes = client->call("remove", {{"model", id}}).value("bytes_freed", 0.0);
                 if (bytes > 0) ++deleted;
@@ -1054,6 +1159,8 @@ int main(int argc, char ** argv) {
         else if (arg == "--cancel") options.cancel = true;
         else if (arg == "--all") options.all = true;
         else if (arg == "--installed") options.installed = true;
+        else if (arg == "--apply") options.apply = true;
+        else if (arg == "--last") options.last = true;
         else if (arg == "--verified") options.verified = true;
         else if (arg == "--status-file") options.status_file = args.value(ok);
         else if (arg.size() > 1 && arg[0] == '-' && arg != "-") {

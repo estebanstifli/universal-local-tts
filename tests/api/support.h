@@ -10,6 +10,7 @@
 #include "../unit/service_fixture.h"
 #include "utts/api/api.h"
 #include "utts/core/audio/pcm.h"
+#include "utts/core/inference/system_voices.h"
 #include "utts/ipc/client.h"
 #include "utts/ipc/server.h"
 #include "utts/rest/server.h"
@@ -46,6 +47,39 @@ struct VoiceFolder {
     }
 };
 
+// What the engine finds on a laptop with two graphics: the one of the processor, which the engine
+// counts first, and a card with memory of its own.
+inline std::vector<EngineDevice> laptop_devices() {
+    EngineDevice integrated;
+    integrated.backend = "vulkan";
+    integrated.index = 0;
+    integrated.name = "Intel(R) UHD Graphics";
+    integrated.kind = "igpu";
+    EngineDevice card;
+    card.backend = "vulkan";
+    card.index = 1;
+    card.name = "NVIDIA GeForce RTX 3050 Laptop GPU";
+    card.memory_bytes = 4096ull << 20;
+    return {integrated, card};
+}
+
+// A check of that laptop, with the other process played by a function: the processor takes half
+// the time its audio lasts, the graphics of the processor five times it, and the card a tenth.
+inline ServiceConfig laptop_config() {
+    ServiceConfig config;
+    config.backend = "vulkan";
+    config.threads = 8;
+    config.measure_elsewhere = [](const MeasureJob & job) {
+        MeasureOutcome outcome;
+        outcome.ended = true;
+        outcome.found.backend = job.target.backend;
+        outcome.found.audio_ms = 10000;
+        outcome.found.synth_ms = job.target.on_processor() ? (job.target.threads == 8 ? 5000 : 6000) : job.target.device == 0 ? 50000 : 1000;
+        return outcome;
+    };
+    return config;
+}
+
 struct IpcFixture {
     Fixture f;
     api::Api api;
@@ -53,7 +87,8 @@ struct IpcFixture {
     std::atomic<int> shutdown_requests{0};
     std::unique_ptr<ipc::Server> server;  // declared last: it stops before the service goes away
 
-    explicit IpcFixture(ipc::ServerOptions options = {}, ServiceConfig config = {}) : f(config), api(*f.service) {
+    explicit IpcFixture(ipc::ServerOptions options = {}, ServiceConfig config = {}, std::vector<EngineDevice> devices = {})
+        : f(config, {}, {}, false, std::move(devices)), api(*f.service) {
         options.endpoint = endpoint;
         options.on_shutdown_request = [this] { shutdown_requests.fetch_add(1); };
         server = std::make_unique<ipc::Server>(api, std::move(options));
@@ -84,7 +119,8 @@ struct RestFixture {
     std::atomic<int> shutdown_requests{0};
     std::unique_ptr<rest::Server> server;
 
-    explicit RestFixture(rest::ServerOptions options = {}, ServiceConfig config = {}) : f(config), api(*f.service) {
+    explicit RestFixture(rest::ServerOptions options = {}, ServiceConfig config = {}, std::vector<EngineDevice> devices = {})
+        : f(config, {}, {}, false, std::move(devices)), api(*f.service) {
         options.port = 0;
         if (options.token.empty()) options.token = kToken;
         options.on_shutdown_request = [this] { shutdown_requests.fetch_add(1); };

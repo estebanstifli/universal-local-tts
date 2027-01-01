@@ -15,7 +15,7 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED 
 endif()
 
 project(universal_local_tts
-    VERSION 0.1.2
+    VERSION 0.1.3
     DESCRIPTION "Local-first universal text-to-speech service built on audio.cpp"
     LANGUAGES C CXX)
 

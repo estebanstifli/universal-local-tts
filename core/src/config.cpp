@@ -95,6 +95,7 @@ ServiceConfig load_config(const std::filesystem::path & path) {
     read(root, "first_chunk_chars", config.first_chunk_chars);
     read(root, "quick_start_chars", config.quick_start_chars);
     read(root, "trim_segment_silence", config.trim_segment_silence);
+    read(root, "system_voices", config.system_voices);
     read(root, "max_text_chars", config.max_text_chars);
     read(root, "output_high_water_ms", config.output_high_water_ms);
     read(root, "output_low_water_ms", config.output_low_water_ms);
@@ -134,6 +135,7 @@ void save_config(const std::filesystem::path & path, const ServiceConfig & confi
     root["first_chunk_chars"] = config.first_chunk_chars;
     root["quick_start_chars"] = config.quick_start_chars;
     root["trim_segment_silence"] = config.trim_segment_silence;
+    root["system_voices"] = config.system_voices;
     root["max_text_chars"] = config.max_text_chars;
     root["output_high_water_ms"] = config.output_high_water_ms;
     root["output_low_water_ms"] = config.output_low_water_ms;
@@ -179,7 +181,7 @@ void validate(const SettingsChange & change) {
             throw Error(ErrorCode::InvalidArgument, "backend must be one of " + list);
         }
     }
-    in_range(change.device, 0, 63, "device");
+    in_range(change.device, -1, 63, "device");
     in_range(change.threads, 0, 256, "threads");
     in_range(change.max_loaded_models, 0, 16, "max_loaded_models");
     in_range(change.idle_unload_seconds, 0, 7 * 24 * 3600, "idle_unload_seconds");

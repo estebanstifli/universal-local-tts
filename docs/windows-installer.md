@@ -29,7 +29,8 @@ What it does:
 Running a newer installer updates the program: the reader and the service of that copy are
 asked to end, the files are replaced, and the models stay as they are and where they are.
 
-Removing it, from Windows' list of installed programs, asks two questions: whether to delete
+Removing it, from Windows' list of installed programs or with *Uninstall...* in the reader's
+settings (*Reader > Application*, from version 0.1.3), asks two questions: whether to delete
 the voice models, and whether to delete the settings and the reader's history. Both are kept
 unless you say otherwise. Two things stay behind in any case: when the models are kept in a
 folder that is not the default one, a one-line file `%LOCALAPPDATA%\UniversalTTS\models-folder.txt`
@@ -40,7 +41,7 @@ by itself and can be deleted by hand.
 Without questions, for scripts:
 
 ```powershell
-.\UniversalLocalTTS-0.1.2-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
+.\UniversalLocalTTS-0.1.3-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /DIR="D:\Programs\Universal Local TTS" /MODELSDIR="E:\Speech\models" /MODELS=kokoro-82m,phonon-31m-en
 ```
 

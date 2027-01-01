@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -196,16 +197,25 @@ TEST_CASE("later budgets follow how fast the engine is expected to be") {
     CHECK(fast[1] == 227);
     CHECK(fast.size() < normal.size());
     // Barely faster than playback: the budget grows slowly, so segments stay short for longer.
-    const auto slow = lengths(0.9);
-    REQUIRE(slow.size() > normal.size());
-    for (size_t i = 0; i < 6; ++i) CHECK(slow[i] == 37);
-    CHECK(slow.back() <= 240);
+    const auto barely = lengths(0.85);
+    REQUIRE(barely.size() > normal.size());
+    for (size_t i = 0; i < 6; ++i) CHECK(barely[i] == 37);
+    CHECK(*std::max_element(barely.begin(), barely.end()) == 227);
+    // Not ahead of the playback at all: the budget does not grow, there being nothing to grow
+    // it with, and every sentence is said by itself.
+    for (const double rtf : {kKeepsUpRtf, 1.0, 3.0}) {
+        const auto slow = lengths(rtf);
+        REQUIRE(slow.size() == 60);
+        for (const size_t length : slow) CHECK(length == 37);
+    }
     // Nonsense values fall back to something sane instead of misbehaving.
-    for (const double rtf : {0.0, -1.0, 1e9, std::nan("")}) {
+    for (const double rtf : {0.0, -1.0, 1e9, std::nan(""), static_cast<double>(INFINITY)}) {
         const auto any = lengths(rtf);
         CHECK(any.size() >= 3);
         for (const size_t length : any) CHECK(length <= 240);
     }
+    CHECK(lengths(0.0) == normal);
+    CHECK(lengths(std::nan("")) == normal);
 }
 
 TEST_CASE("a fixed cost per inference call slows the growth of the budget") {
@@ -291,6 +301,94 @@ TEST_CASE("a sentence longer than the budget is cut at clause marks, then spaces
     const auto hard = segment_text(unbroken, budget(30, 30));
     REQUIRE(hard.size() == 4);
     for (const Segment & segment : hard) CHECK(segment.text.size() <= 30);
+}
+
+TEST_CASE("a sentence a little over the budget is kept whole") {
+    // 48 characters against a budget of 40: a quarter over it is let through.
+    const std::string fits = "This one sentence is forty-eight characters now.";
+    REQUIRE(count_code_points(fits) == 48);
+    CHECK(texts(segment_text(fits + " " + fits, budget(40, 240))) == std::vector<std::string>{fits, fits});
+    // Not past what the model takes at once, though.
+    const auto capped = segment_text(fits, budget(40, 44));
+    REQUIRE(capped.size() == 2);
+    for (const Segment & segment : capped) CHECK(count_code_points(segment.text) <= 44);
+}
+
+TEST_CASE("a cut between two words is the last resort") {
+    const auto cut = [](std::string_view text, const SegmenterOptions & options) {
+        std::vector<std::pair<std::string, Break>> out;
+        for (const Segment & segment : segment_text(text, options)) out.emplace_back(segment.text, segment.ends_at);
+        return out;
+    };
+    using Parts = std::vector<std::pair<std::string, Break>>;
+    // No mark of punctuation inside the budget of 40, and the end of the sentence within twice
+    // that: it is said whole, and whoever listens waits a little longer for it.
+    const std::string plain = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda.";
+    REQUIRE(count_code_points(plain) == 64);
+    CHECK(cut(plain, budget(40, 240)) == Parts{{plain, Break::Sentence}});
+    // A comma beyond the budget and within that reach: the cut is there.
+    const std::string late_comma = "alpha beta gamma delta epsilon zeta eta theta iota, kappa lambda mu nu xi omicron pi rho sigma tau.";
+    CHECK(cut(late_comma, budget(40, 240)) ==
+          Parts{{"alpha beta gamma delta epsilon zeta eta theta iota,", Break::Clause},
+                {"kappa lambda mu nu xi omicron pi rho sigma tau.", Break::Sentence}});
+    // A comma inside the budget is still the first choice: the audio starts sooner.
+    const std::string early_comma = "alpha beta gamma delta, epsilon zeta eta theta iota kappa lambda mu nu xi.";
+    CHECK(cut(early_comma, budget(40, 240)).front() == std::pair<std::string, Break>{"alpha beta gamma delta,", Break::Clause});
+    // Nothing within reach: between two words, where the budget says.
+    std::string endless;
+    for (int i = 0; i < 30; ++i) endless += "word ";
+    endless += "end.";
+    const auto parts = cut(endless, budget(40, 240));
+    REQUIRE(parts.size() >= 2);
+    CHECK(parts.front().second == Break::Word);
+    CHECK(count_code_points(parts.front().first) <= 40);
+}
+
+TEST_CASE("an engine that does not keep up with the playback is given whole sentences") {
+    const std::string long_one =
+        "The quick brown fox jumps over the lazy dog while the small grey cat sleeps on the warm red roof of the old barn.";
+    REQUIRE(count_code_points(long_one) == 113);
+    const std::string with_comma =
+        "When the rain had stopped at last, the children ran out to the garden and did not come back until it was dark.";
+    std::string text = with_comma;
+    for (int i = 0; i < 3; ++i) text += " " + long_one;
+
+    SegmenterOptions keeps_up;
+    keeps_up.expected_rtf = 0.85;
+    SegmenterOptions slow;
+    slow.expected_rtf = 1.4;
+
+    // The engine that keeps up, but barely: budgets of some 80 characters, which these sentences
+    // do not fit, though they are within reach of them.
+    const auto ahead = segment_text(text, keeps_up);
+    // The slow one: the opening sentence is cut at its comma, to have something to play sooner,
+    // and every other is a segment of its own, whatever its length.
+    const auto behind = segment_text(text, slow);
+    REQUIRE(behind.size() == 5);
+    CHECK(behind[0].text == "When the rain had stopped at last,");
+    CHECK(behind[0].ends_at == Break::Clause);
+    CHECK(behind[1].text == "the children ran out to the garden and did not come back until it was dark.");
+    for (size_t i = 2; i < behind.size(); ++i) {
+        CHECK(behind[i].text == long_one);
+        CHECK(behind[i].ends_at == Break::Sentence);
+    }
+    for (const Segment & segment : ahead) CHECK(segment.ends_at != Break::Word);
+
+    // An opening sentence with no comma in it is not cut at all.
+    const auto no_comma = segment_text(long_one + " " + long_one, slow);
+    REQUIRE(no_comma.size() == 2);
+    CHECK(no_comma[0].text == long_one);
+
+    // What the model takes at once is still the limit: a sentence longer than that is cut at
+    // its commas, and as few times as that allows.
+    std::string endless;
+    for (int i = 0; i < 12; ++i) endless += "this part of it goes on and on, ";
+    endless += "and then it ends.";
+    const auto pieces = segment_text(long_one + " " + endless, slow);
+    REQUIRE(pieces.size() == 3);
+    CHECK(pieces[1].ends_at == Break::Clause);
+    CHECK(count_code_points(pieces[1].text) > 200);
+    for (const Segment & segment : pieces) CHECK(count_code_points(segment.text) <= 240);
 }
 
 TEST_CASE("segments cover the input in order, without loss or overlap") {

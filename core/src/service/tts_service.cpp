@@ -5,7 +5,9 @@
 #include <ctime>
 #include <future>
 #include <new>
+#include <cstdio>
 #include <tuple>
+#include <utility>
 
 #include "utts/core/audio/pcm.h"
 #include "utts/core/log.h"
@@ -372,6 +374,11 @@ TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog>
     catalog_->keep_families(engine_->families());
     catalog_->set_reference_voices(read_voice_store(config_.voices_dir, config_.shipped_voices_dir));
     if (!config_.state_dir.empty()) prepared_ = load_preparations(config_.state_dir / "prepared.json");
+    if (!config_.state_dir.empty()) {
+        // What another engine measured says nothing of this one.
+        check_ = load_check(config_.state_dir / "check.json");
+        if (check_.engine != engine_->version()) check_ = CheckReport();
+    }
     for (auto it = prepared_.begin(); it != prepared_.end();) {
         const auto model = catalog_->find_model(it->first);
         // Found with other files than the catalog names now, or by another engine, or with the
@@ -390,7 +397,7 @@ TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog>
         // And, with the service set to a graphics card, any model never tried on it.
         const std::string backend = config_.backend.empty() ? "cpu" : config_.backend;
         for (const auto & model : catalog_->models()) {
-            if (!model->installed) continue;
+            if (!model->installed || model->built_in) continue;
             const bool unknown = model->derived_voices && model->preparation.state == Preparation::State::None;
             if (unknown || (backend != "cpu" && model->preparation.asked_backend != backend)) {
                 prepare_queue_.push_back(model->id);
@@ -534,7 +541,12 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
             // Audio that the service speeds up itself plays out that much sooner.
             options.expected_rtf = it->second.rtf * (it->second.native_speed ? 1.0 : static_cast<double>(request.speed));
             options.call_overhead_chars = it->second.overhead_chars;
+        } else if (const double checked = checked_rtf_locked(model.id); checked > 0) {
+            // Not since the service started, but the check of the computer measured it.
+            options.expected_rtf = checked;
         }
+        // A check of the computer gives way to what somebody wants to hear.
+        if (check_.state == CheckReport::State::Running) check_yields_ = true;
     }
 
     std::shared_ptr<SynthesisJob> job(new SynthesisJob());
@@ -544,6 +556,7 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
     job->engine_language_ = std::move(engine_language);
     job->text_ = std::move(speakable);
     job->segments_ = text::segment_text(job->text_, options);
+    const double planned_rtf = options.expected_rtf;
     job->submitted_at_ = Clock::now();
     job->waiting_since_ = job->submitted_at_;
     job->last_read_ = job->submitted_at_;
@@ -575,6 +588,24 @@ std::shared_ptr<SynthesisJob> TtsService::submit(SynthesisRequest request) {
         // Whitespace or punctuation only. Speech APIs expect this to succeed silently.
         job->complete_empty(model.sample_rate > 0 ? model.sample_rate : 24000);
     } else {
+        if (log::level() <= log::Level::Debug) {
+            // How the text was divided, for whoever is told that the reading halts: the length
+            // of each segment and the break it ends at (sentence, clause, word).
+            std::string plan;
+            for (const text::Segment & segment : job->segments_) {
+                if (plan.size() > 400) {
+                    plan += " ...";
+                    break;
+                }
+                plan += ' ' + std::to_string(segment.cost) +
+                        (segment.ends_at == text::Break::Sentence ? 's' : segment.ends_at == text::Break::Clause ? 'c' : 'w');
+            }
+            char speed[32];
+            std::snprintf(speed, sizeof(speed), "%.2f", planned_rtf);
+            log::debug("job ", job->id_, ": ", job->segments_.size(), " segments planned for an engine that takes ", speed,
+                       " of the time its audio lasts", planned_rtf >= text::kKeepsUpRtf ? " (it does not keep up: whole sentences)" : "",
+                       ":", plan);
+        }
         wake_.notify_all();
     }
     return job;
@@ -658,6 +689,7 @@ void TtsService::queue_preparation(const std::string & model_id) {
 void TtsService::prepare_model(const std::string & model_id) {
     const auto info = catalog_->named_model(model_id);
     if (!info->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + info->id + "' is not installed");
+    if (info->built_in) return;  // the voices of the system: there is nothing to find out by trying
     if (info->preparation.state == Preparation::State::Pending || info->preparation.state == Preparation::State::Running) return;
     queue_preparation(info->id);
 }
@@ -781,15 +813,22 @@ ServiceConfig TtsService::change_settings(const SettingsChange & change, Relocat
         if (change.default_model) catalog_->set_default_model(*change.default_model);
         if (reload) {
             while (!loaded_.empty()) unload_now(loaded_.begin()->first);
+            {
+                // How fast the models were is how fast they were on what they ran on then.
+                std::lock_guard lock(mutex_);
+                measured_.clear();
+            }
             // On a graphics card the first run of a model is the slow one, and some models do not
             // run there at all: better found now than in the middle of a text.
             if (config_.auto_prepare && change.backend && config_.backend != "cpu") {
                 for (const auto & model : catalog_->models()) {
-                    if (model->installed && model->preparation.asked_backend != config_.backend) queue_preparation(model->id);
+                    if (model->installed && !model->built_in && model->preparation.asked_backend != config_.backend) {
+                        queue_preparation(model->id);
+                    }
                 }
             }
         } else if (limit > 0) {
-            while (loaded_.size() > limit && evict_least_recent({})) {}
+            while (models_in_memory() > limit && evict_least_recent({})) {}
         }
     });
     return config();
@@ -1010,7 +1049,8 @@ bool TtsService::unload_now(const std::string & model_id) {
 bool TtsService::evict_least_recent(const std::string & keep) {
     const LoadedModel * victim = nullptr;
     for (const auto & [id, model] : loaded_) {
-        if (id == keep) continue;
+        // The voices of the system hold no memory worth the name: sending them away makes no room.
+        if (id == keep || model.info->built_in) continue;
         if (!victim || model.last_used < victim->last_used) victim = &model;
     }
     if (!victim) return false;
@@ -1040,19 +1080,17 @@ TtsService::LoadedModel & TtsService::ensure_loaded(const std::shared_ptr<const 
         loaded.model = engine_->load_model(model_spec);
 
         EngineSessionSpec session_spec;
-        session_spec.backend = config_.backend.empty() ? "cpu" : config_.backend;
-        if (session_spec.backend != "cpu" && session_spec.backend != "best" && !info->backends.empty() &&
-            std::find(info->backends.begin(), info->backends.end(), session_spec.backend) == info->backends.end()) {
-            log::warn("model ", info->id, " does not list backend ", session_spec.backend, "; using cpu");
-            session_spec.backend = "cpu";
-        }
+        const std::string configured = config_.backend.empty() ? "cpu" : config_.backend;
+        const EngineTarget target = target_for(*info, configured, config_.device);
+        session_spec.backend = target.backend;
+        session_spec.device = target.device;
         // What preparing the model found: the task it speaks under, and that the backend the
         // service is set to does not run it.
         if (known && !prepared.task.empty()) session_spec.task = prepared.task;
-        if (known && prepared.asked_backend == session_spec.backend && prepared.backend == "cpu" && session_spec.backend != "cpu") {
+        if (known && prepared.asked_backend == configured && prepared.backend == "cpu") {
             session_spec.backend = "cpu";
+            session_spec.device = 0;
         }
-        session_spec.device = config_.device;
         session_spec.threads = config_.effective_threads();
         session_spec.session_options = info->session_options;
         try {
@@ -1094,9 +1132,369 @@ TtsService::LoadedModel & TtsService::ensure_loaded(const std::shared_ptr<const 
     return it->second;
 }
 
+EngineTarget TtsService::target_for(const ModelInfo & info, const std::string & backend, int device) {
+    if (backend.empty() || backend == "cpu") return {};
+    const EngineTarget target = choose_target(backend, device, engine_->devices());
+    if (target.backend != "cpu" && target.backend != "best" && !info.backends.empty() &&
+        std::find(info.backends.begin(), info.backends.end(), target.backend) == info.backends.end()) {
+        log::warn("model ", info.id, " does not list backend ", target.backend, "; using cpu");
+        return {};
+    }
+    return target;
+}
+
+std::vector<EngineDevice> TtsService::engine_devices() {
+    {
+        std::lock_guard lock(mutex_);
+        if (devices_known_) return devices_;
+    }
+    // On the inference thread, as everything else the engine is asked: a backend sets itself up
+    // the first time its devices are counted, and a session may be doing the same.
+    std::vector<EngineDevice> found;
+    run_on_worker([this, &found] { found = engine_->devices(); });
+    std::lock_guard lock(mutex_);
+    devices_ = found;
+    devices_known_ = true;
+    return found;
+}
+
+// ---- The check of the computer ----------------------------------------------------------------
+
+// How fast the check found a model with the settings as they are now, or 0: nothing is known.
+double TtsService::checked_rtf_locked(const std::string & model_id) const {
+    if (check_.state != CheckReport::State::Done || check_.model != model_id) return 0;
+    const std::string backend = config_.backend.empty() ? "cpu" : config_.backend;
+    // The settings the check was started with: what they came to was written down then.
+    if (check_.current >= 0 && backend == check_.backend && config_.device == check_.device && config_.threads == check_.threads) {
+        return check_.results[static_cast<size_t>(check_.current)].rtf();
+    }
+    CheckTarget now;
+    now.backend = backend;
+    now.device = config_.device;
+    now.threads = config_.effective_threads();
+    for (const CheckResult & result : check_.results) {
+        if (result.target.same_as(now)) return result.rtf();
+    }
+    return 0;
+}
+
+CheckReport TtsService::check_report() const {
+    std::lock_guard lock(mutex_);
+    return check_;
+}
+
+bool TtsService::cancel_check() {
+    {
+        std::lock_guard lock(mutex_);
+        if (check_.state != CheckReport::State::Running) return false;
+        check_cancel_ = true;
+    }
+    wake_.notify_all();
+    return true;
+}
+
+CheckReport TtsService::start_check(const std::string & model, const std::string & voice) {
+    const ResolvedVoice resolved = catalog_->resolve(model, voice);
+    if (!resolved.model->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + resolved.model->id + "' is not installed");
+    const auto refuse_when_busy_locked = [this] {
+        if (stopping_) throw Error(ErrorCode::Internal, "the service is shutting down");
+        if (check_.state == CheckReport::State::Running) throw Error(ErrorCode::Busy, "this computer is being checked already");
+        const bool reading = std::any_of(jobs_.begin(), jobs_.end(), [](const std::shared_ptr<SynthesisJob> & job) {
+            return job->run_state() != SynthesisJob::RunState::Done;
+        });
+        if (reading) throw Error(ErrorCode::Busy, "a text is being read: check the computer when it has ended");
+    };
+    {
+        // Before the engine is asked for its devices: that waits for the segment that is
+        // being made, and the answer here does not need it.
+        std::lock_guard lock(mutex_);
+        refuse_when_busy_locked();
+    }
+    const std::vector<EngineDevice> devices = engine_devices();
+
+    CheckReport report;
+    {
+        std::lock_guard lock(mutex_);
+        refuse_when_busy_locked();
+
+        // The processor first, with the threads the settings come to and with half of them:
+        // where some cores are slower than others, or two threads share one, fewer can be more.
+        std::vector<CheckTarget> targets;
+        CheckTarget processor;
+        processor.threads = config_.effective_threads();
+        targets.push_back(processor);
+        // The voices of the system are the system's business: they are measured as they are,
+        // and no setting of this service makes them faster or slower.
+        const bool settings_matter = !resolved.model->built_in;
+        if (settings_matter && processor.threads >= 4) {
+            processor.threads /= 2;
+            targets.push_back(processor);
+        }
+        for (const EngineDevice & device : devices) {
+            if (!settings_matter) break;
+            CheckTarget card;
+            card.backend = device.backend;
+            card.device = device.index;
+            card.threads = config_.effective_threads();
+            card.name = device.name;
+            card.kind = device.kind;
+            targets.push_back(card);
+        }
+        // What the settings come to now. An engine that lists no devices may still have the one
+        // the settings name.
+        const std::string backend = config_.backend.empty() ? "cpu" : config_.backend;
+        const EngineTarget chosen = choose_target(backend, config_.device, devices);
+        CheckTarget current;
+        current.backend = chosen.backend;
+        current.device = chosen.device;
+        current.threads = config_.effective_threads();
+        report.current = -1;
+        for (size_t i = 0; i < targets.size(); ++i) {
+            if (targets[i].same_as(current)) report.current = static_cast<int>(i);
+        }
+        if (!settings_matter) {
+            report.current = 0;
+        } else if (report.current < 0 && chosen.backend != "best") {
+            report.current = static_cast<int>(targets.size());
+            targets.push_back(current);
+        }
+
+        report.state = CheckReport::State::Running;
+        report.model = resolved.model->id;
+        report.voice = resolved.voice.id;
+        report.engine = engine_->version();
+        report.program = UTTS_VERSION_STRING;
+        report.backend = backend;
+        report.device = config_.device;
+        report.threads = config_.threads;
+        report.steps = targets.size();
+        report.running = targets.front();
+        check_ = report;
+        check_targets_ = std::move(targets);
+        check_waiting_ = true;
+        check_cancel_ = false;
+        check_yields_ = false;
+    }
+    wake_.notify_all();
+    return report;
+}
+
+CheckResult TtsService::measure_here(const std::string & model, const std::string & voice) {
+    const ResolvedVoice resolved = catalog_->resolve(model, voice);
+    if (!resolved.model->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + resolved.model->id + "' is not installed");
+    CheckResult result;
+    run_on_worker([&] { result = measure_now(resolved.model, resolved.voice); });
+    return result;
+}
+
+CheckResult TtsService::measure_now(const std::shared_ptr<const ModelInfo> & info, const VoiceInfo & voice) {
+    CheckResult result;
+    result.target.backend = config_.backend.empty() ? "cpu" : config_.backend;
+    result.target.device = std::max(config_.device, 0);
+    result.target.threads = config_.effective_threads();
+    try {
+        // A copy that is in memory says nothing of how long the model takes to load.
+        unload_now(info->id);
+        double load_ms = 0;
+        LoadedModel & model = ensure_loaded(info, load_ms);
+        result.load_ms = load_ms;
+        result.backend = model.backend;
+
+        EngineRequest request;
+        request.voice = voice.engine_voice();
+        request.options = info->request_options;
+        // As a request is given its language: none for a model whose catalog entry names none.
+        if (std::any_of(info->voices.begin(), info->voices.end(), [](const VoiceInfo & other) { return !other.engine_language.empty(); })) {
+            request.language = voice.engine_language;
+        }
+        if (!voice.reference_audio.empty()) {
+            request.voice_audio = recording(voice.reference_audio);
+            if (!voice.reference_text.empty() && !info->reference_text.empty()) request.options["reference_text"] = voice.reference_text;
+        }
+        const auto say = [&](const std::string & text, double & synth_ms, double & audio_ms) {
+            request.text = text;
+            const auto started = Clock::now();
+            const EngineAudio audio = model.session->synthesize(request);
+            synth_ms = ms_between(started, Clock::now());
+            if (audio.sample_rate <= 0 || audio.channels <= 0 || audio.samples.empty()) {
+                throw Error(ErrorCode::EngineError, "the engine returned no audio");
+            }
+            audio_ms = audio::frames_to_ms(audio.samples.size() / static_cast<size_t>(audio.channels), audio.sample_rate);
+        };
+        // A sentence in the language of the voice. The first time is the slow one, most of all
+        // on a graphics card: it is what somebody waits for after the model has left the memory.
+        const std::string sentence = sentence_for(voice.language);
+        say(sentence, result.first_synth_ms, result.first_audio_ms);
+        // And then what reading a text is like: as much as a segment of this model holds, three
+        // sentences at the most.
+        size_t limit = info->max_chunk_chars > 0 ? static_cast<size_t>(info->max_chunk_chars) : 240;
+        if (const auto it = info->max_chunk_chars_by_language.find(voice.engine_language);
+            it != info->max_chunk_chars_by_language.end() && it->second > 0) {
+            limit = static_cast<size_t>(it->second);
+        }
+        std::string longer = sentence;
+        for (int i = 0; i < 2; ++i) {
+            if (text::count_code_points(longer) + 1 + text::count_code_points(sentence) > limit) break;
+            longer += ' ' + sentence;
+        }
+        say(longer, result.synth_ms, result.audio_ms);
+        model.last_used = Clock::now();
+        result.memory_mb = static_cast<double>(platform::process_memory().peak_resident_bytes) / (1024.0 * 1024.0);
+    } catch (const Error & e) {
+        result.error = e.what();
+    } catch (const std::bad_alloc &) {
+        result.error = "out of memory";
+    } catch (const std::exception & e) {
+        result.error = e.what();
+    }
+    publish_loaded();
+    return result;
+}
+
+void TtsService::check_now() {
+    std::vector<CheckTarget> targets;
+    std::string model_id, voice_id;
+    std::function<MeasureOutcome(const MeasureJob &)> elsewhere;
+    std::filesystem::path file;
+    {
+        std::lock_guard lock(mutex_);
+        if (check_.state != CheckReport::State::Running) return;
+        targets = check_targets_;
+        model_id = check_.model;
+        voice_id = check_.voice;
+        elsewhere = config_.measure_elsewhere;
+        if (!config_.state_dir.empty()) file = config_.state_dir / "check.json";
+    }
+    // Stopped by whoever asked for it, by the service going down, or by a text to read.
+    const auto reading_locked = [this] {
+        return std::any_of(jobs_.begin(), jobs_.end(), [](const std::shared_ptr<SynthesisJob> & job) {
+            return job->run_state() != SynthesisJob::RunState::Done;
+        });
+    };
+    const auto cancelled = [this, &reading_locked] {
+        std::lock_guard lock(mutex_);
+        return stopping_ || check_cancel_ || check_yields_ || reading_locked();
+    };
+    const auto end = [&](CheckReport::State state, const std::string & why) {
+        CheckReport ended;
+        {
+            std::lock_guard lock(mutex_);
+            check_.state = state;
+            check_.error = why;
+            check_.running = CheckTarget();
+            check_.best = fastest(check_.results);
+            check_.at = utc_now();
+            ended = check_;
+        }
+        if (state != CheckReport::State::Done) return;
+        try {
+            save_check(file, ended);
+        } catch (const Error & e) {
+            log::warn("what the check of the computer found is not kept: ", e.what());
+        }
+    };
+
+    std::shared_ptr<const ModelInfo> info;
+    VoiceInfo voice;
+    try {
+        const ResolvedVoice resolved = catalog_->resolve(model_id, voice_id);
+        info = resolved.model;
+        voice = resolved.voice;
+        if (!info->installed) throw Error(ErrorCode::ModelNotInstalled, "model '" + info->id + "' is not installed");
+    } catch (const Error & e) {
+        end(CheckReport::State::Failed, e.what());
+        return;
+    }
+    log::info("checking this computer with model ", info->id, ": ", targets.size(), " ways to run it");
+
+    for (const CheckTarget & target : targets) {
+        if (cancelled()) break;
+        {
+            std::lock_guard lock(mutex_);
+            check_.running = target;
+        }
+        // The other process needs the memory this one holds for its models, and the card.
+        while (!loaded_.empty()) unload_now(loaded_.begin()->first);
+        platform::trim_process_memory();
+
+        CheckResult result;
+        if (elsewhere) {
+            MeasureJob job;
+            job.model = info->id;
+            job.voice = voice.id;
+            job.target = target;
+            job.model_dirs = catalog_->model_roots();
+            job.cancelled = cancelled;
+            const MeasureOutcome outcome = elsewhere(job);
+            if (cancelled()) break;
+            if (outcome.ended) {
+                result = outcome.found;
+            } else {
+                result.error = "the engine did not get through it: " + outcome.problem;
+            }
+        } else {
+            // In this process: the settings are the target's for as long as it takes. The
+            // worker is the one that writes them, and it is here.
+            std::string backend;
+            int device = 0, threads = 0;
+            {
+                std::lock_guard lock(mutex_);
+                backend = std::exchange(config_.backend, target.backend);
+                device = std::exchange(config_.device, target.device);
+                threads = std::exchange(config_.threads, target.threads);
+            }
+            result = measure_now(info, voice);
+            unload_now(info->id);
+            std::lock_guard lock(mutex_);
+            config_.backend = backend;
+            config_.device = device;
+            config_.threads = threads;
+        }
+        result.target = target;
+        // The service does not leave somebody without speech because a card failed, and here
+        // that kindness would pass the processor's figures off as the card's.
+        if (result.error.empty() && !target.on_processor() && result.backend != target.backend) {
+            result.error = "the model does not run on it: the engine used " +
+                           std::string(result.backend == "cpu" || result.backend.empty() ? "the processor" : result.backend.c_str()) + " instead";
+        }
+        if (result.ok()) {
+            log::info("check: ", target.on_processor() ? "the processor, " + std::to_string(target.threads) + " threads" : target.backend + " " + std::to_string(target.device) + " " + target.name,
+                      ": ", static_cast<long long>(result.synth_ms), " ms for ", static_cast<long long>(result.audio_ms), " ms of speech");
+        } else {
+            log::info("check: ", target.on_processor() ? "the processor" : target.backend + " " + std::to_string(target.device), ": ", result.error);
+        }
+        std::lock_guard lock(mutex_);
+        check_.results.push_back(std::move(result));
+    }
+    platform::trim_process_memory();
+
+    bool stopped = false, by_reading = false;
+    {
+        std::lock_guard lock(mutex_);
+        stopped = check_.results.size() < targets.size();
+        by_reading = !check_cancel_ && (check_yields_ || reading_locked());
+        check_cancel_ = false;
+        check_yields_ = false;
+    }
+    if (stopped) {
+        end(CheckReport::State::Cancelled, by_reading ? "a text was read while the computer was being checked" : "it was stopped");
+    } else {
+        end(CheckReport::State::Done, {});
+    }
+}
+
+// The models that count for the limit of models in memory: the voices of the system are not
+// among them, and no model leaves the memory for them to speak.
+size_t TtsService::models_in_memory() const {
+    size_t count = 0;
+    for (const auto & [id, model] : loaded_) count += model.info->built_in ? 0 : 1;
+    return count;
+}
+
 void TtsService::make_room(const ModelInfo & info) {
+    if (info.built_in) return;
     if (config_.max_loaded_models > 0) {
-        while (loaded_.size() >= static_cast<size_t>(config_.max_loaded_models)) {
+        while (models_in_memory() >= static_cast<size_t>(config_.max_loaded_models)) {
             if (!evict_least_recent(info.id)) break;
         }
     }
@@ -1285,13 +1683,10 @@ Preparation TtsService::probe(const std::shared_ptr<const ModelInfo> & info) {
         device = config_.device;
         threads = config_.effective_threads();
     }
-    std::vector<std::string> backends{configured};
-    if (configured != "cpu" && configured != "best" && !info->backends.empty() &&
-        std::find(info->backends.begin(), info->backends.end(), configured) == info->backends.end()) {
-        backends = {"cpu"};
-    } else if (configured != "cpu") {
-        backends.push_back("cpu");
-    }
+    const EngineTarget target = target_for(*info, configured, device);
+    device = target.device;
+    std::vector<std::string> backends{target.backend};
+    if (target.backend != "cpu") backends.push_back("cpu");
 
     // The language it is asked to speak, and the voice of the catalog when the entry lists them.
     const VoiceInfo * listed = info->derived_voices ? nullptr : info->find_voice(info->default_voice);
@@ -1624,6 +2019,20 @@ void TtsService::run_segment(const std::shared_ptr<SynthesisJob> & job) {
 }
 
 void TtsService::worker_loop() {
+    {
+        // What the engine can run on, asked before there is anything to read: whoever opens the
+        // settings in the middle of a text would otherwise wait for the segment that is being
+        // made. The backends were set up when the engine was, so this is a list being read.
+        std::vector<EngineDevice> found;
+        try {
+            found = engine_->devices();
+        } catch (const std::exception & e) {
+            log::warn("the devices of the engine could not be listed: ", e.what());
+        }
+        std::lock_guard known(mutex_);
+        devices_ = std::move(found);
+        devices_known_ = true;
+    }
     std::unique_lock lock(mutex_);
     for (;;) {
         // Model management requests run between segments, never during one.
@@ -1649,6 +2058,13 @@ void TtsService::worker_loop() {
             const bool reading = std::any_of(jobs_.begin(), jobs_.end(), [](const std::shared_ptr<SynthesisJob> & waiting) {
                 return waiting->run_state() != SynthesisJob::RunState::Done;
             });
+            if (check_waiting_ && !reading) {
+                check_waiting_ = false;
+                lock.unlock();
+                check_now();
+                lock.lock();
+                continue;
+            }
             if (!prepare_queue_.empty() && !reading) {
                 const std::string id = std::move(prepare_queue_.front());
                 prepare_queue_.pop_front();

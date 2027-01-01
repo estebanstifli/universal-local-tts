@@ -1,7 +1,11 @@
 #include "utts/api/api.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <set>
@@ -139,6 +143,9 @@ json Api::call(const std::string & method, const json & params) {
     if (method == "remove") return remove(string_field(args, "model"));
     if (method == "prepare") return prepare(string_field(args, "model"));
     if (method == "recordings") return recordings();
+    if (method == "check") return check(string_field(args, "model"), string_field(args, "voice"));
+    if (method == "check_status") return check_status();
+    if (method == "cancel_check") return cancel_check();
     if (method == "config") return config();
     if (method == "set_config") return set_config(args);
     throw Error(ErrorCode::NotFound, "unknown method '" + method + "'");
@@ -231,6 +238,8 @@ json Api::models() {
             // How far along audio.cpp says the family is, for the models nobody here has tried.
             {"status", model->status},
             {"installed", model->installed},
+            // The voices the system brings: always there, nothing to download or to remove.
+            {"built_in", model->built_in},
             {"preparation", preparation_json(model->preparation)},
             {"loaded", loaded.count(model->id) > 0},
             {"default", model->id == default_model},
@@ -313,8 +322,22 @@ json Api::languages() {
 
 json Api::devices() {
     const ServiceConfig & config = service_.config();
-    // audio.cpp has no device enumeration. What can be reported truthfully: the backend the engine
-    // library was compiled with, the GPUs the operating system sees, and what is in use.
+    // Three things that are not the same: the backends the engine library was built with, the
+    // devices it finds for them on this computer, numbered as `device` counts them, and the
+    // GPUs the operating system sees, which come in an order of their own.
+    const std::vector<EngineDevice> found = service_.engine_devices();
+    json engine_devices = json::array();
+    for (const EngineDevice & device : found) {
+        engine_devices.push_back({{"backend", device.backend},
+                                  {"index", device.index},
+                                  {"name", device.name},
+                                  {"kind", device.kind},
+                                  {"memory_mb", mib(device.memory_bytes)}});
+    }
+    // What a model is loaded on with the settings as they are, when its catalog entry and what
+    // preparing it found have nothing against it. "best" stays "best" where the engine lists
+    // no devices and settles it by itself.
+    const EngineTarget target = choose_target(config.backend, config.device, found);
     json gpus = json::array();
     for (const platform::GpuInfo & gpu : platform::enumerate_gpus()) {
         if (gpu.software) continue;
@@ -331,9 +354,11 @@ json Api::devices() {
         {"engine", {{"name", service_.engine().name()},
                     {"version", service_.engine().version()},
                     {"backends", engine_backends()},
+                    {"devices", engine_devices},
                     {"families", service_.engine().families()},
                     {"build", engine_build_.is_object() ? engine_build_ : json::object()}}},
         {"configured", {{"backend", config.backend}, {"device", config.device}, {"threads", config.effective_threads()}}},
+        {"target", {{"backend", target.backend}, {"device", target.device}}},
         {"cpu", {{"physical_cores", platform::physical_core_count()}}},
         {"gpus", gpus},
         {"in_use", in_use},
@@ -428,6 +453,243 @@ json Api::prepare(const std::string & model) {
     const std::string id = service_.catalog().named_model(model)->id;
     service_.prepare_model(id);
     return {{"model", id}, {"preparation", preparation_json(service_.catalog().find_model(id)->preparation)}};
+}
+
+namespace {
+
+// "the processor, 8 threads", "NVIDIA GeForce RTX 3050 Laptop GPU (vulkan 1)".
+std::string target_label(const CheckTarget & target) {
+    if (target.on_processor()) return "the processor, " + std::to_string(target.threads) + (target.threads == 1 ? " thread" : " threads");
+    const std::string where = target.backend + " " + std::to_string(target.device);
+    return target.name.empty() ? where : target.name + " (" + where + ")";
+}
+
+std::string decimal(double value, int places = 1) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.*f", places, value);
+    return text;
+}
+
+std::string seconds(double ms) { return decimal(ms / 1000.0) + " s"; }
+
+std::string gigabytes(uint64_t bytes) {
+    const double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+    return gb >= 10 ? decimal(gb, 0) + " GB" : decimal(gb) + " GB";
+}
+
+// How fast a model is, the way somebody would say it.
+std::string speed_in_words(const CheckResult & result) {
+    const double rtf = result.rtf();
+    if (rtf <= 0) return {};
+    if (rtf < 1) return decimal(1.0 / rtf) + " times as fast as it is heard";
+    return "takes " + decimal(rtf) + " times as long as it is heard";
+}
+
+// "fast": the audio is ready long before it is needed. "keeps_up": it is ready in time.
+// "slow": it is not, and whoever listens waits between sentences.
+// An error of the engine may name the file it could not open, and the folder of that file may
+// carry the name of whoever uses the computer. The report is made to be passed on: the folders
+// this program knows of, and the user's own, are taken out of it.
+std::string without_folders(std::string text, const ServiceConfig & config) {
+    std::vector<std::pair<std::string, std::string>> folders;  // the folder, and what is put in its place
+    const auto add = [&](const std::filesystem::path & path, const char * name) {
+        if (path.empty()) return;
+        std::string folder = platform::utf8_from_path(path);
+        while (folder.size() > 1 && (folder.back() == '/' || folder.back() == '\\')) folder.pop_back();
+        if (folder.size() < 4) return;  // "/" or "C:\": not a folder to look for in a text
+        folders.emplace_back(std::move(folder), name);
+    };
+    for (const auto & dir : config.model_dirs) add(dir, "<models>");
+    add(config.voices_dir, "<voices>");
+    add(config.state_dir, "<data>");
+    add(platform::user_data_dir(), "<data>");
+#ifdef _WIN32
+    if (const wchar_t * home = _wgetenv(L"USERPROFILE"); home && *home) add(std::filesystem::path(home), "<home>");
+#else
+    if (const char * home = std::getenv("HOME"); home && *home) add(platform::path_from_utf8(home), "<home>");
+#endif
+    // The longest first: a folder inside another goes before the one it is in.
+    std::sort(folders.begin(), folders.end(), [](const auto & a, const auto & b) { return a.first.size() > b.first.size(); });
+    // Written with either slash and in any case, as a library may spell what it was given.
+    const auto same = [](char a, char b) {
+        const auto plain = [](char c) { return c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+        return plain(a) == plain(b);
+    };
+    for (const auto & [folder, name] : folders) {
+        size_t at = 0;
+        while (at + folder.size() <= text.size()) {
+            if (std::equal(folder.begin(), folder.end(), text.begin() + static_cast<std::ptrdiff_t>(at), same)) {
+                text.replace(at, folder.size(), name);
+                at += name.size();
+            } else {
+                ++at;
+            }
+        }
+    }
+    return text;
+}
+
+const char * verdict_of(double rtf) {
+    return rtf <= 0 ? "" : rtf < 0.5 ? "fast" : rtf < text::kKeepsUpRtf ? "keeps_up" : "slow";
+}
+
+}  // namespace
+
+json Api::check_json(const CheckReport & report) {
+    json result = {{"state", to_string(report.state)}, {"steps", report.steps}};
+    if (report.state == CheckReport::State::None) return result;
+    const ServiceConfig config = service_.config();
+    result["model"] = report.model;
+    result["voice"] = report.voice;
+    if (!report.error.empty()) result["error"] = report.error;
+    if (!report.at.empty()) result["at"] = report.at;
+    const int count = static_cast<int>(report.results.size());
+    const int best = report.best >= 0 && report.best < count ? report.best : -1;
+    const int current = report.current >= 0 && report.current < count ? report.current : -1;
+
+    json results = json::array();
+    for (int i = 0; i < count; ++i) {
+        const CheckResult & found = report.results[static_cast<size_t>(i)];
+        json node = {{"backend", found.target.backend},
+                     {"device", found.target.device},
+                     {"threads", found.target.threads},
+                     {"name", found.target.name},
+                     {"kind", found.target.kind},
+                     {"label", target_label(found.target)},
+                     {"ok", found.ok()},
+                     {"current", i == current},
+                     {"fastest", i == best}};
+        if (found.ok()) {
+            node["load_ms"] = round1(found.load_ms);
+            node["first_sentence_ms"] = round1(found.first_synth_ms);
+            node["first_sentence_audio_ms"] = round1(found.first_audio_ms);
+            node["synth_ms"] = round1(found.synth_ms);
+            node["audio_ms"] = round1(found.audio_ms);
+            node["rtf"] = std::round(found.rtf() * 1000.0) / 1000.0;
+            node["memory_mb"] = round1(found.memory_mb);
+            node["verdict"] = verdict_of(found.rtf());
+        } else {
+            node["error"] = found.error.empty() ? "it did not speak" : found.error;
+        }
+        results.push_back(std::move(node));
+    }
+    result["results"] = std::move(results);
+    if (report.state == CheckReport::State::Running) {
+        result["step"] = std::min<size_t>(report.results.size() + 1, report.steps);
+        result["running"] = {{"backend", report.running.backend},
+                             {"device", report.running.device},
+                             {"threads", report.running.threads},
+                             {"name", report.running.name},
+                             {"label", target_label(report.running)}};
+        return result;
+    }
+    if (report.state != CheckReport::State::Done) return result;
+
+    const std::vector<EngineDevice> devices = service_.engine_devices();
+    // What the settings come to now, which is not what they came to when the check was made
+    // once somebody has changed them.
+    const EngineTarget chosen = choose_target(config.backend, config.device, devices);
+    CheckTarget now;
+    now.backend = chosen.backend;
+    now.device = chosen.device;
+    now.threads = config.effective_threads();
+    ServiceConfig automatic = config;
+    automatic.threads = 0;
+    if (best >= 0) {
+        const CheckResult & fastest_one = report.results[static_cast<size_t>(best)];
+        result["fastest"] = best;
+        result["verdict"] = verdict_of(fastest_one.rtf());
+        // What to give `set_config` for the service to use it. The number of threads is left to
+        // the service when what was measured is what it would choose anyway.
+        // The voices of the system were measured as they are: no setting changes them, and
+        // nothing is recommended for them.
+        const auto checked = service_.catalog().find_model(report.model);
+        if (checked && checked->built_in) {
+            result["in_use"] = true;
+        } else {
+            result["recommended"] = {{"backend", fastest_one.target.backend},
+                                     {"device", fastest_one.target.on_processor() ? config.device : fastest_one.target.device},
+                                     {"threads", fastest_one.target.threads == automatic.effective_threads() ? 0 : fastest_one.target.threads}};
+            result["in_use"] = fastest_one.target.same_as(now) ||
+                               (fastest_one.target.on_processor() && now.on_processor() && fastest_one.target.threads == now.threads);
+        }
+    }
+
+    // The report: what somebody pastes where they ask for help. The parts of the computer and
+    // the figures; no name of a person, no folder.
+    const platform::SystemInfo system = platform::system_info();
+    const platform::MemoryInfo memory = platform::system_memory();
+    std::string text = "Universal Local TTS " UTTS_VERSION_STRING ": check of this computer, " + report.at + "\n\n";
+    text += "- System: " + (system.system.empty() ? std::string("not known") : system.system) + "\n";
+    text += "- Processor: " + (system.processor.empty() ? std::string("not known") : system.processor) + ", " +
+            std::to_string(platform::physical_core_count()) + " cores";
+    if (system.logical_processors > 0) text += ", " + std::to_string(system.logical_processors) + " threads";
+    text += "\n";
+    if (memory.total_bytes > 0) text += "- Memory: " + gigabytes(memory.total_bytes) + ", " + gigabytes(memory.available_bytes) + " free\n";
+    if (system.on_battery >= 0) text += std::string("- Power: ") + (system.on_battery ? "on its battery" : "plugged in") + "\n";
+    std::string cards;
+    for (const platform::GpuInfo & gpu : platform::enumerate_gpus()) {
+        if (gpu.software) continue;
+        cards += (cards.empty() ? "" : "; ") + gpu.name;
+        if (gpu.dedicated_memory_bytes > 0) cards += " (" + gigabytes(gpu.dedicated_memory_bytes) + ")";
+    }
+    if (!cards.empty()) text += "- Graphics, as the system lists them: " + cards + "\n";
+    std::string built;
+    for (const json & backend : engine_backends()) built += (built.empty() ? "" : ", ") + backend.get<std::string>();
+    text += "- Speech engine: " + service_.engine().name() + " " + report.engine + ", built for " + built + "\n";
+    std::string seen;
+    for (const EngineDevice & device : devices) {
+        seen += (seen.empty() ? "" : "; ") + device.backend + " " + std::to_string(device.index) + ": " + device.name;
+        if (device.kind == "igpu") seen += ", shares the memory of the computer";
+        else if (device.memory_bytes > 0) seen += ", " + gigabytes(device.memory_bytes);
+    }
+    text += "- Graphics, as the engine lists them: " + (seen.empty() ? std::string("none") : seen) + "\n";
+    text += "- Settings when it was checked: backend " + report.backend + ", device " +
+            (report.device < 0 ? std::string("automatic") : std::to_string(report.device)) + ", threads " +
+            (report.threads <= 0 ? std::string("automatic") : std::to_string(report.threads)) + "\n";
+    text += "- Model: " + report.model + ", voice " + report.voice + "\n\n";
+    text += "| Runs on | Loads in | First sentence | Then | Memory |\n|---|---|---|---|---|\n";
+    for (int i = 0; i < count; ++i) {
+        const CheckResult & found = report.results[static_cast<size_t>(i)];
+        std::string row = "| " + target_label(found.target);
+        if (found.target.kind == "igpu") row += ", shares memory";
+        if (i == current) row += " - as set";
+        if (i == best) row += " - fastest";
+        if (found.ok()) {
+            row += " | " + seconds(found.load_ms) + " | " + seconds(found.first_synth_ms) + " for " + seconds(found.first_audio_ms) + " of speech | " +
+                   speed_in_words(found) + " | " + decimal(found.memory_mb, 0) + " MB |";
+        } else {
+            row += " | did not speak: " + (found.error.empty() ? std::string("no audio") : found.error) + " | | | |";
+        }
+        text += row + "\n";
+    }
+    text += "\n";
+    if (best < 0) {
+        text += "The model spoke on none of them.\n";
+    } else {
+        const CheckResult & fastest_one = report.results[static_cast<size_t>(best)];
+        text += "Fastest: " + target_label(fastest_one.target) + ", " + speed_in_words(fastest_one) + ".";
+        const std::string verdict = verdict_of(fastest_one.rtf());
+        if (verdict == "slow") {
+            text += " That is not fast enough to read without pauses: with this model there are waits between the sentences.";
+        } else if (verdict == "keeps_up") {
+            text += " That is enough to read without pauses, with little to spare.";
+        }
+        text += "\n";
+    }
+    result["report"] = without_folders(std::move(text), config);
+    return result;
+}
+
+json Api::check(const std::string & model, const std::string & voice) { return check_json(service_.start_check(model, voice)); }
+
+json Api::check_status() { return check_json(service_.check_report()); }
+
+json Api::cancel_check() {
+    const bool stopped = service_.cancel_check();
+    json result = check_json(service_.check_report());
+    result["cancelled"] = stopped;
+    return result;
 }
 
 json Api::recordings() {

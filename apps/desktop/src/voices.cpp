@@ -47,7 +47,9 @@ void VoiceCatalog::refresh() {
             client.call("refresh");
             model_missing = true;
             for (const sdk::Model & model : client.models()) {
-                if (model.installed) model_missing = false;
+                // The voices of the system are always there, and are not what the reader is for:
+                // without a model of its own it still says how to get one.
+                if (model.installed && model.family != "system_voices") model_missing = false;
                 if (model.is_default) {
                     missing.name = QString::fromStdString(model.name);
                     missing.license = QString::fromStdString(model.license);

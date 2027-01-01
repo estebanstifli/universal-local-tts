@@ -34,6 +34,8 @@ QString exec_line() {
 
 QString autostartCommand() { return exec_line(); }
 
+QString uninstallerPath(const QString &) { return QString(); }
+
 bool autostartEnabled(const QString & entry) {
     QFile file(entry_path(entry));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;

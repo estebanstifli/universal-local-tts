@@ -62,6 +62,7 @@ QString ModelsDialog::stateText(const ModelEntry & model) {
     if (model.download == QLatin1String("queued")) return tr("Waiting to download");
     if (model.download == QLatin1String("downloading")) return tr("Downloading, %1 %").arg(percent_of(model));
     if (model.download == QLatin1String("verifying")) return tr("Checking the download");
+    if (model.built_in) return model.loaded ? tr("Part of the system, in use") : tr("Part of the system");
     if (model.preparing()) return tr("Installed, being tried");
     if (model.unusable()) return tr("Installed, does not work here");
     if (model.installed) return model.loaded ? tr("Installed, in use") : tr("Installed");
@@ -344,13 +345,13 @@ void ModelsDialog::showSelected() {
     QStringList lines;
     if (!model->description.isEmpty()) lines << model->description << QString();
     lines << tr("State: %1").arg(stateText(*model));
-    lines << tr("Size: %1").arg(dataSize(model->bytes));
+    if (!model->built_in) lines << tr("Size: %1").arg(dataSize(model->bytes));
     lines << tr("Voices: %1").arg(model->voices);
     // Before the download, when it helps to choose; afterwards the lines below say what was found.
     if (model->clones && !model->installed) lines << tr("Speaks with a recorded voice: yes (it copies the voice of a recording)");
     if (!languages.isEmpty()) lines << tr("Languages: %1").arg(languages.join(tr(", ")));
     lines << tr("License: %1").arg(model->license.isEmpty() ? tr("not stated") : model->license);
-    lines << commercialUse(*model);
+    if (!model->built_in) lines << commercialUse(*model);
     if (!model->license_notes.isEmpty()) lines << model->license_notes;
     if (!model->license_url.isEmpty()) lines << tr("About the model and its license: %1").arg(model->license_url);
     if (!model->source.isEmpty()) lines << tr("Downloaded from: %1").arg(model->source);
@@ -401,8 +402,8 @@ void ModelsDialog::showSelected() {
     download_->setEnabled(!moving && !model->installed && !downloading && !model->source.isEmpty());
     download_->setText(has_leftovers(*model) ? tr("Continue the &download...") : tr("&Download..."));
     cancel_->setEnabled(downloading);
-    remove_->setEnabled(!moving && !downloading && (model->installed || has_leftovers(*model)));
-    prepare_->setEnabled(!moving && model->installed && !model->preparing());
+    remove_->setEnabled(!moving && !downloading && !model->built_in && (model->installed || has_leftovers(*model)));
+    prepare_->setEnabled(!moving && model->installed && !model->built_in && !model->preparing());
 }
 
 void ModelsDialog::askFolder() {
@@ -416,7 +417,7 @@ void ModelsDialog::askFolder() {
     QStringList names;
     quint64 bytes = 0;
     for (const ModelEntry & model : store_.models()) {
-        if (!model.installed) continue;
+        if (!model.installed || model.built_in) continue;  // the voices of the system are in no folder
         names << model.name;
         bytes += model.bytes;
     }

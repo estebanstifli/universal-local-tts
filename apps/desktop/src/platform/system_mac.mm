@@ -52,6 +52,8 @@ QString autostartCommand() {
     return QStringLiteral("\"") + QCoreApplication::applicationFilePath() + QStringLiteral("\" --minimized");
 }
 
+QString uninstallerPath(const QString &) { return QString(); }
+
 bool autostartEnabled(const QString & entry) {
     @autoreleasepool {
         NSDictionary * const agent = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:entry_path(entry).toNSString()] error:nil];

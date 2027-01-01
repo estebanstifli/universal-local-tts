@@ -222,6 +222,7 @@ void ModelDownloader::on_installed(std::function<void(const std::string &)> call
 
 DownloadStatus ModelDownloader::start(const std::string & name) {
     const std::shared_ptr<const ModelInfo> model = catalog_->named_model(name);
+    if (model->built_in) throw Error(ErrorCode::Unsupported, "'" + model->id + "' is part of the system: there is nothing to download");
     if (model->repo.empty() || model->revision.empty() || model->files.empty()) {
         throw Error(ErrorCode::InvalidArgument, "the catalog does not say where to download '" + model->id + "' from");
     }
@@ -299,6 +300,7 @@ std::vector<DownloadStatus> ModelDownloader::list() const {
 
 uint64_t ModelDownloader::remove(const std::string & name) {
     const std::shared_ptr<const ModelInfo> model = catalog_->named_model(name);
+    if (model->built_in) throw Error(ErrorCode::Unsupported, "'" + model->id + "' is part of the system: it is not removed from here");
     const std::filesystem::path root = install_root();
     {
         std::lock_guard lock(mutex_);

@@ -56,9 +56,11 @@ struct FakeEngineState {
     size_t lead_silence_frames = 0; // silence before and after the tone, as real models produce
     size_t tail_silence_frames = 0;
     std::map<std::string, FakeFamily> families;  // by family name
+    std::vector<EngineDevice> devices;           // what the engine says it can run on
 
     // Observations.
     std::vector<std::string> session_tasks;      // the task of each session made, in order
+    std::vector<EngineSessionSpec> sessions;     // and all it was made with
     std::vector<std::string> loaded_files;       // the name of the file each load was given
 
     std::vector<EngineRequest> calls;
@@ -220,6 +222,7 @@ public:
         {
             std::lock_guard lock(state_->mutex);
             state_->session_tasks.push_back(spec.task);
+            state_->sessions.push_back(spec);
         }
         return std::make_unique<FakeSession>(state_, spec.backend, family_);
     }
@@ -241,6 +244,10 @@ public:
     std::string name() const override { return "fake"; }
     std::string version() const override { return "0"; }
     std::vector<std::string> families() const override { return {"fake_tts"}; }
+    std::vector<EngineDevice> devices() const override {
+        std::lock_guard lock(state_->mutex);
+        return state_->devices;
+    }
     std::unique_ptr<IEngineModel> load_model(const EngineModelSpec & spec) override {
         std::chrono::milliseconds delay{0};
         {

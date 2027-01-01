@@ -187,6 +187,21 @@ public:
     // many there are.
     size_t refresh_voices();
 
+    // Checking the computer (see check.h): a model, the default one when none is named, is
+    // measured on the processor and on every card the engine has. This queues it and returns
+    // how it stands; it is done on the inference thread when nothing is being read, and gives
+    // way to a text that is asked for meanwhile. Throws Error(NotFound), Error(ModelNotInstalled)
+    // and, while a check runs or a text is being read, Error(Busy).
+    CheckReport start_check(const std::string & model = {}, const std::string & voice = {});
+    // How the check stands, or what the last one found.
+    CheckReport check_report() const;
+    // Stops the check that runs. False when none does.
+    bool cancel_check();
+    // Measures a model with the settings as they are, now and in this process: what the process
+    // that ServiceConfig::measure_elsewhere starts is for. The engine may stop the program in
+    // here.
+    CheckResult measure_here(const std::string & model, const std::string & voice = {});
+
     std::vector<LoadedModelStatus> loaded_models() const;
     ServiceMetrics metrics();
 
@@ -202,6 +217,9 @@ public:
     // Error(Busy) while anything is being read or downloaded.
     ServiceConfig change_settings(const SettingsChange & change, Relocation * relocation = nullptr);
     IEngine & engine() noexcept { return *engine_; }
+    // What the engine can run on besides the processor (IEngine::devices). Asked of the engine
+    // once, between two segments when something is being read, and kept.
+    std::vector<EngineDevice> engine_devices();
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -229,12 +247,19 @@ private:
     bool model_has_jobs_locked(const std::string & model_id) const;
     void run_segment(const std::shared_ptr<SynthesisJob> & job);
     LoadedModel & ensure_loaded(const std::shared_ptr<const ModelInfo> & info, double & load_ms);
+    // What a session of this model is opened on with these settings: choose_target(), and the
+    // processor for a model whose catalog entry does not list the backend that came out of it.
+    EngineTarget target_for(const ModelInfo & info, const std::string & backend, int device);
     // Unloads what has to go for a model of this size to fit. Throws Error(OutOfMemory).
     void make_room(const ModelInfo & info);
+    size_t models_in_memory() const;
     void queue_preparation(const std::string & model_id);
     void prepare_now(const std::string & model_id);
     Preparation probe(const std::shared_ptr<const ModelInfo> & info);
     Preparation probe_or_say_why(const std::shared_ptr<const ModelInfo> & info);
+    void check_now();
+    double checked_rtf_locked(const std::string & model_id) const;
+    CheckResult measure_now(const std::shared_ptr<const ModelInfo> & info, const VoiceInfo & voice);
     // The audio of a recording of the voice store, read once and kept.
     std::shared_ptr<const EngineAudio> recording(const std::filesystem::path & path);
     bool unload_now(const std::string & model_id);
@@ -267,6 +292,14 @@ private:
         bool native_speed = false;
     };
     std::map<std::string, Measured> measured_;
+    bool devices_known_ = false;
+    std::vector<EngineDevice> devices_;
+    // The check of the computer: how it stands, and what the one that waits or runs is to try.
+    CheckReport check_;
+    std::vector<CheckTarget> check_targets_;
+    bool check_waiting_ = false;
+    bool check_cancel_ = false;  // somebody asked for it to stop
+    bool check_yields_ = false;  // a text was asked for meanwhile
     // Snapshot of `loaded_` for readers on other threads.
     std::vector<LoadedModelStatus> loaded_status_;
     std::vector<Clock::time_point> loaded_last_used_;

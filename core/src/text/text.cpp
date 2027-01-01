@@ -593,30 +593,49 @@ uint32_t speech_cost(char32_t cp) noexcept {
 }
 
 // Picks where to cut a sentence that does not fit: the last strong clause mark inside the budget,
-// then the last weak one, then the last whitespace, then the budget itself. `cost` holds the
-// running speech cost: cost[i] is the cost of everything before code point i.
+// then the last weak one. Failing those, the first clause mark beyond the budget and inside
+// `reach`, or the end of the sentence when that is inside it: the segment comes out longer than
+// was budgeted, and the wait that may cost falls where the text pauses. Only then the last
+// whitespace inside the budget, and the budget itself. `cost` holds the running speech cost:
+// cost[i] is the cost of everything before code point i. Returns `end` for "do not cut".
 size_t find_cut(const std::vector<Cp> & cps, const std::vector<uint32_t> & cost, size_t begin, size_t end, size_t budget,
-                Break & kind) {
+                size_t reach, Break & kind) {
     // The furthest cut that still fits. Always at least one code point, so the caller advances.
-    const auto over = std::upper_bound(cost.begin() + static_cast<std::ptrdiff_t>(begin) + 1,
-                                       cost.begin() + static_cast<std::ptrdiff_t>(end) + 1,
-                                       cost[begin] + static_cast<uint32_t>(std::min<size_t>(budget, UINT32_MAX / 2)));
-    const size_t limit = std::clamp<size_t>(static_cast<size_t>(over - cost.begin()) - 1, begin + 1, end);
+    const auto furthest = [&](size_t within) {
+        const auto over = std::upper_bound(cost.begin() + static_cast<std::ptrdiff_t>(begin) + 1,
+                                           cost.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                                           cost[begin] + static_cast<uint32_t>(std::min<size_t>(within, UINT32_MAX / 2)));
+        return std::clamp<size_t>(static_cast<size_t>(over - cost.begin()) - 1, begin + 1, end);
+    };
+    const auto clause_mark = [&](size_t i, bool & is_strong) {
+        const char32_t cp = cps[i].code;
+        const bool wide = is_wide_clause_mark(cp);
+        const bool spaced = i + 1 < end && is_space(cps[i + 1].code);
+        is_strong = is_strong_clause_mark(cp);
+        return (is_strong || is_weak_clause_mark(cp)) && (wide || spaced);
+    };
+    const size_t limit = furthest(budget);
     // Do not cut in the first third: a tiny leading chunk helps nobody.
     size_t floor = begin + 1;
     while (floor < limit && cost[floor] - cost[begin] < budget / 3) ++floor;
     size_t strong = 0, weak = 0, space = 0;
     for (size_t i = floor; i < limit; ++i) {
-        const char32_t cp = cps[i].code;
-        const bool wide = is_wide_clause_mark(cp);
-        const bool spaced = i + 1 < end && is_space(cps[i + 1].code);
-        if (is_strong_clause_mark(cp) && (wide || spaced)) strong = i + 1;
-        else if (is_weak_clause_mark(cp) && (wide || spaced)) weak = i + 1;
-        else if (is_space(cp)) space = i;
+        bool is_strong = false;
+        if (clause_mark(i, is_strong)) (is_strong ? strong : weak) = i + 1;
+        else if (is_space(cps[i].code)) space = i;
     }
-    kind = strong || weak ? Break::Clause : Break::Word;
+    kind = Break::Clause;
     if (strong) return strong;
     if (weak) return weak;
+    if (reach > budget) {
+        const size_t far = furthest(reach);
+        for (size_t i = limit; i < far; ++i) {
+            bool is_strong = false;
+            if (clause_mark(i, is_strong)) return i + 1;
+        }
+        if (far >= end) return end;
+    }
+    kind = Break::Word;
     if (space) return space;
     return limit;
 }
@@ -643,10 +662,14 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
     // 1/rtf times faster than it plays, the first segment already out when playback starts, and
     // every call costing `overhead` on top of its text, that holds as long as
     //     cost(n) <= cost(1) + (1/rtf - 1) * cost(1..n-1) - (n - 1) * overhead.
-    const double rtf = std::clamp(std::isfinite(options.expected_rtf) ? options.expected_rtf : 0.5, 0.05, 0.9);
+    const double expected = std::isfinite(options.expected_rtf) && options.expected_rtf > 0 ? options.expected_rtf : 0.5;
+    // An engine that is not ahead of the playback has no such budget: whatever the segments are,
+    // the listener waits between them. The waits are then put at the ends of the sentences.
+    const bool keeps_up = expected < kKeepsUpRtf;
+    const double rtf = std::clamp(expected, 0.05, kKeepsUpRtf);
     const double growth = 1.0 / rtf - 1.0;
     const double overhead = std::isfinite(options.call_overhead_chars) ? std::clamp(options.call_overhead_chars, 0.0, 1000.0) : 0.0;
-    // Below this a budget would chop ordinary sentences to pieces; a slow engine then pauses
+    // Below this a budget would join no two sentences at all; a slow engine then pauses
     // between segments instead.
     const size_t floor_budget = std::max<size_t>(first_budget / 2, 8);
 
@@ -670,7 +693,8 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
             segments.push_back(std::move(segment));
             const double next = static_cast<double>(first_cost) + growth * static_cast<double>(total_cost) -
                                 overhead * static_cast<double>(segments.size());
-            budget = next >= static_cast<double>(max_budget)    ? max_budget
+            budget = !keeps_up                                   ? floor_budget
+                     : next >= static_cast<double>(max_budget)   ? max_budget
                      : next <= static_cast<double>(floor_budget) ? floor_budget
                                                                  : static_cast<size_t>(next);
         }
@@ -698,14 +722,21 @@ std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions 
             continue;
         }
         flush(Break::Sentence);
-        if (length <= budget) {
-            append(sentence.begin, sentence.end, sentence.needs_period);
-            continue;
-        }
         size_t begin = sentence.begin;
-        while (cost_of(begin, sentence.end) > budget) {
+        for (;;) {
+            // What an engine that keeps up is given to finish a sentence: a quarter over the
+            // budget without a cut, and twice the budget, or twice the first one when the budget
+            // has shrunk below it, to get to a mark of punctuation. One that does not keep up
+            // gets all a segment may hold, save for the opening one, which is still cut at a
+            // comma so that there is something to listen to sooner.
+            const bool whole_sentences = !keeps_up && !segments.empty();
+            const size_t within = whole_sentences ? max_budget : budget;
+            const size_t slack = whole_sentences ? max_budget : std::min(max_budget, budget + budget / 4);
+            const size_t reach = keeps_up ? std::min(max_budget, 2 * std::max(budget, first_budget)) : max_budget;
+            if (cost_of(begin, sentence.end) <= slack) break;
             Break kind = Break::Word;
-            const size_t cut = find_cut(cps, cost, begin, sentence.end, budget, kind);
+            const size_t cut = find_cut(cps, cost, begin, sentence.end, within, reach, kind);
+            if (cut >= sentence.end) break;
             append(begin, cut, false);
             flush(kind);
             begin = cut;

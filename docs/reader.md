@@ -26,8 +26,16 @@ Select text in any application and press **Ctrl+Alt+R**. While a text is being r
 **Ctrl+Alt+P** pauses and resumes and **Ctrl+Alt+S** stops; those two are left to other programs
 the rest of the time. The shortcuts, the voice, the speed and everything else are in *Settings*,
 from the icon in the notification area or from the window. Its *Speech engine* page holds what
-belongs to the service and not to the reader: the default model, the processor threads and how
-long a model stays in memory.
+belongs to the service and not to the reader: the default model, what the models run on (the
+graphics cards are listed by their names, and *Automatic* is the one with the most memory of
+its own), the processor threads and how long a model stays in memory. *Check this computer*, on
+the same page, measures the model of the reader's voice on the processor and on each card,
+says which is fastest and whether it keeps up with the playback, sets the service to it with
+*Use the fastest*, and gives the result as text with *Copy the report*, to paste where help is
+asked for.
+
+On Windows the voices of the system are in the list of voices too, under *Voices of Windows*:
+nothing to download, and they speak at once on a computer where the models are slow.
 
 The window has a toolbar with what is done most: open a text file, read the clipboard, read the
 selection, save the text as audio, and the windows of the recorded voices, the models, the
@@ -42,6 +50,9 @@ notification area.
   `%LOCALAPPDATA%\UniversalTTS\Reader\history.sqlite`, a plain SQLite file. *Settings* turns
   the history off, changes how long it keeps things and clears it.
 - Closing the reader does not stop the service, and the reader starts it when it is not running.
+- A copy that the Windows installer put on the computer has *Uninstall...* in *Settings*, on
+  the *Reader* page: it starts the same uninstaller as Windows' list of installed programs,
+  which asks before it removes anything, and whether to delete the models and the settings too.
 
 ## Recorded voices
 

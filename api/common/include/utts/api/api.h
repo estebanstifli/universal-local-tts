@@ -22,6 +22,7 @@ public:
     //   load {model?}, unload {model?}, cancel {id? | client?}, refresh,
     //   download {model?}, downloads, cancel_download {model?}, remove {model},
     //   prepare {model?}, recordings,
+    //   check {model?, voice?}, check_status, cancel_check,
     //   config, set_config {default_model?, backend?, device?, threads?, max_loaded_models?,
     //                       idle_unload_seconds?, min_free_memory_mb?, models_dir?}
     // Throws Error(NotFound) for an unknown method and whatever the operation itself throws.
@@ -49,6 +50,14 @@ public:
     json prepare(const std::string & model);  // empty: the default model
     // The voice store: the recordings that the models which clone a voice speak with.
     json recordings();
+    // Checking the computer: a model is measured on the processor and on every graphics card
+    // the engine finds, each in a process of its own. `check` answers at once with how it
+    // stands; `check_status` is asked for the progress, and afterwards for what was found: the
+    // figures of each, which is the fastest, the settings that make the service use it, and a
+    // report in plain text that names the computer's parts and nothing of whoever uses it.
+    json check(const std::string & model = {}, const std::string & voice = {});  // empty: the defaults
+    json check_status();
+    json cancel_check();
     // The settings that can be changed while the service runs, and changing them. `set_config`
     // answers with what `config` would: the settings as they are afterwards. After a change of
     // `models_dir` the answer also has `models_moved`: which models went to the new folder and
@@ -64,6 +73,7 @@ public:
 private:
     // "cpu", and what else the engine library can run on here.
     json engine_backends() const;
+    json check_json(const CheckReport & report);
 
     TtsService & service_;
     json engine_build_;  // audiocpp-build.json, when it ships next to the executable

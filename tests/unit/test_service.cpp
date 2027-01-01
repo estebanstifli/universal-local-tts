@@ -638,6 +638,108 @@ TEST_CASE("an unavailable backend falls back to cpu") {
     CHECK(out.stats.backend == "cpu");
 }
 
+namespace {
+
+// A laptop as the engine sees one through Vulkan: the graphics of the processor first, and the
+// card after it.
+std::vector<EngineDevice> laptop_devices() {
+    EngineDevice integrated;
+    integrated.backend = "vulkan";
+    integrated.index = 0;
+    integrated.name = "Intel(R) UHD Graphics";
+    integrated.kind = "igpu";
+    EngineDevice card;
+    card.backend = "vulkan";
+    card.index = 1;
+    card.name = "NVIDIA GeForce RTX 3050 Laptop GPU";
+    card.memory_bytes = 4096ull << 20;
+    return {integrated, card};
+}
+
+}  // namespace
+
+TEST_CASE("choose_target: the card with memory of its own, and the processor before shared graphics") {
+    const std::vector<EngineDevice> laptop = laptop_devices();
+    const std::vector<EngineDevice> integrated_only{laptop[0]};
+    const auto chosen = [](const std::string & backend, int device, const std::vector<EngineDevice> & devices) {
+        const EngineTarget target = choose_target(backend, device, devices);
+        return target.backend + ":" + std::to_string(target.device);
+    };
+    // The processor has one device, whatever number the settings carry from another backend.
+    CHECK(chosen("cpu", 3, laptop) == "cpu:0");
+    CHECK(chosen("", -1, laptop) == "cpu:0");
+    // A card that is named is the card that is used.
+    CHECK(chosen("vulkan", 0, laptop) == "vulkan:0");
+    CHECK(chosen("vulkan", 1, laptop) == "vulkan:1");
+    CHECK(chosen("vulkan", 5, laptop) == "vulkan:5");
+    // Left to the service: the card, not the first device.
+    CHECK(chosen("vulkan", -1, laptop) == "vulkan:1");
+    CHECK(chosen("best", -1, laptop) == "vulkan:1");
+    CHECK(chosen("best", 0, laptop) == "vulkan:1");
+    // Graphics that share the memory of the computer: used when the backend is named...
+    CHECK(chosen("vulkan", -1, integrated_only) == "vulkan:0");
+    // ...and not what "best" comes to.
+    CHECK(chosen("best", -1, integrated_only) == "cpu:0");
+    // An engine that lists nothing: "best" is its to settle, and a card is the first one.
+    CHECK(chosen("best", -1, {}) == "best:0");
+    CHECK(chosen("cuda", -1, {}) == "cuda:0");
+    CHECK(chosen("cuda", 2, {}) == "cuda:2");
+    // A backend with no device of its own in the list.
+    CHECK(chosen("cuda", -1, laptop) == "cuda:0");
+
+    // Two cards: the one with more memory, whichever comes first.
+    std::vector<EngineDevice> two = laptop;
+    two[0].kind = "gpu";
+    two[0].memory_bytes = 8192ull << 20;
+    CHECK(chosen("vulkan", -1, two) == "vulkan:0");
+    two[0].memory_bytes = 2048ull << 20;
+    CHECK(chosen("vulkan", -1, two) == "vulkan:1");
+    // Nothing known of their memory: the first.
+    two[0].memory_bytes = two[1].memory_bytes = 0;
+    CHECK(chosen("vulkan", -1, two) == "vulkan:0");
+}
+
+TEST_CASE("a model is loaded on the card the settings come to on this computer") {
+    const auto opened_on = [](const std::string & backend, int device, const std::vector<EngineDevice> & devices) {
+        ServiceConfig config;
+        config.backend = backend;
+        config.device = device;
+        Fixture f(config, {}, {}, false, devices);
+        const Drained out = drain(*f.say("Hello there."));
+        REQUIRE(out.finished);
+        CHECK(out.error == ErrorCode::Ok);
+        std::lock_guard lock(f.state->mutex);
+        REQUIRE(f.state->sessions.size() == 1);
+        return f.state->sessions[0].backend + ":" + std::to_string(f.state->sessions[0].device);
+    };
+    const std::vector<EngineDevice> laptop = laptop_devices();
+    CHECK(ServiceConfig().device == -1);
+    CHECK(opened_on("vulkan", -1, laptop) == "vulkan:1");
+    CHECK(opened_on("vulkan", 0, laptop) == "vulkan:0");
+    CHECK(opened_on("best", -1, laptop) == "vulkan:1");
+    CHECK(opened_on("best", -1, {laptop[0]}) == "cpu:0");
+    CHECK(opened_on("cpu", -1, laptop) == "cpu:0");
+    CHECK(opened_on("best", -1, {}) == "best:0");
+
+    // The service says what its engine has, and keeps the answer.
+    Fixture f({}, {}, {}, false, laptop);
+    REQUIRE(f.service->engine_devices().size() == 2);
+    CHECK(f.service->engine_devices()[1].name == "NVIDIA GeForce RTX 3050 Laptop GPU");
+}
+
+TEST_CASE("what a model showed on one backend is not what requests are planned with on another") {
+    Fixture f;
+    f.state->synth_delay = 400ms;
+    const std::string text = "One two three four five. Six seven. Eight nine. Ten eleven. Twelve.";
+    REQUIRE(drain(*f.say(text)).segments.size() == 3);
+    REQUIRE(drain(*f.say(text)).segments.size() == 4);
+    // Another number of threads is another speed: nothing is known of it yet.
+    SettingsChange change;
+    change.threads = 2;
+    f.service->change_settings(change);
+    CHECK(drain(*f.say(text)).segments.size() == 3);
+}
+
 TEST_CASE("speed is applied natively when the model supports it, otherwise by time-stretching") {
     const std::string text = "A reasonably long sentence to stretch.";
     SUBCASE("native") {
@@ -832,19 +934,45 @@ TEST_CASE("the opening-sentence rule can be switched off in the configuration") 
 
 TEST_CASE("later requests are planned for the speed the model has shown") {
     Fixture f;
-    // 10 ms of audio per byte, so a quarter of a second per call is slower than playback for the
-    // 24-byte opening sentence and about 0.6 of it for the 39-byte one.
-    f.state->synth_delay = 250ms;
-    const std::string text = "One two three four five. Six seven eight nine ten eleven twelve.";
+    // 10 ms of audio per byte, so 400 ms per call is slower than playback for every segment of
+    // this text: none is longer than 40 bytes.
+    f.state->synth_delay = 400ms;
+    const std::string text = "One two three four five. Six seven. Eight nine. Ten eleven. Twelve.";
     const Drained first = drain(*f.say(text));
     REQUIRE(first.finished);
-    // Nothing measured yet: planned for an engine twice as fast as playback.
-    CHECK(first.segments.size() == 2);
-    // Now known to be barely real-time: the second sentence no longer fits the budget.
+    // Nothing measured yet: planned for an engine twice as fast as playback, whose second
+    // segment may be as long as the model takes.
+    REQUIRE(first.segments.size() == 3);
+    CHECK(first.segments[1].text == "Six seven. Eight nine. Ten eleven.");
+    // Now known not to keep up: there will be waits, and the sentences are joined no further
+    // than half the opening budget, so that the waits are short and many instead of long.
     const Drained second = drain(*f.say(text));
     REQUIRE(second.finished);
-    CHECK(second.segments.size() == 3);
-    CHECK(second.segments.front().text == "One two three four five.");
+    REQUIRE(second.segments.size() == 4);
+    CHECK(second.segments[0].text == "One two three four five.");
+    CHECK(second.segments[1].text == "Six seven.");
+    CHECK(second.segments[3].text == "Ten eleven. Twelve.");
+}
+
+TEST_CASE("a model that does not keep up with the playback is given whole sentences") {
+    ServiceConfig config;
+    config.first_chunk_chars = 16;
+    Fixture f(config);
+    f.state->synth_delay = 600ms;
+    // 39 bytes without a comma, which the model takes at once: more than twice the opening
+    // budget, so for an engine that is thought to keep up it is cut between two words, to have
+    // something to play sooner.
+    const std::string sentence = "The quick brown fox jumps over the dog.";
+    const Drained hurried = drain(*f.say(sentence + " " + sentence));
+    REQUIRE(hurried.finished);
+    CHECK(hurried.segments.size() > 2);
+    CHECK(hurried.segments.front().text != sentence);
+    // That reading showed how slow the model is. Each sentence is now said whole.
+    const Drained whole = drain(*f.say(sentence + " " + sentence));
+    REQUIRE(whole.finished);
+    REQUIRE(whole.segments.size() == 2);
+    CHECK(whole.segments[0].text == sentence);
+    CHECK(whole.segments[1].text == sentence);
 }
 
 

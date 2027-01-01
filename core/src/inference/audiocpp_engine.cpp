@@ -12,9 +12,117 @@
 #include "utts/core/log.h"
 #include "utts/core/platform/platform.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 namespace utts {
 
 namespace {
+
+// ---- The devices of the engine ----------------------------------------------------------------
+//
+// audio.cpp opens a session on "device n of this backend" and has nothing in its C interface
+// that says which card n is. ggml, underneath it, has: a list of backends, each with its devices
+// in the order audio.cpp counts them. Those functions are looked up by name in the libraries the
+// engine has already loaded, so that an engine library which keeps ggml to itself still works:
+// then nothing is listed, and a card is chosen by its number as before.
+//
+// The declarations are ggml-backend.h's, of the ggml that audio.cpp is pinned to. An engine
+// whose ggml counts the kinds of device differently would have its cards told apart wrongly,
+// and no worse than that.
+
+void * engine_symbol(const char * name) {
+#ifdef _WIN32
+    for (const wchar_t * library : {L"ggml.dll", L"ggml-base.dll", L"audiocpp.dll"}) {
+        if (const HMODULE module = GetModuleHandleW(library)) {
+            if (const FARPROC found = GetProcAddress(module, name)) return reinterpret_cast<void *>(found);
+        }
+    }
+    return nullptr;
+#else
+    return dlsym(RTLD_DEFAULT, name);
+#endif
+}
+
+template <typename Function>
+bool look_up(Function *& function, const char * name) {
+    function = reinterpret_cast<Function *>(engine_symbol(name));
+    return function != nullptr;
+}
+
+std::string backend_of_registry(const std::string & name) {
+    if (name == "CUDA" || name == "MUSA") return "cuda";
+    if (name == "ROCm") return "hip";
+    if (name == "Vulkan") return "vulkan";
+    if (name == "MTL") return "metal";
+    return {};
+}
+
+std::vector<EngineDevice> list_engine_devices() {
+    size_t (*registry_count)() = nullptr;
+    void * (*registry_at)(size_t) = nullptr;
+    const char * (*registry_name)(void *) = nullptr;
+    size_t (*device_count)(void *) = nullptr;
+    void * (*device_at)(void *, size_t) = nullptr;
+    const char * (*device_name)(void *) = nullptr;
+    const char * (*device_description)(void *) = nullptr;
+    int (*device_type)(void *) = nullptr;
+    void (*device_memory)(void *, size_t *, size_t *) = nullptr;
+    if (!look_up(registry_count, "ggml_backend_reg_count") || !look_up(registry_at, "ggml_backend_reg_get") ||
+        !look_up(registry_name, "ggml_backend_reg_name") || !look_up(device_count, "ggml_backend_reg_dev_count") ||
+        !look_up(device_at, "ggml_backend_reg_dev_get") || !look_up(device_name, "ggml_backend_dev_name") ||
+        !look_up(device_type, "ggml_backend_dev_type")) {
+        return {};
+    }
+    look_up(device_description, "ggml_backend_dev_description");
+    look_up(device_memory, "ggml_backend_dev_memory");
+
+    // What the system says of its cards, for the memory of those the engine is not asked about.
+    const std::vector<platform::GpuInfo> system_cards = platform::enumerate_gpus();
+
+    std::vector<EngineDevice> devices;
+    const size_t registries = registry_count();
+    for (size_t r = 0; r < registries; ++r) {
+        void * const registry = registry_at(r);
+        const char * const called = registry ? registry_name(registry) : nullptr;
+        const std::string backend = backend_of_registry(called ? called : "");
+        if (backend.empty()) continue;
+        const size_t count = device_count(registry);
+        for (size_t d = 0; d < count; ++d) {
+            void * const handle = device_at(registry, d);
+            if (!handle) continue;
+            EngineDevice device;
+            device.backend = backend;
+            device.index = static_cast<int>(d);
+            // The description is the name of the hardware; the name is ggml's handle ("Vulkan0").
+            const char * const description = device_description ? device_description(handle) : nullptr;
+            const char * const name = device_name(handle);
+            device.name = description && *description ? description : name ? name : "";
+            // enum ggml_backend_dev_type: CPU, GPU, IGPU, ACCEL, META.
+            device.kind = device_type(handle) == 2 ? "igpu" : "gpu";
+            // ggml stops the program when a CUDA or HIP device refuses it a context, and asking
+            // for the memory is what asks for one. Those cards are looked up in the system's list.
+            if (device_memory && backend != "cuda" && backend != "hip") {
+                size_t free_bytes = 0, total_bytes = 0;
+                device_memory(handle, &free_bytes, &total_bytes);
+                device.memory_bytes = total_bytes;
+            }
+            if (device.memory_bytes == 0) {
+                for (const platform::GpuInfo & card : system_cards) {
+                    if (!card.software && card.name == device.name) device.memory_bytes = card.dedicated_memory_bytes;
+                }
+            }
+            devices.push_back(std::move(device));
+        }
+    }
+    return devices;
+}
 
 [[noreturn]] void throw_engine(ErrorCode code, const std::string & what, audiocpp_status status) {
     const char * detail = audiocpp_last_error();
@@ -264,6 +372,23 @@ public:
         return families;
     }
 
+    // Asked once: the cards of a computer do not change while the service runs, and a backend
+    // may take a moment to say what it has.
+    std::vector<EngineDevice> devices() const override {
+        std::call_once(devices_once_, [this] {
+            try {
+                devices_ = list_engine_devices();
+            } catch (const std::exception & e) {
+                log::warn("the devices of the engine could not be listed: ", e.what());
+            }
+            for (const EngineDevice & device : devices_) {
+                log::info("engine device: ", device.backend, " ", device.index, ", ", device.name, device.kind == "igpu" ? " (shares memory)" : "",
+                          ", ", static_cast<long long>(device.memory_bytes / (1024 * 1024)), " MB");
+            }
+        });
+        return devices_;
+    }
+
     std::unique_ptr<IEngineModel> load_model(const EngineModelSpec & spec) override {
         audiocpp_model_config config{};
         config.family_hint = spec.family.empty() ? nullptr : spec.family.c_str();
@@ -280,6 +405,8 @@ public:
 
 private:
     audiocpp_registry * registry_ = nullptr;
+    mutable std::once_flag devices_once_;
+    mutable std::vector<EngineDevice> devices_;
 };
 
 }  // namespace

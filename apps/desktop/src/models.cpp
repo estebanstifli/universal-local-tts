@@ -50,6 +50,18 @@ EngineSettings settings_of(const QJsonObject & config, const QJsonObject & devic
     settings.engine_backends = strings_of(config.value(QLatin1String("engine_backends")));
     settings.file = QDir::toNativeSeparators(config.value(QLatin1String("file")).toString());
 
+    const QJsonObject engine = devices.value(QLatin1String("engine")).toObject();
+    settings.lists_cards = engine.contains(QLatin1String("devices"));
+    for (const QJsonValue & value : engine.value(QLatin1String("devices")).toArray()) {
+        const QJsonObject device = value.toObject();
+        EngineCard card;
+        card.backend = device.value(QLatin1String("backend")).toString();
+        card.index = device.value(QLatin1String("index")).toInt();
+        card.name = device.value(QLatin1String("name")).toString();
+        card.shares_memory = device.value(QLatin1String("kind")).toString() == QLatin1String("igpu");
+        card.memory_mb = bytes_of(device.value(QLatin1String("memory_mb")));
+        settings.cards.append(card);
+    }
     settings.cores = devices.value(QLatin1String("cpu")).toObject().value(QLatin1String("physical_cores")).toInt();
     for (const QJsonValue & value : devices.value(QLatin1String("gpus")).toArray()) {
         const QJsonObject gpu = value.toObject();
@@ -68,7 +80,46 @@ EngineSettings settings_of(const QJsonObject & config, const QJsonObject & devic
     return settings;
 }
 
+// What the service says of its check of the computer.
+ComputerCheck check_of(const QJsonObject & answer) {
+    ComputerCheck check;
+    check.state = answer.value(QLatin1String("state")).toString();
+    check.error = answer.value(QLatin1String("error")).toString();
+    check.model = answer.value(QLatin1String("model")).toString();
+    check.step = answer.value(QLatin1String("step")).toInt();
+    check.steps = answer.value(QLatin1String("steps")).toInt();
+    check.trying = answer.value(QLatin1String("running")).toObject().value(QLatin1String("label")).toString();
+    for (const QJsonValue & value : answer.value(QLatin1String("results")).toArray()) {
+        const QJsonObject result = value.toObject();
+        ComputerCheck::Row row;
+        row.label = result.value(QLatin1String("label")).toString();
+        row.ok = result.value(QLatin1String("ok")).toBool();
+        row.error = result.value(QLatin1String("error")).toString();
+        row.rtf = result.value(QLatin1String("rtf")).toDouble();
+        row.fastest = result.value(QLatin1String("fastest")).toBool();
+        row.current = result.value(QLatin1String("current")).toBool();
+        check.rows.append(row);
+    }
+    check.recommended = answer.value(QLatin1String("recommended")).toObject();
+    check.in_use = answer.value(QLatin1String("in_use")).toBool();
+    check.verdict = answer.value(QLatin1String("verdict")).toString();
+    check.report = answer.value(QLatin1String("report")).toString();
+    return check;
+}
+
 }  // namespace
+
+// The same choice the service makes (choose_target in the core), so that the window can say
+// what a setting comes to before it is applied.
+const EngineCard * EngineSettings::largestCard(const QString & of_backend) const {
+    const EngineCard * best = nullptr;
+    for (const EngineCard & card : cards) {
+        if (card.shares_memory) continue;
+        if (!of_backend.isEmpty() && card.backend != of_backend) continue;
+        if (!best || card.memory_mb > best->memory_mb) best = &card;
+    }
+    return best;
+}
 
 QString dataSize(quint64 bytes) { return QLocale().formattedDataSize(static_cast<qint64>(bytes), 0, QLocale::DataSizeSIFormat); }
 
@@ -146,6 +197,18 @@ void ModelStore::moveFolder(const QString & folder) {
     emit changed();
 }
 
+void ModelStore::checkComputer(const QString & voice) {
+    QJsonObject argument;
+    if (!voice.isEmpty()) argument.insert(QStringLiteral("voice"), voice);
+    post([argument = QJsonDocument(argument).toJson(QJsonDocument::Compact).toStdString()](sdk::Client & client, Snapshot &) {
+        client.call("check", argument);
+    }, QString(), true, Kind::Check);
+}
+
+void ModelStore::cancelCheck() {
+    post([](sdk::Client & client, Snapshot &) { client.call("cancel_check", "{}"); }, QString(), true, Kind::Check);
+}
+
 void ModelStore::run() {
     std::optional<sdk::Client> client;
     for (;;) {
@@ -203,6 +266,7 @@ void ModelStore::run() {
                 entry.voices = model.value(QLatin1String("voice_count")).toInt();
                 entry.bytes = bytes_of(model.value(QLatin1String("download_bytes")));
                 entry.installed = model.value(QLatin1String("installed")).toBool();
+                entry.built_in = model.value(QLatin1String("built_in")).toBool();
                 entry.loaded = model.value(QLatin1String("loaded")).toBool();
                 entry.is_default = model.value(QLatin1String("default")).toBool();
                 entry.verified = model.value(QLatin1String("verified")).toBool();
@@ -224,6 +288,12 @@ void ModelStore::run() {
                     entry.download_error = download->value(QLatin1String("error")).toObject().value(QLatin1String("message")).toString();
                 }
                 snapshot.models.append(entry);
+            }
+            try {
+                snapshot.check = check_of(object_of(client->call("check_status", "{}")));
+            } catch (const sdk::Error & e) {
+                // A service from before there was a check: it has no state to tell.
+                if (e.status() != UTTS_NOT_FOUND) throw;
             }
             const QJsonObject status = object_of(client->call("status"));
             snapshot.folder = QDir::toNativeSeparators(status.value(QLatin1String("model_dirs")).toArray().at(0).toString());
@@ -267,6 +337,8 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
     if (!command_error.isEmpty()) {
         if (snapshot.kind == Kind::Settings) {
             emit settingsRefused(command_error);
+        } else if (snapshot.kind == Kind::Check) {
+            emit checkRefused(command_error);
         } else if (folder_answer) {
             emit folderRefused(command_error);
         } else {
@@ -289,6 +361,7 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
     const QString default_before = settings_.default_model;
     models_ = snapshot.models;
     folder_ = snapshot.folder;
+    check_ = snapshot.check;
     if (snapshot.has_settings) {
         settings_ = snapshot.settings;
         has_settings_ = true;
@@ -299,7 +372,7 @@ void ModelStore::apply(const Snapshot & snapshot, const QString & command_error,
     }
     loaded_ = true;
 
-    if (downloading() || preparing()) {
+    if (downloading() || preparing() || check_.running()) {
         if (!poll_.isActive()) poll_.start();
     } else {
         poll_.stop();

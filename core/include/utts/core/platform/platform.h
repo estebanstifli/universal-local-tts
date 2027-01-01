@@ -58,6 +58,18 @@ void trim_process_memory();
 
 unsigned physical_core_count();
 
+// What the computer is, in the words its system has for it: for a report that a person reads
+// and passes on. A text is empty where the system does not say.
+struct SystemInfo {
+    std::string system;     // "Windows 11 Home 24H2 (build 26100)", "Ubuntu 24.04.1 LTS"
+    std::string processor;  // "Intel(R) Core(TM) i5-11400H @ 2.70GHz"
+    unsigned logical_processors = 0;
+    // A laptop that is not plugged in is given less power by its system, and is slower for it.
+    // -1: not known, or there is no battery.
+    int on_battery = -1;
+};
+SystemInfo system_info();
+
 uint32_t process_id();
 
 // ---- Other programs --------------------------------------------------------

@@ -60,15 +60,28 @@ struct SegmenterOptions {
     // is budgeted so that it is ready before the audio ahead of it has played out; a faster
     // engine reaches max_chunk_chars sooner. At 0.5 the budget doubles from one segment to the
     // next.
+    //
+    // From kKeepsUpRtf on, the engine is not ahead of the playback by enough for any budget to
+    // keep the audio continuous: there will be waits, and they belong where the text pauses.
+    // Sentences are then kept whole, up to max_chunk_chars.
     double expected_rtf = 0.5;
     // What every inference call costs on top of its text, expressed as the amount of text that
     // would take as long: models synthesize padding silence that is then thrown away.
     double call_overhead_chars = 0;
 };
 
-// Splits text into sentence-aligned segments that fit the budget. Sentences longer than the
-// budget are cut at clause punctuation, then at whitespace, then hard. Segments are contiguous
-// and cover every non-blank part of the input in order.
+// The engine speed from which sentences are no longer cut to keep the audio continuous.
+inline constexpr double kKeepsUpRtf = 0.9;
+
+// Splits text into sentence-aligned segments. A budget says how much text a segment should
+// hold for its audio to be ready in time, and only max_chunk_chars is a limit: a model starts
+// every segment anew, so a cut inside a sentence is heard, and a short wait where the text
+// pauses anyway is not. Sentences are joined while they fit the budget. One that is a quarter
+// over it is still kept whole. A longer one is cut at clause punctuation inside the budget, and
+// failing that at the first such mark or at its own end, up to twice the budget (twice the
+// first one, when it is larger). Between two words, and then anywhere, it is cut only when
+// there is nothing else within that reach.
+// Segments are contiguous and cover every non-blank part of the input in order.
 std::vector<Segment> segment_text(std::string_view text, const SegmenterOptions & options = {});
 
 // Splits `text` into two non-empty parts near its middle, at whitespace when there is any in the

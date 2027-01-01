@@ -463,6 +463,39 @@ MP3, as it was checked:
   with and without the `openai` library, Node.js, PowerShell and C++.
 - **Nobody has listened to an MP3 file either.**
 
+### After the first report from a user: the card, slow computers, a check, the voices of Windows
+
+Done on 31 December 2026 and 1 January 2027 on the author's Windows 10 machine, for version
+0.1.3. The report came from a laptop with 8 cores, 17 GB, the graphics of an Intel
+processor and an NVIDIA RTX 3050 with 4 GB: the reading came a few words at a time, with long
+waits; the card that was chosen was the Intel one, the slowest of the three things the laptop
+has; and the system's own voices were asked for, for a computer of that size.
+
+| What | How it was done, and what was checked |
+|---|---|
+| The card by its name | audio.cpp has no call that lists devices; the service asks the ggml the engine brings, by the names of its functions, when the engine is a set of libraries (the Vulkan build is), and says nothing where it cannot. `device` is `-1` by default: the card with memory of its own that has the most of it, never the graphics of the processor unless they are named. `utts devices`, `GET /api/devices` and the reader's settings list the cards by name. On the author's machine: `vulkan 0: NVIDIA GeForce RTX 3070, 8232 MB`. **No machine with two graphics was at hand:** that the Intel graphics are told apart as such (`igpu`) rests on what ggml reports, and was tried only with a list made up for the tests |
+| A model that does not keep up | When speech takes longer to make than to hear (measured, per model), the text is no longer cut small to start sooner: after the opening, whole sentences up to what the model takes at once, so the waits fall between sentences. A sentence a little over the budget is kept whole, and a cut prefers a comma or the end of the sentence within reach to a place between two words. Tried with Kokoro held to one thread (1.8 s for each second of speech): 71 characters, then sentences of 77, 174, 231 and 140 |
+| A check of the computer | `utts check`, `/api/check` and *Settings > Speech engine > Check this computer*: the model on the processor (the threads of the settings, and half), on each card and on what the settings name, each in a program of its own; the fastest, whether it keeps up, a report as text without names or folders, and one step to set the service to it. On the author's machine, Kokoro: processor 2.2 and 1.7 times as fast as it is heard, RTX 3070 through Vulkan 9.2; Phonon: 4.3, 3.8 and 22.3 |
+| The voices of Windows | SAPI 5 and OneCore voices as one more model, `system-voices`, spoken through SAPI into memory and then through the same service as everything else. Always installed, nothing to download, not counted among the models in memory, never used in the place of a model that is not installed. The voices this program registers with Windows are left out. On the author's machine: 5 voices (Zira and Helena of the classic kind; Helena, Laura and Pablo of OneCore), 24 kHz, some fifty times as fast as they are heard through the service. **Nobody has listened to them through the program yet**: the files were measured (duration, level), not heard |
+
+- Suites on Windows with the Vulkan engine: `unit` 178 cases, `api` 103, `integration` 21 on the
+  processor and 21 on the RTX 3070; of the reader's suite, the cases that show no window (the
+  settings, the check, the voices of Windows). In the Linux container (Ubuntu 24.04, Qt 6.4, no
+  graphics card): the four suites, the reader's whole one among them, and the package installed,
+  used and removed. There the reader's tests found that the report of a check carried the folder
+  of a model file the engine could not open; the folders the program knows of, and the user's
+  own, are now taken out of the report.
+- The integration tests no longer let the service try every model on the card when it starts:
+  four of them counted those loads as their own and failed on a graphics card.
+- The reader's settings have *Uninstall...* (page *Reader*, under *Application*) in a copy
+  that the Windows installer put on the computer: it starts the uninstaller that is next to the
+  programs, which closes the reader and asks its questions. A test checks when the button is
+  there and that it asks for the removal; that the uninstaller then starts was not tried from
+  the window. `utts rm --all`, which the uninstaller runs when the models are to be deleted,
+  leaves the voices of the system alone.
+- What was not done: memory use of Phonon (the author found it fine on a laptop); a model of
+  the system's voices on Linux and macOS; anything on macOS, which only CI builds.
+
 ## Phase 5 — Linux
 
 Everything here was run on 28 December 2026 in a Docker container with Ubuntu 24.04 (g++ 13.3,

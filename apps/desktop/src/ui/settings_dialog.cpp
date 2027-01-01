@@ -1,10 +1,12 @@
 #include "settings_dialog.h"
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -231,6 +233,7 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     // ---- Application
     auto * const app_box = new QGroupBox(tr("Application"), this);
     auto * const app_form = new QFormLayout(app_box);
+    app_form_ = app_form;
 #ifdef Q_OS_WIN
     autostart_ = new QCheckBox(tr("Start when I sign in to &Windows"), app_box);
 #else
@@ -312,7 +315,33 @@ SettingsDialog::SettingsDialog(Settings & settings, VoiceCatalog & voices, Model
     connect(&models_, &ModelStore::settingsRefused, this, [this](const QString & message) {
         setEngineProblem(tr("The speech service did not change its settings: %1").arg(message));
     });
-    connect(engine_backend_, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateBackendNote);
+    connect(engine_backend_, &QComboBox::currentIndexChanged, this, [this] {
+        // Another backend counts its cards its own way: the number chosen for the one before
+        // means nothing here.
+        fillDevices(models_.settings().lists_cards ? -1 : 0);
+        updateBackendNote();
+    });
+    connect(engine_device_, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateBackendNote);
+    connect(&models_, &ModelStore::checkRefused, this, [this](const QString & message) {
+        setEngineProblem(tr("This computer was not checked: %1").arg(message));
+    });
+    connect(check_run_, &QPushButton::clicked, this, [this] {
+        setEngineProblem(QString());
+        if (models_.check().running()) {
+            models_.cancelCheck();
+        } else {
+            // With the voice the reader speaks with, as it is chosen in this window: that is
+            // the model whose speed matters to whoever asks.
+            models_.checkComputer(voice_->voice());
+        }
+    });
+    connect(check_use_, &QPushButton::clicked, this, [this] {
+        const QJsonObject fastest = models_.check().recommended;
+        if (fastest.isEmpty()) return;
+        setEngineProblem(QString());
+        models_.changeSettings(fastest);
+    });
+    connect(check_copy_, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(models_.check().report); });
 
     load();
     engineChanged();
@@ -342,12 +371,12 @@ QWidget * SettingsDialog::enginePage() {
     engine_backend_note_ = note_label(model_box);
     engine_backend_note_->setObjectName(QStringLiteral("engine_backend_note"));
     model_form->addRow(engine_backend_note_);
-    engine_device_ = new QSpinBox(model_box);
+    engine_device_ = list_box(model_box);
     engine_device_->setObjectName(QStringLiteral("engine_device"));
-    engine_device_->setAccessibleName(tr("Number of the graphics card"));
-    engine_device_->setRange(0, 63);
-    engine_device_->setToolTip(tr("The number the engine gives to the graphics card to use. With one card it is 0."));
-    model_form->addRow(tr("&Graphics card number:"), engine_device_);
+    engine_device_->setAccessibleName(tr("Graphics card"));
+    engine_device_->setToolTip(tr("The graphics card the models are loaded on, of those the speech engine finds.\n"
+                                  "Automatic is the one with the most memory of its own."));
+    model_form->addRow(tr("&Graphics card:"), engine_device_);
     engine_threads_ = new QSpinBox(model_box);
     engine_threads_->setObjectName(QStringLiteral("engine_threads"));
     engine_threads_->setAccessibleName(tr("Processor threads"));
@@ -387,6 +416,31 @@ QWidget * SettingsDialog::enginePage() {
     engine_computer_->setObjectName(QStringLiteral("engine_computer"));
     memory_form->addRow(engine_computer_);
 
+    // What the computer does with a model is measured, not guessed from its parts.
+    auto * const check_box = new QGroupBox(tr("Speed"), engine_controls_);
+    check_box_ = check_box;
+    auto * const check_layout = new QVBoxLayout(check_box);
+    check_note_ = note_label(check_box);
+    check_note_->setObjectName(QStringLiteral("check_note"));
+    check_note_->setTextFormat(Qt::PlainText);
+    check_layout->addWidget(check_note_);
+    auto * const check_buttons = new QHBoxLayout;
+    check_run_ = new QPushButton(check_box);
+    check_run_->setObjectName(QStringLiteral("check_run"));
+    check_run_->setToolTip(tr("Reads a few sentences, without sound, with the voice of the reader: on the processor and on each "
+                              "graphics card.\nNothing can be read aloud while it lasts."));
+    check_use_ = new QPushButton(tr("&Use the fastest"), check_box);
+    check_use_->setObjectName(QStringLiteral("check_use"));
+    check_copy_ = new QPushButton(tr("Copy the &report"), check_box);
+    check_copy_->setObjectName(QStringLiteral("check_copy"));
+    check_copy_->setToolTip(tr("What was measured and the parts of this computer, as text to paste where help is asked for.\n"
+                               "It has no name of a person and no folder."));
+    check_buttons->addWidget(check_run_);
+    check_buttons->addWidget(check_use_);
+    check_buttons->addWidget(check_copy_);
+    check_buttons->addStretch(1);
+    check_layout->addLayout(check_buttons);
+
     engine_file_ = note_label(engine_controls_);
     engine_file_->setObjectName(QStringLiteral("engine_file"));
     engine_problem_ = note_label(page);
@@ -399,6 +453,7 @@ QWidget * SettingsDialog::enginePage() {
     auto * const controls_layout = new QVBoxLayout(engine_controls_);
     controls_layout->setContentsMargins(0, 0, 0, 0);
     controls_layout->addWidget(model_box);
+    controls_layout->addWidget(check_box);
     controls_layout->addWidget(memory_box);
     controls_layout->addWidget(engine_file_);
     auto * const layout = new QVBoxLayout(page);
@@ -436,6 +491,8 @@ void SettingsDialog::engineChanged() {
         showEngine(now);
     } else {
         fillEngineLists(values.default_model, values.backend);
+        fillDevices(values.device);
+        updateBackendNote();
     }
 
     QStringList computer;
@@ -459,12 +516,78 @@ void SettingsDialog::engineChanged() {
     engine_computer_->setText(text.trimmed());
     engine_file_->setText(now.file.isEmpty() ? tr("The service was started without a settings file: changes last until it stops.")
                                              : tr("Changes are kept in %1").arg(now.file));
+    showCheck();
     pagesChanged();
+}
+
+void SettingsDialog::showCheck() {
+    const ComputerCheck & check = models_.check();
+    // A service from before there was a check has nothing to say of it.
+    check_box_->setVisible(!check.state.isEmpty());
+    const bool running = check.running();
+    const bool done = check.state == QLatin1String("done");
+    check_run_->setText(running ? tr("&Stop the check") : done ? tr("&Check again") : tr("&Check this computer"));
+    check_use_->setVisible(done && !check.recommended.isEmpty() && !check.in_use);
+    check_copy_->setVisible(!running && !check.report.isEmpty());
+
+    const ModelEntry * const entry = models_.find(check.model);
+    const QString model = entry ? entry->name : check.model;
+    QStringList lines;
+    if (running) {
+        lines.append(check.trying.isEmpty()
+                         ? tr("Checking this computer with %1...").arg(model)
+                         : tr("Checking this computer with %1, part %2 of %3: %4...")
+                               .arg(model)
+                               .arg(check.step)
+                               .arg(check.steps)
+                               .arg(check.trying));
+    } else if (!done) {
+        if (check.state == QLatin1String("cancelled")) lines.append(tr("The check was stopped."));
+        if (check.state == QLatin1String("failed")) lines.append(tr("The check did not end: %1").arg(check.error));
+        lines.append(tr("How fast this computer makes speech depends on the model and on what it runs on. A check reads a few "
+                        "sentences on the processor and on each graphics card, and tells which is the fastest. It takes from "
+                        "some seconds to a few minutes."));
+    } else {
+        lines.append(tr("%1 on this computer:").arg(model));
+    }
+    QString fastest;
+    for (const ComputerCheck::Row & row : check.rows) {
+        QString line;
+        if (!row.ok) {
+            line = tr("%1: it did not speak (%2)").arg(row.label, row.error);
+        } else if (row.rtf > 0 && row.rtf <= 1) {
+            line = tr("%1: speech %2 times as fast as it is heard").arg(row.label, QString::number(1.0 / row.rtf, 'f', 1));
+        } else {
+            line = tr("%1: slower than the speech is heard, %2 seconds for each second of it")
+                       .arg(row.label, QString::number(row.rtf, 'f', 1));
+        }
+        if (row.fastest) {
+            fastest = row.label;
+            line += row.current ? tr(" - the fastest, and what the service is set to") : tr(" - the fastest");
+        } else if (row.current) {
+            line += tr(" - what the service is set to");
+        }
+        lines.append(QStringLiteral("\u2022 ") + line);
+    }
+    if (done && fastest.isEmpty()) {
+        lines.append(tr("The model spoke on none of them."));
+    } else if (done) {
+        if (check.verdict == QLatin1String("slow")) {
+            lines.append(tr("Even the fastest does not keep up with the playback of this model: it is read a whole sentence at a "
+                            "time, with a wait between sentences. A lighter model reads without waits."));
+        } else if (check.verdict == QLatin1String("keeps_up")) {
+            lines.append(tr("The fastest keeps up with the playback, with little to spare: a long sentence may be followed by a "
+                            "short wait."));
+        }
+        if (!check.in_use) lines.append(tr("The service is not set to the fastest, which is %1.").arg(fastest));
+    }
+    check_note_->setText(lines.join(QLatin1Char('\n')));
 }
 
 void SettingsDialog::showEngine(const EngineSettings & values) {
     fillEngineLists(values.default_model, values.backend);
-    engine_device_->setValue(values.device);
+    fillDevices(values.device);
+    updateBackendNote();
     engine_threads_->setValue(values.threads);
     engine_max_models_->setValue(values.max_loaded_models);
     engine_idle_->setValue(values.idle_unload_seconds);
@@ -500,22 +623,77 @@ void SettingsDialog::fillEngineLists(const QString & model, const QString & back
         items.append({tr("%1 - not in this build of the engine").arg(backend_name(backend)), backend});
     }
     set_items(engine_backend_, items, backend);
-    updateBackendNote();
+}
+
+// The cards of the backend that is chosen, by their names: a number alone tells nobody which
+// card it is, and the engine does not count them the way the system does.
+void SettingsDialog::fillDevices(int device) {
+    const EngineSettings & now = models_.settings();
+    const QString backend = engine_backend_->currentData().toString();
+    const bool has_cards = backend != QLatin1String("cpu") && backend != QLatin1String("best");
+    QList<std::pair<QString, QString>> items;
+    if (now.lists_cards) {
+        const EngineCard * const largest = has_cards ? now.largestCard(backend) : nullptr;
+        items.append({largest ? tr("Automatic: %1").arg(largest->name) : tr("Automatic"), QStringLiteral("-1")});
+    }
+    bool listed = device < 0 && now.lists_cards;
+    bool any = false;
+    for (const EngineCard & card : now.cards) {
+        if (!has_cards || card.backend != backend) continue;
+        const QString text = card.shares_memory  ? tr("%1 - shares the memory of the computer").arg(card.name)
+                             : card.memory_mb > 0 ? tr("%1 (%2)").arg(card.name, dataSize(card.memory_mb * 1024 * 1024))
+                                                  : card.name;
+        items.append({text, QString::number(card.index)});
+        listed = listed || card.index == device;
+        any = true;
+    }
+    if (has_cards && !any) {
+        // The engine does not say which cards it has: they go by their number.
+        for (int number = 0; number < 4; ++number) {
+            items.append({tr("Card %1").arg(number), QString::number(number)});
+            listed = listed || number == device;
+        }
+    }
+    if (!listed && device >= 0) items.append({tr("Card %1").arg(device), QString::number(device)});
+    if (!listed && device < 0) device = 0;
+    set_items(engine_device_, items, QString::number(device));
 }
 
 void SettingsDialog::updateBackendNote() {
     const EngineSettings & now = models_.settings();
     const QString backend = engine_backend_->currentData().toString();
     const bool on_processor = backend == QLatin1String("cpu");
+    const bool best = backend == QLatin1String("best");
     QString note;
-    if (backend != QLatin1String("best") && !now.engine_backends.contains(backend)) {
+    if (!best && !now.engine_backends.contains(backend)) {
         note = tr("This build of the speech engine cannot do that: the models are loaded on the processor.");
     } else if (now.engine_backends.size() <= 1) {
         note = tr("This build of the speech engine runs on the processor only.");
+    } else if (best && now.lists_cards) {
+        const EngineCard * const card = now.largestCard(QString());
+        note = card ? tr("On this computer that is %1.").arg(card->name)
+                    : tr("On this computer that is the processor: it has no graphics card with memory of its own.");
+    } else if (!on_processor && now.lists_cards) {
+        // The card the choice comes to, and what is known of it before anything is measured.
+        const int device = engine_device_->currentData().toString().toInt();
+        const EngineCard * const largest = now.largestCard(backend);
+        const EngineCard * chosen = device < 0 ? largest : nullptr;
+        for (const EngineCard & card : now.cards) {
+            if (!chosen && card.backend == backend && (device < 0 || card.index == device)) chosen = &card;
+        }
+        if (chosen && chosen->shares_memory && largest) {
+            note = tr("%1 is the graphics of the processor: it shares the memory of the computer and is often slower than the "
+                      "processor itself. %2 has memory of its own.")
+                       .arg(chosen->name, largest->name);
+        } else if (chosen && chosen->shares_memory) {
+            note = tr("%1 is the graphics of the processor: it shares the memory of the computer and is often slower than the "
+                      "processor itself.")
+                       .arg(chosen->name);
+        }
     }
     engine_backend_note_->setText(note);
     engine_backend_note_->setVisible(!note.isEmpty());
-    engine_device_->setEnabled(!on_processor);
+    engine_device_->setEnabled(!on_processor && !best);
     if (engine_page_) pagesChanged();
 }
 
@@ -523,7 +701,7 @@ EngineSettings SettingsDialog::engineValues() const {
     EngineSettings values;
     values.default_model = engine_model_->currentData().toString();
     values.backend = engine_backend_->currentData().toString();
-    values.device = engine_device_->value();
+    values.device = engine_device_->count() > 0 ? engine_device_->currentData().toString().toInt() : models_.settings().device;
     values.threads = engine_threads_->value();
     values.max_loaded_models = engine_max_models_->value();
     values.idle_unload_seconds = engine_idle_->value();
@@ -627,6 +805,20 @@ void SettingsDialog::setShortcutProblem(Shortcut shortcut, const QString & probl
     label->setText(problem);
     label->setVisible(!problem.isEmpty());
     pagesChanged();
+}
+
+void SettingsDialog::offerUninstall() {
+    if (uninstall_) return;
+    uninstall_ = new QPushButton(tr("U&ninstall..."), app_form_->parentWidget());
+    uninstall_->setObjectName(QStringLiteral("uninstall"));
+    uninstall_->setAutoDefault(false);
+    uninstall_->setToolTip(tr("Removes the program from this computer. It asks first, and it asks whether to\n"
+                              "delete the voice models you downloaded and your settings as well."));
+    auto * const row = new QHBoxLayout;
+    row->addWidget(uninstall_);
+    row->addStretch(1);
+    app_form_->addRow(row);
+    connect(uninstall_, &QPushButton::clicked, this, &SettingsDialog::uninstallRequested);
 }
 
 void SettingsDialog::setHistoryCount(int entries) {

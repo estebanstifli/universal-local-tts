@@ -10,6 +10,7 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPalette>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleHints>
@@ -706,6 +707,19 @@ void App::showSettings() {
             if (settings_dialog_) settings_dialog_->setHistoryCount(history_->count());
             if (history_dialog_) history_dialog_->reload();
         });
+        // A copy that an installer put here is removed by its uninstaller, which closes the
+        // reader itself and asks before it deletes anything.
+        if (!uninstallerPath().isEmpty()) {
+            settings_dialog_->offerUninstall();
+            connect(settings_dialog_, &SettingsDialog::uninstallRequested, this, [this] {
+                const QString program = uninstallerPath();
+                if (program.isEmpty() || !QProcess::startDetached(program, {})) {
+                    QMessageBox::warning(settings_dialog_, tr("Uninstall"),
+                                         tr("The uninstaller could not be started. The program can be removed from the "
+                                            "list of installed applications of Windows."));
+                }
+            });
+        }
         for (const Shortcut shortcut : kShortcuts) settings_dialog_->setShortcutProblem(shortcut, shortcutProblem(shortcut));
         settings_dialog_->setHistoryCount(history_ ? history_->count() : 0);
     }

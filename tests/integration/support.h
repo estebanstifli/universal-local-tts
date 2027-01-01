@@ -48,6 +48,9 @@ inline ServiceConfig config() {
     ServiceConfig config;
     config.idle_unload_seconds = 0;
     config.backend = backend();
+    // On a graphics card the service tries every installed model there when it starts, which
+    // the tests that count loads would have to count too.
+    config.auto_prepare = false;
     return config;
 }
 

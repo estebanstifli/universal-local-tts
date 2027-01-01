@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace utts::reader {
@@ -17,6 +18,11 @@ const char kRunKey[] = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Current
 QString autostartCommand() {
     return QLatin1Char('"') + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) +
            QStringLiteral("\" --minimized");
+}
+
+QString uninstallerPath(const QString & folder) {
+    const QString program = QDir(folder.isEmpty() ? QCoreApplication::applicationDirPath() : folder).filePath(QStringLiteral("unins000.exe"));
+    return QFileInfo(program).isFile() ? QDir::toNativeSeparators(program) : QString();
 }
 
 bool autostartEnabled(const QString & entry) {

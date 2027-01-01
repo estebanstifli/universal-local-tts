@@ -1064,3 +1064,58 @@ TEST_CASE("rest: a streaming request can be cancelled by the id in its response 
     CHECK(t.api.metrics()["requests"].value("cancelled", 0) == 1);
     CHECK(t.f.state->call_count() < 20);  // far fewer than the segments the text was planned into
 }
+
+TEST_CASE("rest: anybody local reads what a check of the computer found; starting and stopping one need the token") {
+    RestFixture t({}, laptop_config(), laptop_devices());
+    Http http(t);
+
+    auto result = http.get("/api/check");
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK(json::parse(result->body).value("state", "") == "none");
+    result = http.get("/api/devices");
+    REQUIRE(result);
+    CHECK(json::parse(result->body)["target"] == json{{"backend", "vulkan"}, {"device", 1}});
+
+    // A check keeps the computer busy for a while: not for a page or a program without the token.
+    for (const char * path : {"/api/check", "/api/check/cancel"}) {
+        CAPTURE(path);
+        result = http.post(path, json::object());
+        REQUIRE(result);
+        CHECK(result->status == 401);
+        result = http.post(path, json::object(), {{"Authorization", std::string("Bearer ") + RestFixture::kToken}, {"Origin", "https://example.com"}});
+        REQUIRE(result);
+        CHECK(result->status == 403);
+    }
+    result = http.get("/api/check");
+    REQUIRE(result);
+    CHECK(json::parse(result->body).value("state", "") == "none");
+
+    result = http.post("/api/check", {{"model", "ghost"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 404);
+    CHECK(error_of(result).value("code", "") == "model_not_installed");
+    result = http.post("/api/check", {{"model", "beta"}}, bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK(json::parse(result->body).value("state", "") == "running");
+    CHECK(json::parse(result->body).value("model", "") == "beta");
+    REQUIRE(eventually([&] {
+        const auto status = http.get("/api/check");
+        return status && json::parse(status->body).value("state", "") != "running";
+    }));
+    result = http.get("/api/check");
+    REQUIRE(result);
+    const json found = json::parse(result->body);
+    CHECK(found.value("state", "") == "done");
+    CHECK(found["results"].size() == 4);
+    CHECK(found["recommended"] == json{{"backend", "vulkan"}, {"device", 1}, {"threads", 0}});
+    CHECK(found.value("report", "").find("NVIDIA GeForce RTX 3050 Laptop GPU") != std::string::npos);
+
+    // Nothing runs any more: stopping it stops nothing, and says so.
+    result = http.post("/api/check/cancel", json::object(), bearer());
+    REQUIRE(result);
+    CHECK(result->status == 200);
+    CHECK_FALSE(json::parse(result->body).value("cancelled", true));
+    CHECK(json::parse(result->body).value("state", "") == "done");
+}
