@@ -314,7 +314,7 @@ private:
     };
     std::map<std::filesystem::path, Recording> recordings_;
 
-    std::thread worker_;
+    platform::Thread worker_;
 };
 
 }  // namespace utts

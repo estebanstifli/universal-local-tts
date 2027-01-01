@@ -1034,3 +1034,57 @@ TEST_CASE("pauses between segments shrink with the speed when the model applies 
                            static_cast<double>(out.segments[0].text.size()) * 10.0;
     CHECK(silence == doctest::Approx(15 + 160).epsilon(0.01));
 }
+
+// ---- The thread the engine runs on --------------------------------------------------------------
+
+namespace {
+
+// Recursion that is not a loop in disguise: each call keeps a kilobyte that is read after the
+// call below it returns.
+int descend(int depth) {
+    volatile char room[1024];
+    room[0] = static_cast<char>(depth & 0x7f);
+    room[1023] = 1;
+    if (depth == 0) return room[1023];
+    const int below = descend(depth - 1);
+    return below + room[1023] - 1 + (room[0] == static_cast<char>(depth & 0x7f) ? 0 : 1000000);
+}
+
+}  // namespace
+
+// The engine builds a model's graph by recursion, deeper the longer the text. A thread gets
+// half a megabyte of stack on macOS and one on Windows unless it asks: the service asks.
+TEST_CASE("platform: a thread has the stack it asked for, which a thread of the system's own size has not") {
+    int found = -1;
+    bool inside = false;
+    platform::Thread thread;
+    CHECK_FALSE(thread.joinable());
+    CHECK_FALSE(thread.is_current());
+    std::promise<void> assigned;
+    thread = platform::Thread(
+        [&] {
+            assigned.get_future().wait();
+            inside = thread.is_current();
+            found = descend(6000);  // more than six megabytes
+        },
+        16u * 1024 * 1024);
+    assigned.set_value();
+    CHECK(thread.joinable());
+    CHECK_FALSE(thread.is_current());
+    thread.join();
+    CHECK_FALSE(thread.joinable());
+    CHECK(inside);
+    CHECK(found == 1);
+    thread.join();  // nothing to wait for, and no harm
+
+    // And the service's own thread is one of those: a fake engine that needs the room gets it.
+    Fixture f;
+    {
+        std::lock_guard lock(f.state->mutex);
+        f.state->while_synthesizing = [&] { found = descend(6000) + 1; };
+    }
+    const Drained out = drain(*f.say("One sentence."));
+    CHECK(out.finished);
+    CHECK(out.error == ErrorCode::Ok);
+    CHECK(found == 2);
+}

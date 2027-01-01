@@ -19,6 +19,9 @@ namespace utts {
 namespace {
 
 constexpr size_t kMaxActiveJobs = 256;
+// The stack of the thread that runs the engine. It is address space set aside: memory is taken
+// only as far as the stack grows.
+constexpr size_t kWorkerStackBytes = 16u * 1024 * 1024;
 constexpr float kMinSpeed = 0.25f;
 constexpr float kMaxSpeed = 4.0f;
 constexpr float kMaxVolume = 2.0f;
@@ -428,7 +431,10 @@ TtsService::TtsService(std::unique_ptr<IEngine> engine, std::shared_ptr<Catalog>
             log::warn("configured default model ignored: ", e.what());
         }
     }
-    worker_ = std::thread([this] { worker_loop(); });
+    // The engine builds the graph of a model by recursion, which gets deeper with the text it is
+    // given: on the stack the system gives a thread by itself, half a megabyte on macOS, a long
+    // sentence ended the program. The main thread of a program has eight times that or more.
+    worker_ = platform::Thread([this] { worker_loop(); }, kWorkerStackBytes);
 
     if (config_.preload_default_model) {
         const auto model = catalog_->find_model(catalog_->default_model());
@@ -646,7 +652,7 @@ size_t TtsService::cancel_all(const std::string & client) {
 }
 
 void TtsService::run_on_worker(std::function<void()> task) {
-    if (std::this_thread::get_id() == worker_.get_id()) {
+    if (worker_.is_current()) {
         task();
         return;
     }

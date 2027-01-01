@@ -12,6 +12,8 @@
 #include <shlobj.h>
 
 #include <cstdlib>
+#include <exception>
+#include <process.h>
 #include <fstream>
 
 #include "utts/core/error.h"
@@ -412,6 +414,57 @@ bool rename_on_same_drive(const std::filesystem::path & from, const std::filesys
     // file that is there.
     return MoveFileExW(from.c_str(), to.c_str(), 0) != 0;
 }
+
+// ---- A thread with a stack of a given size ------------------------------------------------------
+
+namespace {
+
+unsigned __stdcall run_thread_body(void * given) {
+    const std::unique_ptr<std::function<void()>> body(static_cast<std::function<void()> *>(given));
+    (*body)();
+    return 0;
+}
+
+}  // namespace
+
+Thread::Thread(std::function<void()> body, size_t stack_bytes) {
+    auto owned = std::make_unique<std::function<void()>>(std::move(body));
+    unsigned id = 0;
+    // The size is what is set aside, not what is taken at once: memory is used as the stack grows.
+    const uintptr_t thread = _beginthreadex(nullptr, static_cast<unsigned>(stack_bytes), run_thread_body, owned.get(),
+                                            STACK_SIZE_PARAM_IS_A_RESERVATION, &id);
+    if (thread == 0) throw Error(ErrorCode::Internal, "a thread could not be started");
+    owned.release();
+    handle_ = thread;
+    id_ = id;
+    started_ = true;
+}
+
+Thread::Thread(Thread && other) noexcept : handle_(other.handle_), id_(other.id_), started_(other.started_) { other.started_ = false; }
+
+Thread & Thread::operator=(Thread && other) noexcept {
+    if (this != &other) {
+        if (started_) std::terminate();
+        handle_ = other.handle_;
+        id_ = other.id_;
+        started_ = other.started_;
+        other.started_ = false;
+    }
+    return *this;
+}
+
+Thread::~Thread() {
+    if (started_) std::terminate();
+}
+
+void Thread::join() {
+    if (!started_) return;
+    WaitForSingleObject(reinterpret_cast<HANDLE>(handle_), INFINITE);
+    CloseHandle(reinterpret_cast<HANDLE>(handle_));
+    started_ = false;
+}
+
+bool Thread::is_current() const { return started_ && GetCurrentThreadId() == static_cast<DWORD>(id_); }
 
 }  // namespace utts::platform
 

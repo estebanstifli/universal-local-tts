@@ -4,6 +4,7 @@
 // asserted deterministically and without model weights. It is never linked into a shipped binary;
 // real audio is covered by tests/integration against audio.cpp.
 
+#include <functional>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -48,6 +49,8 @@ struct FakeEngineState {
     bool native_speed = false;
     int channels = 1;
     std::chrono::milliseconds synth_delay{0};
+    // Run on the thread that synthesizes, each time, when a test sets it.
+    std::function<void()> while_synthesizing;
     std::chrono::milliseconds load_delay{0};
     std::string fail_on_text;       // synthesize throws when the text contains this
     std::string fail_load_family;   // load_model throws for this family
@@ -122,6 +125,12 @@ public:
             delay = state_->synth_delay;
         }
         if (delay.count() > 0) std::this_thread::sleep_for(delay);
+        std::function<void()> meanwhile;
+        {
+            std::lock_guard lock(state_->mutex);
+            meanwhile = state_->while_synthesizing;
+        }
+        if (meanwhile) meanwhile();
         bool fail = false;
         bool too_long = false;
         int channels = 1;

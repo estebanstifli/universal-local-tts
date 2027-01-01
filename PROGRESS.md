@@ -493,6 +493,14 @@ has; and the system's own voices were asked for, for a computer of that size.
   there and that it asks for the removal; that the uninstaller then starts was not tried from
   the window. `utts rm --all`, which the uninstaller runs when the models are to be deleted,
   leaves the voices of the system alone.
+- **What CI found, on 1 January 2027.** Three test cases of the check expected what a machine
+  with eight cores gives, and failed on the runners, which have fewer. And on macOS the
+  integration tests ended with a bus error: the engine builds the graph of a model by
+  recursion, deeper the longer the text, and with whole sentences KittenTTS was given a piece
+  of the awkward paragraph that overflowed the stack of the service's thread, which had the
+  half megabyte macOS gives a thread by itself (Windows gives one megabyte, Linux eight). That
+  thread now asks for 16 MB on every system. Found only because the failed job was made to
+  print the system's crash report; the integration tests now name each case as it starts.
 - What was not done: memory use of Phonon (the author found it fine on a laptop); a model of
   the system's voices on Linux and macOS; anything on macOS, which only CI builds.
 

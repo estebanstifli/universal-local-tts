@@ -136,4 +136,29 @@ void set_environment_for_libraries(const std::string & name, const std::string &
 // drive, for as long as that takes and with nothing to show for it if it is cut short.
 bool rename_on_same_drive(const std::filesystem::path & from, const std::filesystem::path & to);
 
+// A thread with a stack of the size that is asked for. The threads a program starts get what
+// the system gives them, which is half a megabyte on macOS and one on Windows, whatever the
+// first thread has; std::thread cannot ask for more. Used like a std::thread: joined before it
+// is destroyed, and what its body throws ends the program.
+class Thread {
+public:
+    Thread() = default;
+    Thread(std::function<void()> body, size_t stack_bytes);
+    Thread(Thread && other) noexcept;
+    Thread & operator=(Thread && other) noexcept;
+    Thread(const Thread &) = delete;
+    Thread & operator=(const Thread &) = delete;
+    ~Thread();
+
+    bool joinable() const { return started_; }
+    void join();
+    // Whether the caller is running on this thread.
+    bool is_current() const;
+
+private:
+    uintptr_t handle_ = 0;
+    uint64_t id_ = 0;
+    bool started_ = false;
+};
+
 }  // namespace utts::platform

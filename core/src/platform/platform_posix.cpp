@@ -3,6 +3,7 @@
 #include "utts/core/platform/platform.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/resource.h>
@@ -14,6 +15,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -393,6 +396,67 @@ bool rename_on_same_drive(const std::filesystem::path & from, const std::filesys
     struct stat there {};
     if (::lstat(to.c_str(), &there) == 0) return false;
     return ::rename(from.c_str(), to.c_str()) == 0;
+}
+
+// ---- A thread with a stack of a given size ------------------------------------------------------
+
+namespace {
+
+void * run_thread_body(void * given) {
+    const std::unique_ptr<std::function<void()>> body(static_cast<std::function<void()> *>(given));
+    (*body)();
+    return nullptr;
+}
+
+}  // namespace
+
+Thread::Thread(std::function<void()> body, size_t stack_bytes) {
+    static_assert(sizeof(pthread_t) <= sizeof(uintptr_t), "a pthread_t is kept in a uintptr_t");
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) throw Error(ErrorCode::Internal, "a thread could not be started");
+    // The system rounds it to whole pages; one it refuses leaves the size it gives by itself.
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    pthread_attr_setstacksize(&attributes, (stack_bytes + page - 1) / page * page);
+    auto owned = std::make_unique<std::function<void()>>(std::move(body));
+    pthread_t thread{};
+    const int failed = pthread_create(&thread, &attributes, run_thread_body, owned.get());
+    pthread_attr_destroy(&attributes);
+    if (failed != 0) throw Error(ErrorCode::Internal, "a thread could not be started (error " + std::to_string(failed) + ")");
+    owned.release();
+    std::memcpy(&handle_, &thread, sizeof(thread));
+    started_ = true;
+}
+
+Thread::Thread(Thread && other) noexcept : handle_(other.handle_), id_(other.id_), started_(other.started_) { other.started_ = false; }
+
+Thread & Thread::operator=(Thread && other) noexcept {
+    if (this != &other) {
+        if (started_) std::terminate();
+        handle_ = other.handle_;
+        id_ = other.id_;
+        started_ = other.started_;
+        other.started_ = false;
+    }
+    return *this;
+}
+
+Thread::~Thread() {
+    if (started_) std::terminate();
+}
+
+void Thread::join() {
+    if (!started_) return;
+    pthread_t thread{};
+    std::memcpy(&thread, &handle_, sizeof(thread));
+    pthread_join(thread, nullptr);
+    started_ = false;
+}
+
+bool Thread::is_current() const {
+    if (!started_) return false;
+    pthread_t thread{};
+    std::memcpy(&thread, &handle_, sizeof(thread));
+    return pthread_equal(thread, pthread_self()) != 0;
 }
 
 }  // namespace utts::platform
